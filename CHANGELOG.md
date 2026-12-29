@@ -1,0 +1,15 @@
+# Changelog — Simple HR
+
+All notable releases of **Simple HR** (by **Subhabrata Maity**) are documented here. Every release passes `node tests/full_enterprise_audit.js` at **100 / 100 PASS (0 P0/P1 defects)**.
+
+## [v2.5] — 2026-12-29
+
+### Highlights
+- **Windows 11 One-Click Auto-Installer (`Start_HRMS.bat` + `scripts/windows_bootstrap.ps1`):** Double-click to launch on any fresh Windows 11/10 PC—automatically enforces Node.js 18+ and downloads a portable Node.js v22 LTS runtime into `vendor/node/` with zero admin rights, zero npm install, and zero Python required.
+- **Cross-Platform Parity (Windows 11, macOS, Linux):** Unified zero-config launchers (`Start_HRMS.bat`, `Start_HRMS.command`, `Start_HRMS.sh`) and 100% relative portable paths.
+- **Single Portable `data/` Database Folder:** All persistent data (`hrms_store.json`, `users_auth.json`, `.hrms_secret.key`, `audit_log.jsonl`, `backups/`) is strictly consolidated inside `data/` so one copy-paste moves your entire HR & payroll database to any device.
+- **Smooth Wide-Table Horizontal Navigation:** Auto-appearing top synchronized scrollbar (`⇤ ‹ › ⇥` click or press-and-hold glide), mouse-wheel horizontal scroll on table headers & top bar, `Shift + Wheel`, click-and-drag pan, scroll-position memory on inline edits, and sticky Employee columns across every wide table and drawer.
+- **Secureye / EBKN M61 Biometric Attendance & Total Device Management:** LAN auto-discovery scanner, permanent `DeviceSN` CRUD, `FkWeb` / F500 / LogClient protocol adapter, searchable/sortable Employee Biometric PIN Mapper, and Auto-Arrange Biometric Excel Importer.
+- **Employee 360° & Bulk Excel Suite + On-Device AI Fixer:** Fixed Employee 360° drawer, native OOXML `.xlsx` Sample/Export/Upload engine, multi-select Bulk Edit, and `127.0.0.1`-only AI Data Fixer.
+- **Simple HR Branding, App Icons & Open-Source Release:** Custom Simple HR app icons (`favicon.png`, `icon-192.png`, `docs/assets/simple-hr-icon.png`), Web App Manifest, copyright footer by Subhabrata Maity, MIT License, `CONTRIBUTING.md`, and GitHub issue/PR templates.
+- **Enterprise QA/QC Certification:** **100 / 100 PASS** across Testing (33+ core tests + 60-request concurrency stress test), Security/Audit (RBAC, AES-256-GCM PII vault, HMAC-SHA256 replay protection), Portability QA, and Zero-Defect QC.

@@ -346,24 +346,25 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=30') && html.includes('modules_extra.js?v=30') && html.includes('app.js?v=30'));
-    return 'All 3 assets aligned on ?v=30';
+    assert.ok(html.includes('styles.css?v=31') && html.includes('modules_extra.js?v=31') && html.includes('app.js?v=31'));
+    return 'All 3 assets aligned on ?v=31';
   });
 
-  await check('qc', 'Simple HR app icons, manifest, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
+  await check('qc', 'Simple HR v2.5 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'favicon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'icon-192.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
-    assert.ok(html.includes('favicon.png?v=30') && html.includes('icon-192.png?v=30') && html.includes('manifest.json?v=30'));
+    assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
+    assert.ok(html.includes('favicon.png?v=31') && html.includes('icon-192.png?v=31') && html.includes('manifest.json?v=31') && html.includes('v2.5'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
     assert.ok(lic.includes('MIT License') && lic.includes('Subhabrata Maity'));
     assert.ok(gi.includes('data/') && gi.includes('vendor/'));
-    assert.ok(rd.includes('Simple HR') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
-    return 'Icons, manifest, MIT License, SEO README & .gitignore privacy guard verified';
+    assert.ok(rd.includes('Simple HR') && rd.includes('v2.5') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
+    return 'v2.5 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
   });
 
   await check('qc', 'Simple HR branding & copyright (Subhabrata Maity) present in UI, metadata & COPYRIGHT.md', () => {

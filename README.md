@@ -2,13 +2,13 @@
 
 <img src="docs/assets/simple-hr-icon.png" alt="Simple HR — Free Open-Source HRMS & Payroll Software Icon" width="128" height="128" />
 
-# Simple HR
+# Simple HR `v2.5`
 
 **Free, Open-Source, Zero-Config HRMS & Payroll Software for Windows 11, macOS & Linux**
 
 *Developed & Designed by **Subhabrata Maity** using AI · Thoroughly tested for everyday use & updated monthly as needed.*
 
-**`MIT License`** · **`Windows 11 / macOS / Linux`** · **`Zero npm Dependencies`** · **`Zero Python Required`** · **`Single Portable data/ Folder`** · **`100/100 Enterprise QA/QC Pass`** · **`Open for Collaborators`**
+**`Release v2.5`** · **`MIT License`** · **`Windows 11 / macOS / Linux`** · **`Zero npm Dependencies`** · **`Zero Python Required`** · **`Single Portable data/ Folder`** · **`100/100 Enterprise QA/QC Pass`** · **`Open for Collaborators`**
 
 [Key Features](#-key-features) • [One-Click Install](#-one-click-installation) • [Portable Database](#-single-folder-portable-database) • [Biometric Setup](#-biometric-attendance-secureye--ebkn-m61) • [Customization](#-customization--extensibility) • [Collaborate](#-open-for-collaborators)
 
@@ -136,7 +136,7 @@ node tests/full_enterprise_audit.js
 
 ## 📄 Copyright & Open-Source License
 
-- **Software:** Simple HR (v2.0 Enterprise Edition)
+- **Software:** Simple HR (v2.5 Enterprise Edition) — see [CHANGELOG.md](CHANGELOG.md)
 - **Author & Designer:** Developed and designed by **Subhabrata Maity** using AI.
 - **Maintenance:** Thoroughly tested for everyday operational use and updated monthly as needed.
 - **License:** Released under the **[MIT License](LICENSE)** — Copyright © 2026 **Subhabrata Maity**. Free for personal, business, and open-source use with attribution.

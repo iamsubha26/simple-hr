@@ -1,6 +1,6 @@
 # HRMS & Payroll v2.0 — Full Enterprise Audit, QA, QC & Testing Report
 
-- **Generated:** 2026-12-29T10:08:21.127Z
+- **Generated:** 2026-12-29T10:18:08.526Z
 - **Platform Tested:** darwin (arm64) · Node v22.24.0
 - **Portable Root:** `/Volumes/Subha_NVME/payroll`
 - **Final QC Release Score:** **100 / 100** — **PASS (PRODUCTION READY)**
@@ -42,8 +42,8 @@
 - **[PASS]** macOS & Linux launchers enforce Node 18+ version gate and portable vendor/node/ auto-bootstrap — macOS (.command) + Linux (.sh) Node 18+ gates & portable bootstrap verified
 
 ### QC Team Leader (Zero-Defect Release Readiness & Data Integrity)
-- **[PASS]** index.html cache-busting version matches across styles.css, modules_extra.js & app.js — All 3 assets aligned on ?v=30
-- **[PASS]** Simple HR app icons, manifest, MIT LICENSE, SEO README & .gitignore data/ guard present — Icons, manifest, MIT License, SEO README & .gitignore privacy guard verified
+- **[PASS]** index.html cache-busting version matches across styles.css, modules_extra.js & app.js — All 3 assets aligned on ?v=31
+- **[PASS]** Simple HR v2.5 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present — v2.5 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified
 - **[PASS]** Simple HR branding & copyright (Subhabrata Maity) present in UI, metadata & COPYRIGHT.md — Simple HR branding & Subhabrata Maity copyright verified across UI, metadata & COPYRIGHT.md
 - **[PASS]** Smooth wide-table horizontal scroller & sticky Employee columns active across all views — Top synced scrollbar, header wheel, Shift+Wheel, drag-pan & sticky Employee columns verified
 - **[PASS]** Single portable data/ folder rule — all persistent DB/auth/audit/key files live strictly inside data/ — 100% persistent data consolidated inside single portable data/ folder
