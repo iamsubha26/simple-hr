@@ -1,0 +1,21 @@
+{
+  "name": "Simple HR — Payroll & HRMS Command Desk",
+  "short_name": "Simple HR",
+  "description": "Free, open-source, zero-config HRMS & Payroll software for Windows 11, macOS, and Linux by Subhabrata Maity.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#1e3a8a",
+  "icons": [
+    {
+      "src": "/favicon.png",
+      "sizes": "64x64",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    }
+  ]
+}

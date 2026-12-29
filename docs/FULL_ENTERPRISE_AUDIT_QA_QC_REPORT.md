@@ -1,0 +1,59 @@
+# HRMS & Payroll v2.0 — Full Enterprise Audit, QA, QC & Testing Report
+
+- **Generated:** 2026-12-29T10:08:21.127Z
+- **Platform Tested:** darwin (arm64) · Node v22.24.0
+- **Portable Root:** `/Volumes/Subha_NVME/payroll`
+- **Final QC Release Score:** **100 / 100** — **PASS (PRODUCTION READY)**
+- **P0 / P1 Defects:** **0**
+
+## Pillar Scorecard
+
+| Team Leader | Weight | Passed | Failed | Score |
+|---|---:|---:|---:|---:|
+| Testing Team Leader (Functional, Concurrency, Stress & Crypto) | 30 | 6 | 0 | **30/30** |
+| Audit Team Leader (Security, RBAC, PII Vault & SSD Isolation) | 30 | 5 | 0 | **30/30** |
+| QA Team Leader (Cross-OS Portability & Zero-Config Auto-Setup) | 25 | 7 | 0 | **25/25** |
+| QC Team Leader (Zero-Defect Release Readiness & Data Integrity) | 15 | 7 | 0 | **15/15** |
+
+## Detailed Verification Evidence
+
+### Testing Team Leader (Functional, Concurrency, Stress & Crypto)
+- **[PASS]** Core 28-test Phase 1–5 + R&D regression suite passes 100% — 33/33 passed (0 failed)
+- **[PASS]** High-concurrency stress test (60 parallel HTTP reads < 2s, 0 errors) — 60 parallel requests in 144ms
+- **[PASS]** Malformed JSON body rejected cleanly with 400 (no server crash) — 400 Bad Request
+- **[PASS]** Path traversal attack (../../etc/passwd) blocked cleanly — Blocked with HTTP 403
+- **[PASS]** Biometric Token + HMAC-SHA256 replay protection & tamper rejection — Token + HMAC valid accepted; wrong token, 10m replay & tampered HMAC rejected
+- **[PASS]** Unknown API route returns structured 404 JSON — 404 JSON
+
+### Audit Team Leader (Security, RBAC, PII Vault & SSD Isolation)
+- **[PASS]** ESS role strictly isolated to own employee record only — ESS sees only 1 self record, audit blocked (403)
+- **[PASS]** PII Encryption-at-Rest: hrms_store.json contains zero plaintext PAN/Bank values for encrypted records — 63 PII records 100% AES-256-GCM encrypted
+- **[PASS]** Secret key & users_auth.json exist strictly inside external SSD with 0600 mode — 0600 owner-only verified
+- **[PASS]** Zero Internal Drive Isolation script passes — 0 bytes on internal drive
+- **[PASS]** Security headers present on static & API responses (CSP, X-Frame-Options, nosniff) — All hardened headers verified
+
+### QA Team Leader (Cross-OS Portability & Zero-Config Auto-Setup)
+- **[PASS]** Zero external npm dependencies across all app/ and scripts/ JS files — 18 JS files audited, 0 external deps
+- **[PASS]** All JS files pass Node.js syntax check (node --check) — 18 JS files syntax-clean
+- **[PASS]** All 3 OS One-Click Zero-Config Launchers exist (macOS, Windows, Linux) — macOS (.command) + Windows (.bat) + Linux (.sh) + universal JS
+- **[PASS]** Zero hardcoded user home paths (/Users/ or C:\Users\) in app/ source code — 100% relative portable paths
+- **[PASS]** Zero-Config JSON ACID fallback works cleanly even without PostgreSQL installed — 66 employees loaded via portable store layer
+- **[PASS]** Windows .bat launchers use CRLF, zero unescaped & / non-ASCII chars, and delegate to PowerShell One-Click Installer — Windows CRLF .bat + PowerShell one-click installer, Node 18+ gate, curl/tar fallbacks & windowsHide verified
+- **[PASS]** macOS & Linux launchers enforce Node 18+ version gate and portable vendor/node/ auto-bootstrap — macOS (.command) + Linux (.sh) Node 18+ gates & portable bootstrap verified
+
+### QC Team Leader (Zero-Defect Release Readiness & Data Integrity)
+- **[PASS]** index.html cache-busting version matches across styles.css, modules_extra.js & app.js — All 3 assets aligned on ?v=30
+- **[PASS]** Simple HR app icons, manifest, MIT LICENSE, SEO README & .gitignore data/ guard present — Icons, manifest, MIT License, SEO README & .gitignore privacy guard verified
+- **[PASS]** Simple HR branding & copyright (Subhabrata Maity) present in UI, metadata & COPYRIGHT.md — Simple HR branding & Subhabrata Maity copyright verified across UI, metadata & COPYRIGHT.md
+- **[PASS]** Smooth wide-table horizontal scroller & sticky Employee columns active across all views — Top synced scrollbar, header wheel, Shift+Wheel, drag-pan & sticky Employee columns verified
+- **[PASS]** Single portable data/ folder rule — all persistent DB/auth/audit/key files live strictly inside data/ — 100% persistent data consolidated inside single portable data/ folder
+- **[PASS]** UI exposes Bulk Upload, Bulk Export, Sample Excel, Bulk Edit & Biometric Live views — All R&D UI controls verified
+- **[PASS]** On-Device AI Fixer enforces 127.0.0.1 loopback only (zero external cloud endpoints) — Zero external AI cloud endpoints
+
+## Cross-OS One-Click Auto-Configuration Matrix
+
+| Operating System | One-Click Start | One-Click Stop | Zero-Config Engine |
+|---|---|---|---|
+| **macOS** (Apple Silicon & Intel) | `Start_HRMS.command` | `Stop_HRMS.command` | `scripts/auto_launch.js` (PG16 + JSON ACID fallback) |
+| **Windows 10 / 11** | `Start_HRMS.bat` | `Stop_HRMS.bat` | `scripts/auto_launch.js` (Atomic JSON ACID + auto-port) |
+| **Linux** (Ubuntu/Debian/Fedora/Arch) | `Start_HRMS.sh` | `Stop_HRMS.sh` | `scripts/auto_launch.js` (PG16 + JSON ACID fallback) |

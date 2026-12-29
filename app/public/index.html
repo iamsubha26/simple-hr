@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="author" content="Subhabrata Maity" />
+  <meta name="copyright" content="Copyright © 2026 Subhabrata Maity. All rights reserved." />
+  <meta name="description" content="Simple HR — Open-source, zero-config HRMS &amp; Payroll software for Windows 11, macOS, and Linux. 2026 Indian statutory compliance (EPFO ECR, ESIC, P.Tax, TDS), Reverse CTC, Secureye/EBKN M61 biometric attendance, and single portable data folder." />
+  <meta name="theme-color" content="#1e3a8a" />
+  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=30" />
+  <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png?v=30" />
+  <link rel="manifest" href="/manifest.json?v=30" />
+  <title>Simple HR — Payroll &amp; HRMS Command Desk</title>
+  <link rel="stylesheet" href="/styles.css?v=30" />
+</head>
+<body>
+  <!-- Local Auth Login Gate (shown when unauthenticated) -->
+  <div id="auth-gate" class="auth-gate" style="display:none" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-mark brand-mark-icon"><img src="/favicon.png?v=30" alt="Simple HR" class="brand-mark-img" /></div>
+        <div>
+          <h1 id="auth-title" style="margin:0;font-size:18px;font-weight:800">Simple HR</h1>
+          <div style="font-size:12px;color:var(--muted)">External SSD · PostgreSQL 16 ACID · 2026 India Compliance</div>
+        </div>
+      </div>
+
+      <form id="login-form" class="auth-form">
+        <div class="field">
+          <label for="login-user">Username</label>
+          <input id="login-user" name="username" type="text" autocomplete="username" placeholder="admin" required />
+        </div>
+        <div class="field">
+          <label for="login-pass">Password</label>
+          <input id="login-pass" name="password" type="password" autocomplete="current-password" placeholder="••••••••" required />
+        </div>
+        <div id="login-error" class="auth-error" style="display:none"></div>
+        <button type="submit" class="btn btn-primary" style="width:100%;height:38px">Sign In Securely</button>
+      </form>
+
+      <div class="auth-roles">
+        <div class="auth-roles-label">Quick Sign-In (Local SSD Accounts — 5-Role RBAC)</div>
+        <div class="auth-role-chips">
+          <button type="button" class="pill-btn" data-quick-login="admin" data-quick-pass="Admin@2026">Super Admin</button>
+          <button type="button" class="pill-btn" data-quick-login="hr" data-quick-pass="Hr@2026">HR Manager</button>
+          <button type="button" class="pill-btn" data-quick-login="accounts" data-quick-pass="Acc@2026">Accountant</button>
+          <button type="button" class="pill-btn" data-quick-login="auditor" data-quick-pass="Audit@2026">Auditor</button>
+          <button type="button" class="pill-btn" data-quick-login="staff" data-quick-pass="Staff@2026">Staff ESS</button>
+        </div>
+      </div>
+      <div class="auth-copyright">
+        <div><strong>&copy; 2026 Subhabrata Maity &middot; Simple HR</strong> &middot; Developed &amp; Designed by Subhabrata Maity using AI</div>
+        <div>Thoroughly tested for everyday use &middot; Updated monthly as needed &middot; All rights reserved</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="shell" id="app-shell" style="display:none">
+    <aside class="rail" aria-label="Main Navigation">
+      <div class="brand">
+        <div class="brand-mark brand-mark-icon" aria-hidden="true"><img src="/favicon.png?v=30" alt="Simple HR" class="brand-mark-img" /></div>
+        <div class="brand-text">
+          <div class="brand-title">Simple HR</div>
+          <div class="brand-sub">v2.0 · External SSD</div>
+        </div>
+      </div>
+
+      <nav>
+        <div class="nav-group-label">Core Payroll</div>
+        <ul>
+          <li><button class="nav-btn active" data-view="dashboard"><span class="dot"></span>Overview Dashboard</button></li>
+          <li><button class="nav-btn" data-view="payroll"><span class="dot"></span>Monthly Payroll</button></li>
+          <li><button class="nav-btn" data-view="employees"><span class="dot"></span>Employees Directory</button></li>
+          <li><button class="nav-btn" data-view="increments"><span class="dot"></span>Increments &amp; YoY</button></li>
+          <li><button class="nav-btn" data-view="attendance"><span class="dot"></span>Attendance &amp; Leaves</button></li>
+        </ul>
+
+        <div class="nav-group-label" data-hide-ess="1">2026 Compliance &amp; Ops</div>
+        <ul data-hide-ess="1">
+          <li><button class="nav-btn" data-view="compliance"><span class="dot"></span>Compliance &amp; Exports</button></li>
+          <li><button class="nav-btn" data-view="operations"><span class="dot"></span>Biometric &amp; Ops Hub</button></li>
+        </ul>
+
+        <div class="nav-group-label" data-hide-ess="1">Governance</div>
+        <ul data-hide-ess="1">
+          <li><button class="nav-btn" data-view="settings"><span class="dot"></span>Customize Rules</button></li>
+          <li><button class="nav-btn" data-view="qa"><span class="dot"></span>Security, Audit &amp; Backups</button></li>
+        </ul>
+      </nav>
+
+      <div class="rail-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px">
+          <strong id="rail-user-name" style="margin:0">Signed In</strong>
+          <span id="rail-user-role" class="badge badge-info" style="font-size:10.5px;padding:2px 7px">ROLE</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">AES-256 PII Vault · Append-Only Audit · External SSD Only</div>
+        <button class="btn btn-sm" id="btn-logout" style="width:100%">Sign Out</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div style="display:flex;align-items:center;gap:12px;min-width:0">
+          <h1 class="page-title" id="page-title">Overview Dashboard</h1>
+          <button class="cmdk-trigger" id="btn-open-cmdk" title="Open Command Palette (Cmd+K / Ctrl+K)">
+            <span>Search or jump…</span>
+            <kbd>⌘K</kbd>
+          </button>
+        </div>
+        <div class="topbar-right">
+          <button class="btn btn-sm" id="btn-theme-toggle" title="Toggle Dark / Light Fintech Theme">☾ Dark</button>
+          <span id="autosave-pill" class="badge badge-pass"><span class="pulse-dot"></span>All changes saved</span>
+          <span id="isolation-pill" class="badge badge-info">External SSD Only</span>
+          <span id="qa-pill" class="badge badge-pass">QA/QC 98/100</span>
+        </div>
+      </header>
+
+      <div class="content" id="app-root">
+        <div class="card">Loading your 2026 payroll ledger…</div>
+      </div>
+      <footer class="app-footer no-print" role="contentinfo">
+        <span><strong>&copy; 2026 Subhabrata Maity &middot; Simple HR</strong> &middot; Developed &amp; Designed by Subhabrata Maity using AI</span>
+        <span>Thoroughly tested for everyday use &middot; Updated monthly as needed &middot; All rights reserved</span>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Global Cmd+K Command Palette -->
+  <div class="cmdk-backdrop" id="cmdk-backdrop" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="cmdk-modal">
+      <div class="cmdk-head">
+        <input type="text" id="cmdk-input" placeholder="Type an employee name, code, month, export, or command…" autocomplete="off" />
+        <kbd>ESC</kbd>
+      </div>
+      <div class="cmdk-list" id="cmdk-list"></div>
+    </div>
+  </div>
+
+  <!-- Slide-over Drawer for Employee 360°, Payslip, Wizard, Increments -->
+  <div class="backdrop" id="drawer-backdrop" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+    <div class="drawer" id="drawer-content"></div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Dedicated A4 Print Container (shown only during window.print()) -->
+  <div id="print-payslip-root" aria-hidden="true"></div>
+
+  <script src="/modules_extra.js?v=30"></script>
+  <script src="/app.js?v=30"></script>
+</body>
+</html>

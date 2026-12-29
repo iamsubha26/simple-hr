@@ -1,0 +1,1252 @@
+#!/usr/bin/env node
+'use strict';
+
+// Plug-and-Play HRMS & Payroll Server (v2.0 — Phases 1 to 5 Enterprise Edition)
+// Zero npm dependencies; 100% isolated inside PAYROLL_ROOT (/Volumes/Subha_NVME/payroll).
+
+const http = require('node:http');
+const net = require('node:net');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const {
+  PAYROLL_ROOT, STORE_PATH, BACKUP_DIR, checkPostgres, readRawStore,
+  getStoreForClient, saveStoreACID, transitionPayrollMonth, appendAudit,
+  readAuditLogs, createBackupSnapshot, listBackups, restoreBackupSnapshot
+} = require('./lib/db');
+
+const {
+  verifyPassword, findUser, listUsersSanitized, updateUserPassword,
+  hasPermission, createSession, getSessionFromRequest, destroySession,
+  verifyCsrf, checkLoginRateLimit, recordFailedLogin, clearFailedLogin,
+  decryptEmployeePII, applySecurityHeaders
+} = require('./lib/security');
+
+const {
+  OFFICIAL_WB_PTAX_SLABS, getEpfoRuleForMonth, computeAnnualIncomeTax,
+  computeFnfSettlement, checkLabourCodeWageFloor
+} = require('./lib/statutory_engine');
+
+const {
+  generateEpfoEcr, generateEsicMcXls, generateWBPtaxFormIII,
+  generateBankPayoutFile, generateAccountingGLJournal, buildZipBuffer
+} = require('./lib/exporters');
+
+const {
+  parseBiometricUpload, runPrePayrollChecklist, reconcileBankConfirmationCsv,
+  getStatutoryAlerts
+} = require('./lib/operations');
+
+const {
+  createBiometricDevice, updateBiometricDevice, rotateDeviceToken, updateEmployeePinMap, getUnmappedLivePins,
+  verifyDeviceAuth, ingestLivePunch, getLiveAttendanceBoard, parseBiometricExcelAuto, generateSampleBiometricXlsx
+} = require('./lib/biometric_engine');
+
+const {
+  getLocalNetworkInfo, pingDevice, scanLanForBiometricDevices
+} = require('./lib/lan_discovery');
+
+const {
+  parseFkWebPayload, buildFkWebAck, parseEbknXmlMessage, buildEbknXmlAck,
+  computeWsAcceptKey, encodeWsTextFrame, decodeWsFrame, handleEbknEvent
+} = require('./lib/ebkn_protocol');
+
+const {
+  generateEmployeeSampleXlsx, exportEmployeesXlsx, parseEmployeeBulkExcel,
+  evaluateBulkRows, applyEmployeeBulkImport, applyInAppBulkEdit
+} = require('./lib/employee_bulk_engine');
+
+const { detectLocalAiProviders, fixEmployeeRowsWithLocalAi } = require('./lib/local_ai_fixer');
+
+const { generatePayslipPDF, generateForm130PDF, generateFnfPDF } = require('./payslip_pdf');
+
+const HOST = process.env.HRMS_HOST || '127.0.0.1';
+const PORT = Number(process.env.HRMS_PORT || 4321);
+const PUBLIC_DIR = path.join(__dirname, 'public');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml'
+};
+
+function sendJson(res, status, data, extraHeaders = {}) {
+  res.writeHead(status, applySecurityHeaders({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders
+  }));
+  res.end(JSON.stringify(data));
+}
+
+function readBody(req, maxBytes = 20 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > maxBytes) {
+        req.destroy();
+        return reject(new Error('Payload too large'));
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      try {
+        const str = Buffer.concat(chunks).toString('utf8');
+        resolve(str ? JSON.parse(str) : {});
+      } catch (e) {
+        reject(new Error('Invalid JSON payload'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function serveStatic(res, filePath, contentType) {
+  if (!fs.existsSync(filePath)) {
+    res.writeHead(404, applySecurityHeaders());
+    return res.end('Not Found');
+  }
+  res.writeHead(200, applySecurityHeaders({ 'Content-Type': contentType }));
+  res.end(fs.readFileSync(filePath));
+}
+
+function requireAuth(req, res, perm = null, requireCsrfToken = false) {
+  const sess = getSessionFromRequest(req);
+  if (!sess) {
+    sendJson(res, 401, { ok: false, error: 'Authentication required' });
+    return null;
+  }
+  if (requireCsrfToken && !verifyCsrf(req, sess)) {
+    sendJson(res, 403, { ok: false, error: 'Invalid or missing CSRF token' });
+    return null;
+  }
+  if (perm && !hasPermission(sess.user.role, perm)) {
+    sendJson(res, 403, { ok: false, error: `Role '${sess.user.role}' lacks permission '${perm}'` });
+    return null;
+  }
+  return sess;
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${HOST}:${PORT}`);
+  const pathname = url.pathname;
+  const clientIp = req.socket.remoteAddress || '127.0.0.1';
+
+  try {
+    // 1. Health & Isolation Proof (Public minimal health for Start_HRMS.command)
+    if (req.method === 'GET' && pathname === '/api/health') {
+      const store = readRawStore();
+      const pg = checkPostgres();
+      const backups = fs.existsSync(BACKUP_DIR) ? fs.readdirSync(BACKUP_DIR).length : 0;
+      const epfoRule = getEpfoRuleForMonth(new Date().toISOString().slice(0, 7));
+      return sendJson(res, 200, {
+        ok: true,
+        version: '2.0.0',
+        platform: process.platform,
+        arch: process.arch,
+        node_version: process.version,
+        portable_mode: true,
+        payroll_root: PAYROLL_ROOT,
+        store_path: STORE_PATH,
+        external_only: STORE_PATH.startsWith(PAYROLL_ROOT),
+        db_connected: pg.connected,
+        db_engine: pg.engine,
+        db_data_directory: pg.data_directory,
+        db_isolated: pg.data_directory.startsWith(PAYROLL_ROOT),
+        bind_host: HOST,
+        port: PORT,
+        employees_count: (store.employees || []).length,
+        months_count: Object.keys(store.payroll_months || {}).length,
+        autosave_backups: backups,
+        epfo_active_ceiling: epfoRule.wage_ceiling,
+        last_saved_at: store.meta?.last_saved_at || store.meta?.generated_at,
+        latest_gate: (store.qa_qc_gates || [])[(store.qa_qc_gates || []).length - 1] || null
+      });
+    }
+
+    // 2. Authentication Endpoints
+    if (req.method === 'GET' && pathname === '/api/auth/me') {
+      const sess = getSessionFromRequest(req);
+      if (!sess) return sendJson(res, 200, { ok: true, authenticated: false });
+      return sendJson(res, 200, {
+        ok: true,
+        authenticated: true,
+        user: sess.user,
+        csrfToken: sess.csrfToken
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/auth/login') {
+      const body = await readBody(req);
+      const username = String(body.username || '').trim();
+      const password = String(body.password || '');
+      const rlKey = `${clientIp}:${username.toLowerCase()}`;
+      const rl = checkLoginRateLimit(rlKey);
+      if (!rl.allowed) {
+        return sendJson(res, 429, { ok: false, error: `Too many failed attempts. Retry in ${rl.retryAfterSec}s.` });
+      }
+      const user = findUser(username);
+      if (!user || !user.is_active || !verifyPassword(password, user.password_hash)) {
+        recordFailedLogin(rlKey);
+        appendAudit({ actor: username || 'unknown', role: 'guest', action: 'login_failed', entity_type: 'auth', entity_id: clientIp });
+        return sendJson(res, 401, { ok: false, error: 'Invalid username or password' });
+      }
+      clearFailedLogin(rlKey);
+      const { session, cookieHeader } = createSession(user);
+      appendAudit({ actor: user.username, role: user.role, action: 'login_success', entity_type: 'auth', entity_id: clientIp });
+      return sendJson(res, 200, {
+        ok: true,
+        user: session.user,
+        csrfToken: session.csrfToken
+      }, { 'Set-Cookie': cookieHeader });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/auth/logout') {
+      const sess = getSessionFromRequest(req);
+      if (sess) appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'logout', entity_type: 'auth' });
+      const clearCookie = destroySession(req);
+      return sendJson(res, 200, { ok: true }, { 'Set-Cookie': clearCookie });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/users') {
+      const sess = requireAuth(req, res, 'manage_users');
+      if (!sess) return;
+      return sendJson(res, 200, { ok: true, users: listUsersSanitized() });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/users/password') {
+      const sess = requireAuth(req, res, 'manage_users', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      if (!body.username || String(body.password || '').length < 6) {
+        return sendJson(res, 400, { ok: false, error: 'Username and password (min 6 chars) required' });
+      }
+      const updated = updateUserPassword(body.username, body.password);
+      if (!updated) return sendJson(res, 404, { ok: false, error: 'User not found' });
+      appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'password_changed', entity_type: 'user', entity_id: body.username });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // 3. Store Bootstrap (PII masked by default, ESS scoped)
+    if (req.method === 'GET' && pathname === '/api/store') {
+      const sess = requireAuth(req, res);
+      if (!sess) return;
+      const store = getStoreForClient(sess, { unmaskPii: false });
+      const alerts = sess.user.role === 'ess' ? [] : getStatutoryAlerts(readRawStore());
+      return sendJson(res, 200, { ok: true, store, alerts, official_wb_ptax: OFFICIAL_WB_PTAX_SLABS });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/alerts') {
+      const sess = requireAuth(req, res);
+      if (!sess) return;
+      const alerts = sess.user.role === 'ess' ? [] : getStatutoryAlerts(readRawStore());
+      return sendJson(res, 200, { ok: true, alerts });
+    }
+
+    // Audited PII Reveal (30-second UI reveal)
+    if (req.method === 'GET' && pathname.startsWith('/api/pii/reveal/')) {
+      const sess = requireAuth(req, res, 'reveal_pii');
+      if (!sess) return;
+      const empId = decodeURIComponent(pathname.replace('/api/pii/reveal/', ''));
+      const store = readRawStore();
+      const emp = (store.employees || []).find((e) => e.id === empId);
+      if (!emp) return sendJson(res, 404, { ok: false, error: 'Employee not found' });
+      const dec = decryptEmployeePII(emp);
+      appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'pii_revealed', entity_type: 'employee', entity_id: empId });
+      return sendJson(res, 200, {
+        ok: true,
+        employee_id: empId,
+        pii: {
+          bank_account: dec.bank_account || '',
+          ifsc: dec.ifsc || '',
+          pan: dec.pan || '',
+          aadhaar: dec.aadhaar || '',
+          uan: dec.uan || '',
+          esic_ip: dec.esic_ip || ''
+        }
+      });
+    }
+
+    // 4. Atomic ACID Save (CSRF + Role + Lock Enforcement)
+    if (req.method === 'POST' && pathname === '/api/save') {
+      const sess = requireAuth(req, res, null, true);
+      if (!sess) return;
+      if (sess.user.role === 'auditor' || sess.user.role === 'ess') {
+        return sendJson(res, 403, { ok: false, error: `Role '${sess.user.role}' is read-only and cannot modify payroll data.` });
+      }
+      const payload = await readBody(req);
+      if (!payload || !payload.store || !Array.isArray(payload.store.employees)) {
+        return sendJson(res, 400, { ok: false, error: 'Invalid store payload' });
+      }
+      const saved = saveStoreACID(payload.store, sess.user.username, sess.user.role, {
+        auditAction: payload.action || 'store_save',
+        auditReason: payload.reason || ''
+      });
+      if (!saved.ok) return sendJson(res, 409, saved);
+      return sendJson(res, 200, {
+        ok: true,
+        last_saved_at: saved.last_saved_at,
+        engine: saved.engine,
+        backups: fs.existsSync(BACKUP_DIR) ? fs.readdirSync(BACKUP_DIR).length : 0
+      });
+    }
+
+    // 5. Payroll Run State Machine (DRAFT -> REVIEWED -> APPROVED -> LOCKED -> PAID / REOPEN)
+    if (req.method === 'POST' && pathname.startsWith('/api/payroll/transition/')) {
+      const sess = requireAuth(req, res, 'transition_payroll', true);
+      if (!sess) return;
+      const ym = pathname.replace('/api/payroll/transition/', '').replace(/[^0-9-]/g, '');
+      const body = await readBody(req);
+      const result = transitionPayrollMonth(ym, body.status, {
+        actor: sess.user.username,
+        role: sess.user.role,
+        reason: body.reason || ''
+      });
+      return sendJson(res, result.ok ? 200 : 400, result);
+    }
+
+    // 6. Pre-Run Payroll Anomaly & Compliance Checklist
+    if (req.method === 'GET' && pathname.startsWith('/api/payroll/checklist/')) {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const ym = pathname.replace('/api/payroll/checklist/', '').replace(/[^0-9-]/g, '');
+      const report = runPrePayrollChecklist(readRawStore(), ym);
+      return sendJson(res, report.ok ? 200 : 404, report);
+    }
+
+    // 7. 2026 Indian Statutory Exports (EPFO ECR, ESIC MC, WB P.Tax Form III, Bank Bulk, GL Journal, Compliance ZIP)
+    if (req.method === 'GET' && pathname.startsWith('/api/exports/summary/')) {
+      const sess = requireAuth(req, res, 'export_statutory');
+      if (!sess) return;
+      const ym = pathname.replace('/api/exports/summary/', '').replace(/[^0-9-]/g, '');
+      const store = readRawStore();
+      const ecr = generateEpfoEcr(store, ym);
+      const esic = generateEsicMcXls(store, ym);
+      const ptax = generateWBPtaxFormIII(store, ym);
+      const bank = generateBankPayoutFile(store, ym, 'hdfc');
+      const gl = generateAccountingGLJournal(store, ym);
+      const epfoRule = getEpfoRuleForMonth(ym);
+      return sendJson(res, 200, {
+        ok: true,
+        month: ym,
+        epfo_rule: epfoRule,
+        ecr: ecr.summary || null,
+        esic: esic.summary || null,
+        ptax: ptax.summary || null,
+        bank: bank.summary || null,
+        gl: gl.summary || null
+      });
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/api/exports/ecr/')) {
+      const sess = requireAuth(req, res, 'export_statutory');
+      if (!sess) return;
+      const ym = pathname.replace('/api/exports/ecr/', '').replace(/[^0-9-]/g, '');
+      const out = generateEpfoEcr(readRawStore(), ym);
+      if (!out.ok) return sendJson(res, 404, out);
+      appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'export_epfo_ecr', entity_type: 'payroll_month', entity_id: ym });
+      res.writeHead(200, applySecurityHeaders({ 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="${out.filename}"` }));
+      return res.end(out.content);
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/api/exports/esic/')) {
+      const sess = requireAuth(req, res, 'export_statutory');
+      if (!sess) return;
+      const ym = pathname.replace('/api/exports/esic/', '').replace(/[^0-9-]/g, '');
+      const out = generateEsicMcXls(readRawStore(), ym);
+      if (!out.ok) return sendJson(res, 404, out);
+      appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'export_esic_mc', entity_type: 'payroll_month', entity_id: ym });
+      res.writeHead(200, applySecurityHeaders({ 'Content-Type': 'application/vnd.ms-excel; charset=utf-8', 'Content-Disposition': `attachment; filename="${out.filename}"` }));
+      return res.end(out.content);
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/api/exports/ptax/')) {
+      const sess = requireAuth(req, res, 'export_statutory');
+      if (!sess) return;
+      const ym = pathname.replace('/api/exports/ptax/', '').replace(/[^0-9-]/g, '');
+      const out = generateWBPtaxFormIII(readRawStore(), ym);
+      if (!out.ok) return sendJson(res, 404, out);
+      appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'export_wb_ptax', entity_type: 'payroll_month', entity_id: ym });
+      res.writeHead(200, applySecurityHeaders({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${out.filename}"` }));
+      return res.end(out.content);
+    }
+
+    if (req.method === 'GET' && (pathname.startsWith('/api/exports/bank/') || pathname.startsWith('/api/export/'))) {
+      const sess = requireAuth(req, res, 'export_bank');
+      if (!sess) return;
+      const ym = pathname.replace(/^\/api\/exports?\/(bank\/)?/, '').replace(/[^0-9-]/g, '');
+      const fmt = url.searchParams.get('format') || 'hdfc';
+      const out = generateBankPayoutFile(readRawStore(), ym, fmt);
+      if (!out.ok) return sendJson(res, 404, out);
+      appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'export_bank_payout', entity_type: 'payroll_month', entity_id: ym, details: { format: fmt } });
+      res.writeHead(200, applySecurityHeaders({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${out.filename}"` }));
+      return res.end(out.content);
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/api/exports/gl/')) {
+      const sess = requireAuth(req, res, 'export_statutory');
+      if (!sess) return;
+      const ym = pathname.replace('/api/exports/gl/', '').replace(/[^0-9-]/g, '');
+      const out = generateAccountingGLJournal(readRawStore(), ym);
+      if (!out.ok) return sendJson(res, 404, out);
+      res.writeHead(200, applySecurityHeaders({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${out.filename}"` }));
+      return res.end(out.content);
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/api/exports/pack/')) {
+      const sess = requireAuth(req, res, 'export_statutory');
+      if (!sess) return;
+      const ym = pathname.replace('/api/exports/pack/', '').replace(/[^0-9-]/g, '');
+      const store = readRawStore();
+      const mobj = store.payroll_months?.[ym];
+      if (!mobj) return sendJson(res, 404, { ok: false, error: 'Month not found' });
+
+      const files = [];
+      const ecr = generateEpfoEcr(store, ym);
+      const esic = generateEsicMcXls(store, ym);
+      const ptax = generateWBPtaxFormIII(store, ym);
+      const bank = generateBankPayoutFile(store, ym, 'hdfc');
+      const gl = generateAccountingGLJournal(store, ym);
+      if (ecr.ok) files.push({ name: ecr.filename, data: ecr.content });
+      if (esic.ok) files.push({ name: esic.filename, data: esic.content });
+      if (ptax.ok) files.push({ name: ptax.filename, data: ptax.content });
+      if (bank.ok) files.push({ name: bank.filename, data: bank.content });
+      if (gl.ok) files.push({ name: gl.filename, data: gl.content });
+
+      const empMap = new Map((store.employees || []).map((e) => [e.id, decryptEmployeePII(e)]));
+      for (const r of (mobj.records || [])) {
+        const emp = empMap.get(r.employee_id) || { id: r.employee_id, name: r.employee_id };
+        const pdfBuf = generatePayslipPDF({ record: r, employee: emp, monthObj: mobj, ym, policies: store.policies || {} });
+        const safeName = String(emp.name || r.employee_id).replace(/[^A-Za-z0-9]+/g, '_');
+        files.push({ name: `payslips/Payslip_${ym}_${safeName}.pdf`, data: pdfBuf });
+      }
+      const zipBuf = buildZipBuffer(files);
+      appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'export_compliance_zip', entity_type: 'payroll_month', entity_id: ym, details: { files: files.length } });
+      res.writeHead(200, applySecurityHeaders({
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename="HRMS_Compliance_Pack_${ym}.zip"`,
+        'Content-Length': zipBuf.length
+      }));
+      return res.end(zipBuf);
+    }
+
+    // 8. PDF Downloads: Payslip, Form 130 (Form 16), FnF Settlement
+    if (req.method === 'GET' && pathname.startsWith('/api/payslip-pdf/')) {
+      const sess = requireAuth(req, res);
+      if (!sess) return;
+      const parts = pathname.replace('/api/payslip-pdf/', '').split('/').filter(Boolean);
+      const ym = String(parts[0] || '').replace(/[^0-9-]/g, '');
+      const empId = decodeURIComponent(parts[1] || '');
+      if (sess.user.role === 'ess' && sess.user.employee_ref !== empId) {
+        return sendJson(res, 403, { ok: false, error: 'ESS users can only download their own payslip' });
+      }
+      const store = readRawStore();
+      const mobj = store.payroll_months?.[ym];
+      if (!mobj) return sendJson(res, 404, { ok: false, error: 'Month not found' });
+      const rec = (mobj.records || []).find((r) => r.employee_id === empId);
+      if (!rec) return sendJson(res, 404, { ok: false, error: 'Employee payroll record not found' });
+      const emp = decryptEmployeePII((store.employees || []).find((e) => e.id === empId) || { id: empId, name: empId });
+      const pdfBuf = generatePayslipPDF({ record: rec, employee: emp, monthObj: mobj, ym, policies: store.policies || {} });
+      const safeName = String(emp.name || empId).replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '');
+      res.writeHead(200, applySecurityHeaders({
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `attachment; filename="Payslip_${ym}_${safeName}.pdf"`,
+        'Content-Length': pdfBuf.length
+      }));
+      return res.end(pdfBuf);
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/api/tds/compute/')) {
+      const sess = requireAuth(req, res);
+      if (!sess) return;
+      const empId = decodeURIComponent(pathname.replace('/api/tds/compute/', ''));
+      if (sess.user.role === 'ess' && sess.user.employee_ref !== empId) {
+        return sendJson(res, 403, { ok: false, error: 'Forbidden' });
+      }
+      const store = readRawStore();
+      const emp = (store.employees || []).find((e) => e.id === empId);
+      if (!emp) return sendJson(res, 404, { ok: false, error: 'Employee not found' });
+      const decl = (store.tax_declarations || {})[empId] || {};
+      const regime = url.searchParams.get('regime') || decl.regime || emp.tax_regime || 'new';
+      const annualGross = Number(url.searchParams.get('annual_gross') || (Number(emp.base_gross || 0) * 12));
+      const summary = computeAnnualIncomeTax({ annualGross, regime, deductions: decl });
+      return sendJson(res, 200, { ok: true, employee_id: empId, summary });
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/api/tds/form130-pdf/')) {
+      const sess = requireAuth(req, res);
+      if (!sess) return;
+      const empId = decodeURIComponent(pathname.replace('/api/tds/form130-pdf/', ''));
+      if (sess.user.role === 'ess' && sess.user.employee_ref !== empId) {
+        return sendJson(res, 403, { ok: false, error: 'Forbidden' });
+      }
+      const store = readRawStore();
+      const emp = decryptEmployeePII((store.employees || []).find((e) => e.id === empId) || {});
+      if (!emp.id) return sendJson(res, 404, { ok: false, error: 'Employee not found' });
+      const decl = (store.tax_declarations || {})[empId] || {};
+      const summary = computeAnnualIncomeTax({ annualGross: Number(emp.base_gross || 0) * 12, regime: decl.regime || emp.tax_regime || 'new', deductions: decl });
+      const pdfBuf = generateForm130PDF({ employee: emp, taxYear: 'Tax Year 2026-27', taxSummary: summary });
+      const safeName = String(emp.name || empId).replace(/[^A-Za-z0-9]+/g, '_');
+      res.writeHead(200, applySecurityHeaders({
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `attachment; filename="Form130_TY2026-27_${safeName}.pdf"`,
+        'Content-Length': pdfBuf.length
+      }));
+      return res.end(pdfBuf);
+    }
+
+    // 9. Full & Final (FnF) Settlement Calculator & PDF
+    if (req.method === 'POST' && pathname === '/api/fnf/calculate') {
+      const sess = requireAuth(req, res, 'manage_fnf', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = readRawStore();
+      const emp = (store.employees || []).find((e) => e.id === body.employee_id);
+      if (!emp) return sendJson(res, 404, { ok: false, error: 'Employee not found' });
+      const fnf = computeFnfSettlement({
+        employee: emp,
+        dol: body.dol || emp.dol,
+        workedDaysInExitMonth: Number(body.worked_days || 0),
+        calDaysInExitMonth: Number(body.cal_days || 30),
+        pendingRecoveries: Number(body.recoveries || 0),
+        bonusPct: Number(body.bonus_pct || 8.33)
+      });
+      if (body.save) {
+        store.fnf_settlements = (store.fnf_settlements || []).filter((f) => f.employee_id !== emp.id);
+        store.fnf_settlements.push({ ...fnf, status: body.status || 'approved', updated_at: new Date().toISOString() });
+        saveStoreACID(store, sess.user.username, sess.user.role, { bypassLockCheck: true, auditAction: 'fnf_saved', auditReason: `FnF calculated for ${emp.code}` });
+      }
+      return sendJson(res, 200, { ok: true, fnf });
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/api/fnf/pdf/')) {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const empId = decodeURIComponent(pathname.replace('/api/fnf/pdf/', ''));
+      const store = readRawStore();
+      const savedFnf = (store.fnf_settlements || []).find((f) => f.employee_id === empId);
+      const emp = (store.employees || []).find((e) => e.id === empId);
+      if (!emp) return sendJson(res, 404, { ok: false, error: 'Employee not found' });
+      const fnf = savedFnf || computeFnfSettlement({ employee: emp, dol: emp.dol });
+      const pdfBuf = generateFnfPDF({ fnf });
+      const safeName = String(emp.name || empId).replace(/[^A-Za-z0-9]+/g, '_');
+      res.writeHead(200, applySecurityHeaders({
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `attachment; filename="FnF_Settlement_${safeName}.pdf"`,
+        'Content-Length': pdfBuf.length
+      }));
+      return res.end(pdfBuf);
+    }
+
+    // 10. ZKTeco / eSSL Biometric Importer (Dry-run Preview + Apply to Month)
+    if (req.method === 'POST' && pathname === '/api/biometric/parse') {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const result = parseBiometricUpload({
+        rawText: body.raw_text || '',
+        format: body.format || 'auto',
+        debounceMinutes: Number(body.debounce_minutes || 3)
+      });
+      if (body.apply && body.month) {
+        const store = readRawStore();
+        const mobj = store.payroll_months?.[body.month];
+        if (!mobj) return sendJson(res, 404, { ok: false, error: 'Target payroll month not found' });
+        if (mobj.status === 'locked' || mobj.status === 'paid') {
+          return sendJson(res, 409, { ok: false, error: `Cannot apply biometric import to ${mobj.status.toUpperCase()} month ${body.month}` });
+        }
+        const empByCode = new Map((store.employees || []).map((e) => [String(e.code || '').toUpperCase(), e]));
+        let applied = 0;
+        for (const row of result.employee_summary) {
+          const emp = empByCode.get(String(row.pin || '').toUpperCase());
+          if (!emp) continue;
+          const rec = (mobj.records || []).find((r) => r.employee_id === emp.id);
+          if (rec) {
+            rec.present_from_system = row.present_days;
+            rec.late_count = row.late_count;
+            applied += 1;
+          }
+        }
+        store.biometric_imports = store.biometric_imports || [];
+        store.biometric_imports.unshift({
+          id: `bio-${Date.now()}`,
+          month: body.month,
+          stats: result.stats,
+          applied_employees: applied,
+          imported_by: sess.user.username,
+          imported_at: new Date().toISOString()
+        });
+        saveStoreACID(store, sess.user.username, sess.user.role, { auditAction: 'biometric_import', auditReason: `Imported biometric punches into ${body.month}` });
+        result.applied_employees = applied;
+      }
+      return sendJson(res, 200, result);
+    }
+
+    // 10b. On-Device AI Provider Status (Ollama / oMLX / LM Studio strictly on 127.0.0.1)
+    if (req.method === 'GET' && pathname === '/api/ai/local/status') {
+      const sess = requireAuth(req, res);
+      if (!sess) return;
+      const status = await detectLocalAiProviders();
+      return sendJson(res, 200, status);
+    }
+
+    // 10c. Secure Biometric Device Registry, LAN Auto-Discovery, Pending Quarantine & Live On-Time Board
+    if (req.method === 'GET' && pathname === '/api/biometric/network-info') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      return sendJson(res, 200, {
+        ok: true,
+        ...getLocalNetworkInfo(),
+        http_port: PORT,
+        ebkn_ws_port: Number(process.env.HRMS_EBKN_WS_PORT || 8089),
+        ebkn_tcp_port: Number(process.env.HRMS_EBKN_TCP_PORT || 5005),
+        bio_lan_enabled: process.env.HRMS_BIO_LAN === '1'
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/biometric/scan-lan') {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const scanRes = await scanLanForBiometricDevices({
+        subnet: body.subnet || '',
+        ports: Array.isArray(body.ports) && body.ports.length ? body.ports : undefined,
+        timeoutMs: Number(body.timeout_ms || 260),
+        concurrency: Number(body.concurrency || 48)
+      });
+      return sendJson(res, scanRes.ok ? 200 : 400, scanRes);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/biometric/pending') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const store = readRawStore();
+      return sendJson(res, 200, { ok: true, pending_devices: store.biometric_pending_devices || [] });
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/biometric/pending/') && pathname.endsWith('/approve')) {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const sn = decodeURIComponent(pathname.slice('/api/biometric/pending/'.length, -'/approve'.length));
+      const body = await readBody(req);
+      const store = readRawStore();
+      store.biometric_pending_devices = Array.isArray(store.biometric_pending_devices) ? store.biometric_pending_devices : [];
+      const pending = store.biometric_pending_devices.find((p) => String(p.serial_number || '').toUpperCase() === sn.toUpperCase());
+      const { device, plain_token } = createBiometricDevice({
+        name: body.name || `Secureye ${sn}`,
+        branch: body.branch || 'Tamluk',
+        protocol: body.protocol || pending?.protocol || 'ebkn_fkweb',
+        model: body.model || 'Secureye / EBKN M61',
+        serial_number: sn,
+        ip: body.ip || pending?.ip || '',
+        port: body.port || (pending?.protocol === 'ebkn_ws' ? 8089 : pending?.protocol === 'ebkn_logclient' ? 5005 : 8080),
+        firmware: body.firmware || pending?.firmware || ''
+      });
+      store.biometric_devices = store.biometric_devices || [];
+      const dup = store.biometric_devices.find((d) => String(d.serial_number || '').toUpperCase() === sn.toUpperCase());
+      if (dup) return sendJson(res, 409, { ok: false, error: `Serial number ${sn} is already registered as ${dup.name}` });
+      store.biometric_devices.unshift(device);
+      store.biometric_pending_devices = store.biometric_pending_devices.filter((p) => String(p.serial_number || '').toUpperCase() !== sn.toUpperCase());
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'biometric_pending_approved',
+        auditReason: `Approved auto-detected device ${sn} into permanent registry`
+      });
+      const { token_hash, ...safeDevice } = device;
+      return sendJson(res, 200, { ok: true, device: safeDevice, plain_token });
+    }
+
+    if (req.method === 'DELETE' && pathname.startsWith('/api/biometric/pending/')) {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const sn = decodeURIComponent(pathname.replace('/api/biometric/pending/', ''));
+      const store = readRawStore();
+      store.biometric_pending_devices = (store.biometric_pending_devices || []).filter((p) => String(p.serial_number || '').toUpperCase() !== sn.toUpperCase());
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'biometric_pending_dismissed',
+        auditReason: `Dismissed quarantined device ${sn}`
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/biometric/devices') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const store = readRawStore();
+      const targetDate = url.searchParams.get('date') || new Date().toISOString().slice(0, 10);
+      const devices = (store.biometric_devices || []).map(({ token_hash, ...safe }) => safe);
+      const liveBoard = getLiveAttendanceBoard(store, targetDate);
+      return sendJson(res, 200, {
+        ok: true,
+        devices,
+        pending_devices: store.biometric_pending_devices || [],
+        unmapped_pins: getUnmappedLivePins(store),
+        live_board: liveBoard,
+        network: {
+          ...getLocalNetworkInfo(),
+          http_port: PORT,
+          ebkn_ws_port: Number(process.env.HRMS_EBKN_WS_PORT || 8089),
+          ebkn_tcp_port: Number(process.env.HRMS_EBKN_TCP_PORT || 5005),
+          bio_lan_enabled: process.env.HRMS_BIO_LAN === '1'
+        }
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/biometric/devices') {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = readRawStore();
+      store.biometric_devices = store.biometric_devices || [];
+      const sn = String(body.serial_number || '').trim();
+      if (sn) {
+        const dup = store.biometric_devices.find((d) => String(d.serial_number || '').toUpperCase() === sn.toUpperCase());
+        if (dup) return sendJson(res, 409, { ok: false, error: `Serial number ${sn} is already registered to ${dup.name}` });
+      }
+      const { device, plain_token } = createBiometricDevice({
+        name: body.name,
+        branch: body.branch || 'Tamluk',
+        protocol: body.protocol || 'ebkn_fkweb',
+        model: body.model || 'Secureye / EBKN M61',
+        serial_number: sn,
+        ip: body.ip || '',
+        port: body.port,
+        firmware: body.firmware || '',
+        allow_door_unlock: sess.user.role === 'super_admin' ? Boolean(body.allow_door_unlock) : false
+      });
+      store.biometric_devices.unshift(device);
+      if (sn && Array.isArray(store.biometric_pending_devices)) {
+        store.biometric_pending_devices = store.biometric_pending_devices.filter((p) => String(p.serial_number || '').toUpperCase() !== sn.toUpperCase());
+      }
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'biometric_device_registered',
+        auditReason: `Registered biometric device ${device.id} (SN: ${device.serial_number}, ${device.branch})`
+      });
+      const { token_hash, ...safeDevice } = device;
+      return sendJson(res, 200, { ok: true, device: safeDevice, plain_token });
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/biometric/devices/') && pathname.endsWith('/ping')) {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const devId = decodeURIComponent(pathname.slice('/api/biometric/devices/'.length, -'/ping'.length));
+      const store = readRawStore();
+      const dev = (store.biometric_devices || []).find((d) => d.id === devId);
+      if (!dev) return sendJson(res, 404, { ok: false, error: 'Device not found' });
+      if (!dev.ip) return sendJson(res, 400, { ok: false, error: 'Device has no LAN IP configured yet' });
+      const pingRes = await pingDevice(dev.ip, dev.port || 8080, 1200);
+      dev.last_ping_ok = pingRes.reachable;
+      dev.last_ping_ms = pingRes.latency_ms;
+      if (pingRes.reachable) dev.last_seen_at = new Date().toISOString();
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'biometric_device_pinged',
+        auditReason: `Pinged ${dev.id} (${dev.ip}:${dev.port}) -> ${pingRes.reachable ? 'ONLINE' : 'OFFLINE'}`
+      });
+      return sendJson(res, 200, { ok: true, device_id: dev.id, ...pingRes });
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/biometric/devices/') && pathname.endsWith('/rotate-token')) {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const devId = decodeURIComponent(pathname.slice('/api/biometric/devices/'.length, -'/rotate-token'.length));
+      const store = readRawStore();
+      const rot = rotateDeviceToken(store, devId);
+      if (!rot.ok) return sendJson(res, 404, rot);
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'biometric_device_token_rotated',
+        auditReason: `Rotated secret token for ${rot.device.id}`
+      });
+      const { token_hash, ...safeDevice } = rot.device;
+      return sendJson(res, 200, { ok: true, device: safeDevice, plain_token: rot.plain_token });
+    }
+
+    if (req.method === 'PUT' && pathname.startsWith('/api/biometric/devices/')) {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const devId = decodeURIComponent(pathname.replace('/api/biometric/devices/', ''));
+      const body = await readBody(req);
+      const store = readRawStore();
+      const patch = { ...body };
+      if (sess.user.role !== 'super_admin') delete patch.allow_door_unlock;
+      const upd = updateBiometricDevice(store, devId, patch);
+      if (!upd.ok) return sendJson(res, upd.error.includes('already assigned') ? 409 : 404, upd);
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'biometric_device_updated',
+        auditReason: `Updated biometric device ${upd.device.id} (SN: ${upd.device.serial_number})`
+      });
+      const { token_hash, ...safeDevice } = upd.device;
+      return sendJson(res, 200, { ok: true, device: safeDevice });
+    }
+
+    if (req.method === 'DELETE' && pathname.startsWith('/api/biometric/devices/')) {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const devId = decodeURIComponent(pathname.replace('/api/biometric/devices/', ''));
+      const store = readRawStore();
+      const before = (store.biometric_devices || []).length;
+      store.biometric_devices = (store.biometric_devices || []).filter((d) => d.id !== devId);
+      if (store.biometric_devices.length === before) {
+        return sendJson(res, 404, { ok: false, error: 'Device not found' });
+      }
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'biometric_device_revoked',
+        auditReason: `Revoked biometric device ${devId}`
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'PUT' && pathname === '/api/biometric/pin-map') {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = readRawStore();
+      const resMap = updateEmployeePinMap(store, body.mappings || []);
+      if (!resMap.ok) {
+        const status = resMap.code === 'DUPLICATE_PIN' ? 409 : 400;
+        return sendJson(res, status, resMap);
+      }
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'biometric_pin_map_updated',
+        auditReason: `Updated ${resMap.updated} employee biometric PIN mapping(s)`
+      });
+      return sendJson(res, 200, { ...resMap, unmapped_pins: getUnmappedLivePins(store) });
+    }
+
+    // 10c-2. Secureye / EBKN M61 FkWeb HTTP JSON Push Endpoint (/ebkn)
+    if (req.method === 'POST' && (pathname === '/ebkn' || pathname === '/ebkn/')) {
+      const body = await readBody(req);
+      const parsed = parseFkWebPayload(body, req.headers);
+      if (!parsed.device_sn) return sendJson(res, 400, { ok: false, error: 'Missing DeviceSN in EBKN FkWeb payload' });
+      const store = readRawStore();
+      const ev = handleEbknEvent(store, parsed, { remoteIp: clientIp, protocolOverride: 'ebkn_fkweb' });
+      if (!ev.ok) return sendJson(res, 400, ev);
+      saveStoreACID(store, `ebkn:${parsed.device_sn}`, 'device', {
+        bypassLockCheck: true,
+        auditAction: ev.quarantined ? 'ebkn_device_quarantined' : (ev.processed > 0 ? 'ebkn_live_punch' : 'ebkn_device_heartbeat'),
+        auditReason: `EBKN FkWeb ${parsed.cmd} from ${parsed.device_sn} (${clientIp})`
+      });
+      const ack = buildFkWebAck({ ok: true, transId: parsed.trans_id, responseCode: ev.quarantined ? 'PENDING_APPROVAL' : 'OK' });
+      return sendJson(res, 200, { ...ack, ok: true, processed: ev.processed || 0, paused: Boolean(ev.paused), quarantined: Boolean(ev.quarantined) });
+    }
+
+    // 10d. Real-Time Secure Biometric Device Push (Token or HMAC-SHA256 authenticated)
+    if (req.method === 'POST' && (pathname === '/api/biometric/push' || pathname === '/iclock/cdata')) {
+      const body = await readBody(req);
+      const store = readRawStore();
+      const deviceId = req.headers['x-device-id'] || url.searchParams.get('SN') || body.device_id || '';
+      const token = req.headers['x-device-token'] || (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim() || body.device_token || '';
+      const signature = req.headers['x-device-signature'] || '';
+      const timestamp = req.headers['x-device-timestamp'] || '';
+
+      const auth = verifyDeviceAuth(store, { deviceId, token, signature, timestamp, rawBody: JSON.stringify(body) });
+      if (!auth.ok) {
+        appendAudit({ actor: deviceId || 'unknown_device', role: 'device', action: 'biometric_push_rejected', entity_type: 'biometric', entity_id: deviceId, reason: auth.error });
+        return sendJson(res, 401, { ok: false, error: auth.error });
+      }
+
+      const punches = Array.isArray(body.punches) ? body.punches : [body];
+      const results = [];
+      for (const p of punches) {
+        if (!p || !p.pin) continue;
+        results.push(ingestLivePunch(store, {
+          device: auth.device,
+          pin: p.pin,
+          timestamp: p.timestamp || p.ts || new Date().toISOString(),
+          verify_mode: p.verify_mode || 'fingerprint',
+          in_out_mode: p.in_out_mode || 0
+        }));
+      }
+      saveStoreACID(store, `device:${auth.device.id}`, 'device', {
+        bypassLockCheck: true,
+        auditAction: 'biometric_live_push',
+        auditReason: `Ingested ${results.length} secure live punch(es) via ${auth.auth_mode}`
+      });
+      return sendJson(res, 200, { ok: true, auth_mode: auth.auth_mode, processed: results.length, results });
+    }
+
+    // 10e. Authenticated HR/Admin 1-Click Live Punch Simulator (for setup verification)
+    if (req.method === 'POST' && pathname === '/api/biometric/simulate-punch') {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = readRawStore();
+      const dev = (store.biometric_devices || []).find((d) => d.id === body.device_id) || (store.biometric_devices || [])[0] || null;
+      const resPunch = ingestLivePunch(store, {
+        device: dev,
+        pin: body.pin || store.employees?.[0]?.code || 'CNT-001',
+        timestamp: body.timestamp || new Date().toISOString(),
+        verify_mode: body.verify_mode || 'fingerprint',
+        in_out_mode: body.in_out_mode || 0
+      });
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'biometric_punch_simulated',
+        auditReason: `Simulated on-time check-in for ${resPunch.punch.employee_code}`
+      });
+      return sendJson(res, 200, { ok: true, ...resPunch, live_board: getLiveAttendanceBoard(store) });
+    }
+
+    // 10f. Sample Biometric Excel (.xlsx) Download & Auto-Arrange Excel Importer
+    if (req.method === 'GET' && pathname === '/api/biometric/sample-xlsx') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const ym = url.searchParams.get('month') || new Date().toISOString().slice(0, 7);
+      const buf = generateSampleBiometricXlsx(readRawStore(), ym);
+      res.writeHead(200, applySecurityHeaders({
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition': `attachment; filename="Sample_Biometric_Attendance_${ym}.xlsx"`,
+        'Content-Length': buf.length
+      }));
+      return res.end(buf);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/biometric/import-excel') {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = readRawStore();
+      const buf = body.file_base64
+        ? Buffer.from(String(body.file_base64), 'base64')
+        : Buffer.from(String(body.raw_text || ''), 'utf8');
+      const result = parseBiometricExcelAuto({
+        buffer: buf,
+        filename: body.filename || 'biometric.xlsx',
+        store,
+        targetMonth: body.month || '',
+        debounceMinutes: Number(body.debounce_minutes || 3)
+      });
+      if (!result.ok) return sendJson(res, 400, result);
+
+      if (body.apply && body.month) {
+        const mobj = store.payroll_months?.[body.month];
+        if (!mobj) return sendJson(res, 404, { ok: false, error: `Target payroll month ${body.month} not found` });
+        if (mobj.status === 'locked' || mobj.status === 'paid') {
+          return sendJson(res, 409, { ok: false, error: `Cannot apply biometric import to ${mobj.status.toUpperCase()} month ${body.month}` });
+        }
+        let applied = 0;
+        for (const row of result.employee_summary) {
+          if (!row.employee_id) continue;
+          const rec = (mobj.records || []).find((r) => r.employee_id === row.employee_id);
+          if (rec) {
+            rec.present_from_system = row.present_days;
+            rec.late_count = row.late_count;
+            rec.late_deduction_days = row.late_deduction_days;
+            if (row.cl_days > 0) rec.cl_used = row.cl_days;
+            applied += 1;
+          }
+        }
+        store.biometric_imports = store.biometric_imports || [];
+        store.biometric_imports.unshift({
+          id: `bio-xlsx-${Date.now()}`,
+          month: body.month,
+          filename: body.filename || 'biometric.xlsx',
+          layout: result.detected_layout,
+          stats: result.stats,
+          applied_employees: applied,
+          imported_by: sess.user.username,
+          imported_at: new Date().toISOString()
+        });
+        saveStoreACID(store, sess.user.username, sess.user.role, {
+          auditAction: 'biometric_excel_imported',
+          auditReason: `Auto-arranged ${body.filename || 'Excel'} (${result.detected_layout}) into ${body.month} (${applied} staff)`
+        });
+        result.applied_employees = applied;
+      }
+      return sendJson(res, 200, result);
+    }
+
+    // 10g. Employee Bulk Suite: Sample Excel, Bulk Export Excel, Bulk Upload/Import/Update + On-Device AI Fix + Bulk Edit
+    if (req.method === 'GET' && pathname === '/api/employees/bulk/sample-xlsx') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const buf = generateEmployeeSampleXlsx();
+      res.writeHead(200, applySecurityHeaders({
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition': 'attachment; filename="HRMS_Employee_Bulk_Sample.xlsx"',
+        'Content-Length': buf.length
+      }));
+      return res.end(buf);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/employees/bulk/export-xlsx') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const wantUnmask = url.searchParams.get('unmask') === '1';
+      if (wantUnmask && !hasPermission(sess.user.role, 'reveal_pii')) {
+        return sendJson(res, 403, { ok: false, error: 'Your role cannot export unmasked PII' });
+      }
+      const out = exportEmployeesXlsx(readRawStore(), {
+        filter: {
+          status: url.searchParams.get('status') || 'ALL',
+          branch: url.searchParams.get('branch') || 'ALL',
+          dept: url.searchParams.get('dept') || 'ALL'
+        },
+        unmaskPii: wantUnmask
+      });
+      appendAudit({
+        actor: sess.user.username,
+        role: sess.user.role,
+        action: 'employees_bulk_exported_xlsx',
+        entity_type: 'employee',
+        entity_id: `count:${out.count}`,
+        details: { unmasked: wantUnmask }
+      });
+      res.writeHead(200, applySecurityHeaders({
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition': `attachment; filename="HRMS_Employees_Bulk_${new Date().toISOString().slice(0, 10)}.xlsx"`,
+        'Content-Length': out.buffer.length
+      }));
+      return res.end(out.buffer);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/employees/bulk/parse') {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const buf = body.file_base64
+        ? Buffer.from(String(body.file_base64), 'base64')
+        : Buffer.from(String(body.raw_text || ''), 'utf8');
+      const result = await parseEmployeeBulkExcel({
+        buffer: buf,
+        filename: body.filename || 'employees.xlsx',
+        store: readRawStore(),
+        autoFixAi: Boolean(body.auto_fix_ai),
+        aiOptions: body.ai_options || {}
+      });
+      return sendJson(res, result.ok ? 200 : 400, result);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/employees/bulk/ai-fix') {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = readRawStore();
+      const allowedBranches = (store.policies?.branches || []).map((b) => b.name);
+      const aiRes = await fixEmployeeRowsWithLocalAi(body.rows || [], {
+        allowedBranches: allowedBranches.length ? allowedBranches : ['Tamluk', 'Contai', 'Kolkata'],
+        useLlm: Boolean(body.use_llm),
+        providerId: body.provider_id || '',
+        model: body.model || ''
+      });
+      const evalRes = evaluateBulkRows(aiRes.rows, store);
+      return sendJson(res, 200, {
+        ok: true,
+        ai_report: {
+          on_device_only: true,
+          llm_used: aiRes.llm_used,
+          engine_note: aiRes.engine_note,
+          fixes_count: aiRes.fixes_count,
+          fixes: aiRes.fixes
+        },
+        ...evalRes
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/employees/bulk/apply') {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = readRawStore();
+      const applied = applyEmployeeBulkImport(store, body.rows || []);
+      if (!applied.ok) return sendJson(res, 400, applied);
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'employees_bulk_import_applied',
+        auditReason: `Bulk Excel import: ${applied.inserted} inserted, ${applied.updated} updated, ${applied.skipped} skipped`
+      });
+      return sendJson(res, 200, applied);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/employees/bulk/edit') {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = readRawStore();
+      const resEdit = applyInAppBulkEdit(store, { employeeIds: body.employee_ids || [], patch: body.patch || {} });
+      if (!resEdit.ok) return sendJson(res, 400, resEdit);
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'employees_bulk_edited',
+        auditReason: `In-app bulk edit applied to ${resEdit.modified_count} employee(s)`
+      });
+      return sendJson(res, 200, resEdit);
+    }
+
+    // 11. Bank Payout UTR Reconciliation Matcher
+    if (req.method === 'POST' && pathname.startsWith('/api/reconcile/bank/')) {
+      const sess = requireAuth(req, res, 'reconcile_bank', true);
+      if (!sess) return;
+      const ym = pathname.replace('/api/reconcile/bank/', '').replace(/[^0-9-]/g, '');
+      const body = await readBody(req);
+      const store = readRawStore();
+      const result = reconcileBankConfirmationCsv(store, ym, body.csv_text || '');
+      if (result.ok && body.apply && result.matched_count > 0) {
+        saveStoreACID(store, sess.user.username, sess.user.role, {
+          bypassLockCheck: true,
+          auditAction: 'bank_utr_reconciled',
+          auditReason: `Reconciled ${result.matched_count} UTRs for ${ym}`
+        });
+      }
+      return sendJson(res, result.ok ? 200 : 400, result);
+    }
+
+    // 12. Audit Log Viewer & Point-in-Time Backups
+    if (req.method === 'GET' && pathname === '/api/audit') {
+      const sess = requireAuth(req, res, 'view_audit');
+      if (!sess) return;
+      const entityType = url.searchParams.get('entity_type') || '';
+      const entityId = url.searchParams.get('entity_id') || '';
+      const limit = Math.min(500, Number(url.searchParams.get('limit') || 150));
+      return sendJson(res, 200, { ok: true, logs: readAuditLogs({ limit, entity_type: entityType, entity_id: entityId }) });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/backups') {
+      const sess = requireAuth(req, res, 'manage_backups');
+      if (!sess) return;
+      return sendJson(res, 200, { ok: true, backups: listBackups() });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/backups/create') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const out = createBackupSnapshot(body.label || 'manual', sess.user.username);
+      return sendJson(res, 200, out);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/backups/restore') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const out = restoreBackupSnapshot(body.filename, sess.user.username, sess.user.role);
+      return sendJson(res, out.ok ? 200 : 400, out);
+    }
+
+    // 13. Guard against path traversal & unknown /api/* routes
+    if (req.url.includes('..') || pathname.includes('..')) {
+      return sendJson(res, 403, { ok: false, error: 'Forbidden path' });
+    }
+    if (pathname.startsWith('/api/')) {
+      return sendJson(res, 404, { ok: false, error: 'API route not found' });
+    }
+
+    // 14. Static Files
+    let target = pathname === '/' ? '/index.html' : pathname;
+    target = path.normalize(target).replace(/^(\.\.[/\\])+/, '');
+    const filePath = path.join(PUBLIC_DIR, target);
+    if (filePath.startsWith(PUBLIC_DIR) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      const ext = path.extname(filePath);
+      return serveStatic(res, filePath, MIME[ext] || 'application/octet-stream');
+    }
+
+    return serveStatic(res, path.join(PUBLIC_DIR, 'index.html'), MIME['.html']);
+  } catch (err) {
+    if (err && err.message === 'Invalid JSON payload') {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+    if (err && err.message === 'Payload too large') {
+      return sendJson(res, 413, { ok: false, error: err.message });
+    }
+    return sendJson(res, 500, { ok: false, error: err.message });
+  }
+});
+
+function startOptionalEbknLanListeners() {
+  if (process.env.HRMS_BIO_LAN !== '1') return;
+  const wsPort = Number(process.env.HRMS_EBKN_WS_PORT || 8089);
+  const tcpPort = Number(process.env.HRMS_EBKN_TCP_PORT || 5005);
+
+  const wsServer = http.createServer((_req, res) => {
+    res.writeHead(426, { 'Content-Type': 'text/plain' });
+    res.end('Upgrade Required (EBKN F500 WebSocket)');
+  });
+  wsServer.on('upgrade', (req, socket) => {
+    const key = req.headers['sec-websocket-key'];
+    if (!key) return socket.destroy();
+    const accept = computeWsAcceptKey(key);
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n' +
+      'Upgrade: websocket\r\n' +
+      'Connection: Upgrade\r\n' +
+      `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+    );
+    let pendingBuf = Buffer.alloc(0);
+    const remoteIp = socket.remoteAddress || '';
+    socket.on('data', (chunk) => {
+      pendingBuf = Buffer.concat([pendingBuf, chunk]);
+      while (pendingBuf.length >= 2) {
+        const frame = decodeWsFrame(pendingBuf);
+        if (!frame) break;
+        pendingBuf = pendingBuf.slice(frame.bytesConsumed);
+        if (frame.opcode === 0x8) { socket.end(); break; }
+        if (frame.opcode === 0x9) { continue; }
+        const parsed = parseEbknXmlMessage(frame.text);
+        if (parsed && parsed.device_sn) {
+          const store = readRawStore();
+          const ev = handleEbknEvent(store, parsed, { remoteIp, protocolOverride: 'ebkn_ws' });
+          saveStoreACID(store, `ebkn-ws:${parsed.device_sn}`, 'device', {
+            bypassLockCheck: true,
+            auditAction: ev.quarantined ? 'ebkn_ws_quarantined' : 'ebkn_ws_event',
+            auditReason: `EBKN WS ${parsed.cmd} from ${parsed.device_sn}`
+          });
+          const ackXml = buildEbknXmlAck(parsed.cmd, parsed.device_sn, true);
+          socket.write(encodeWsTextFrame(ackXml));
+        }
+      }
+    });
+    socket.on('error', () => {});
+  });
+  wsServer.on('error', (err) => console.warn(`[HRMS Bio WS] Port ${wsPort} unavailable: ${err.message}`));
+  wsServer.listen(wsPort, '0.0.0.0', () => {
+    console.log(`[HRMS Bio WS] Secureye/EBKN F500 WebSocket listening on 0.0.0.0:${wsPort}`);
+  });
+
+  const tcpServer = net.createServer((socket) => {
+    let buf = '';
+    const remoteIp = socket.remoteAddress || '';
+    socket.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      if (buf.includes('</')) {
+        const parsed = parseEbknXmlMessage(buf);
+        if (parsed && parsed.device_sn) {
+          const store = readRawStore();
+          const ev = handleEbknEvent(store, parsed, { remoteIp, protocolOverride: 'ebkn_logclient' });
+          saveStoreACID(store, `ebkn-tcp:${parsed.device_sn}`, 'device', {
+            bypassLockCheck: true,
+            auditAction: ev.quarantined ? 'ebkn_tcp_quarantined' : 'ebkn_tcp_event',
+            auditReason: `EBKN LogClient ${parsed.cmd} from ${parsed.device_sn}`
+          });
+          socket.write(buildEbknXmlAck(parsed.cmd, parsed.device_sn, true));
+          buf = '';
+        }
+      }
+      if (buf.length > 65536) buf = '';
+    });
+    socket.on('error', () => {});
+  });
+  tcpServer.on('error', (err) => console.warn(`[HRMS Bio TCP] Port ${tcpPort} unavailable: ${err.message}`));
+  tcpServer.listen(tcpPort, '0.0.0.0', () => {
+    console.log(`[HRMS Bio TCP] Secureye/EBKN LogClient TCP listening on 0.0.0.0:${tcpPort}`);
+  });
+}
+
+if (require.main === module) {
+  server.listen(PORT, HOST, () => {
+    console.log(`[HRMS v2.0] Enterprise Plug-and-Play HRMS running on ${HOST}:${PORT}`);
+    console.log(`[HRMS v2.0] External Drive Root: ${PAYROLL_ROOT}`);
+    startOptionalEbknLanListeners();
+  });
+}
+
+module.exports = { server };

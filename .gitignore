@@ -1,0 +1,43 @@
+# ============================================================================
+# Simple HR — Git Ignore Rules (Zero-Leak Security & Portability Standard)
+# ============================================================================
+
+# 1. PRIVATE USER DATA, SECRETS & DATABASE (NEVER COMMIT TO GIT)
+# Simple HR automatically creates a fresh local data/ store on first launch.
+data/
+*.db
+*.sqlite
+*.sqlite3
+.hrms_secret.key
+users_auth.json
+hrms_store.json
+audit_log.jsonl
+
+# 2. PORTABLE RUNTIME, CACHES & LOCAL IMPORTS
+vendor/
+runtime/
+cache/
+imports/
+node_modules/
+*.log
+*.pid
+
+# 3. OS & EDITOR ARTIFACTS
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# 4. ENVIRONMENT & LOCAL AGENT DIRECTORIES
+.env
+.env.*
+.agents/
+.claude/
+.cursor/
+.gemini/
+.opencode/
+AGENTS.md
+CLAUDE.md

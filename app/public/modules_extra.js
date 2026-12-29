@@ -1,0 +1,2601 @@
+'use strict';
+
+// HRMS v2.0 Companion Modules (Phases 1-5 + R&D Biometric & Bulk AI Suite):
+// - Auth Gate + Session/CSRF API Wrapper
+// - Dark / Light Fintech Theme Toggle
+// - Global Cmd+K Command Palette
+// - 2026 Indian Compliance & Exports Hub (EPFO ECR, ESIC MC, WB P.Tax, Bank Bulk, GL Journal, ZIP Pack, TDS Form 130, FnF/Gratuity)
+// - Biometric & Ops Hub (Auto-Detect Biometric Excel Importer, Live On-Time Attendance & Secure Device Setup, Arrears/Loans, Bank UTR Matcher)
+// - Employee Bulk Operations Suite (Bulk Upload/Import Excel, Bulk Export .xlsx, Sample Excel, In-App Multi-Select Bulk Edit, On-Device AI Data Fixer)
+// - 4-Step Guided Monthly Payroll Wizard + State Machine Controls
+// - Employee 360° Quick-Inspector Drawer (Audited 30s PII Reveal + Change-Log)
+// - Security, Immutable Audit Log & Point-in-Time Backups Governance View
+
+window.HRMS_V2 = (() => {
+  const v2State = {
+    user: null,
+    csrfToken: null,
+    alerts: [],
+    compTab: 'exports', // exports | tds | fnf | gl
+    opsTab: 'biometric', // biometric | biometric_live | arrears | reconcile
+    govTab: 'audit', // audit | backups | users | isolation
+    exportSummary: null,
+    checklist: null,
+    auditLogs: [],
+    backups: [],
+    users: [],
+    bioPreview: null,
+    bioExcelPreview: null,
+    bioDevices: [],
+    bioPending: [],
+    bioUnmappedPins: [],
+    bioNetwork: null,
+    bioScanResults: null,
+    bioScanning: false,
+    bioPrefill: null,
+    liveBoard: null,
+    newDeviceToken: null,
+    aiStatus: null,
+    bulkPreview: null,
+    bulkUseLlm: false,
+    bulkProvider: '',
+    bulkModel: '',
+    reconcilePreview: null,
+    fnfPreview: null,
+    tdsEmpId: null,
+    tdsPreview: null
+  };
+
+  async function apiFetch(url, opts = {}) {
+    const headers = { ...(opts.headers || {}) };
+    if (opts.method && opts.method !== 'GET' && v2State.csrfToken) {
+      headers['X-CSRF-Token'] = v2State.csrfToken;
+    }
+    if (opts.body && typeof opts.body === 'object' && !(opts.body instanceof FormData)) {
+      headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(opts.body);
+    }
+    const res = await fetch(url, { ...opts, headers });
+    const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+    if (res.status === 401) {
+      showAuthGate();
+      throw new Error(data.error || 'Session expired');
+    }
+    return { status: res.status, data };
+  }
+
+  function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        const idx = res.indexOf(',');
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = () => reject(new Error('Failed to read file'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // ---------- Theme Toggle ----------
+  function initTheme() {
+    const saved = localStorage.getItem('hrms_theme') || 'light';
+    applyTheme(saved);
+    const btn = document.getElementById('btn-theme-toggle');
+    if (btn) {
+      btn.onclick = () => {
+        const cur = document.documentElement.getAttribute('data-theme') || 'light';
+        applyTheme(cur === 'dark' ? 'light' : 'dark');
+      };
+    }
+  }
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('hrms_theme', theme);
+    const btn = document.getElementById('btn-theme-toggle');
+    if (btn) btn.textContent = theme === 'dark' ? '☀ Light' : '☾ Dark';
+  }
+
+  // ---------- Auth Gate ----------
+  function showAuthGate() {
+    document.getElementById('auth-gate').style.display = 'grid';
+    document.getElementById('app-shell').style.display = 'none';
+  }
+
+  function hideAuthGate() {
+    document.getElementById('auth-gate').style.display = 'none';
+    document.getElementById('app-shell').style.display = 'grid';
+  }
+
+  function applyUserChrome(user) {
+    v2State.user = user;
+    const nameEl = document.getElementById('rail-user-name');
+    const roleEl = document.getElementById('rail-user-role');
+    if (nameEl) nameEl.textContent = user.display_name || user.username;
+    if (roleEl) roleEl.textContent = String(user.role || '').toUpperCase().replace('_', ' ');
+
+    const isEss = user.role === 'ess';
+    document.querySelectorAll('[data-hide-ess="1"]').forEach((el) => {
+      el.style.display = isEss ? 'none' : '';
+    });
+  }
+
+  async function doLogin(username, password) {
+    const errEl = document.getElementById('login-error');
+    if (errEl) errEl.style.display = 'none';
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      if (errEl) {
+        errEl.textContent = data.error || 'Login failed';
+        errEl.style.display = 'block';
+      }
+      return false;
+    }
+    v2State.csrfToken = data.csrfToken;
+    applyUserChrome(data.user);
+    hideAuthGate();
+    await window.HRMS_LOAD_STORE();
+    return true;
+  }
+
+  function wireAuthUI() {
+    const form = document.getElementById('login-form');
+    if (form) {
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const u = document.getElementById('login-user').value.trim();
+        const p = document.getElementById('login-pass').value;
+        await doLogin(u, p);
+      };
+    }
+    document.querySelectorAll('[data-quick-login]').forEach((btn) => {
+      btn.onclick = () => doLogin(btn.dataset.quickLogin, btn.dataset.quickPass);
+    });
+    const logoutBtn = document.getElementById('btn-logout');
+    if (logoutBtn) {
+      logoutBtn.onclick = async () => {
+        await fetch('/api/auth/logout', { method: 'POST' });
+        v2State.user = null;
+        v2State.csrfToken = null;
+        showAuthGate();
+      };
+    }
+  }
+
+  // ---------- Global Cmd+K Command Palette ----------
+  function openCmdK() {
+    const bd = document.getElementById('cmdk-backdrop');
+    const inp = document.getElementById('cmdk-input');
+    bd.classList.add('open');
+    inp.value = '';
+    renderCmdK('');
+    setTimeout(() => inp.focus(), 20);
+  }
+
+  function closeCmdK() {
+    document.getElementById('cmdk-backdrop').classList.remove('open');
+  }
+
+  function renderCmdK(query) {
+    const q = String(query || '').trim().toLowerCase();
+    const items = [];
+    const views = [
+      { label: 'Overview Dashboard', sub: 'Analytics, MoM Waterfall & Alerts', act: () => jumpView('dashboard') },
+      { label: 'Monthly Payroll Calculator', sub: 'Edit attendance, Reverse CTC & Payslips', act: () => jumpView('payroll') },
+      { label: '4-Step Guided Payroll Wizard', sub: 'Step-by-step verify, lock & export', act: () => openPayrollWizard() },
+      { label: 'Employees Directory', sub: 'Filters, Bulk Edit, Bulk Upload & Employee 360°', act: () => jumpView('employees') },
+      { label: 'Employee Bulk Upload, Export & On-Device AI Fixer', sub: 'Sample Excel .xlsx, bulk import/update & local 127.0.0.1 AI data protection', act: () => openEmployeeBulkHub() },
+      { label: 'Biometric Excel Auto-Arrange Importer', sub: 'Auto-detect .xlsx/.xls/.csv/.dat & arrange attendance', act: () => { v2State.opsTab = 'biometric'; jumpView('operations'); } },
+      { label: 'Live On-Time Attendance & Biometric Devices', sub: 'Secure token/HMAC push setup & real-time punctuality board', act: () => { v2State.opsTab = 'biometric_live'; jumpView('operations'); } },
+      { label: 'Employee Biometric PIN Mapper', sub: 'Search, filter, sort & bulk-map terminal UserIDs with duplicate protection', act: () => openPinMapperDrawer() },
+      { label: 'FY Increments & YoY Report', sub: 'Apr–Mar appraisals & Reverse CTC sync', act: () => jumpView('increments') },
+      { label: 'Attendance & Leaves', sub: 'Monthly sheet, Leave register & shifts', act: () => jumpView('attendance') },
+      { label: '2026 Compliance & Exports', sub: 'EPFO ECR, ESIC MC, WB P.Tax, Bank, GL, ZIP, TDS, FnF', act: () => jumpView('compliance') },
+      { label: 'Biometric & Operations Hub', sub: 'Excel Auto-Arrange, Live Biometric, Arrears/Loans, Bank UTR Matcher', act: () => jumpView('operations') },
+      { label: 'Security, Audit & Backups', sub: 'Append-only Audit Log, RBAC Users & pg_dump Backups', act: () => jumpView('qa') },
+      { label: 'Toggle Dark / Light Theme', sub: 'Switch Fintech color mode', act: () => document.getElementById('btn-theme-toggle')?.click() }
+    ];
+    for (const v of views) {
+      if (!q || `${v.label} ${v.sub}`.toLowerCase().includes(q)) items.push(v);
+    }
+    const emps = (window.state?.store?.employees || []);
+    for (const e of emps) {
+      if (q && `${e.name} ${e.code} ${e.branch} ${e.department}`.toLowerCase().includes(q)) {
+        items.push({
+          label: `${e.name} (${e.code})`,
+          sub: `${e.branch || '—'} · ${e.department || '—'} · ${String(e.status || 'active').toUpperCase()} — Open 360° Inspector`,
+          act: () => openEmployee360(e.id)
+        });
+      }
+      if (items.length >= 18) break;
+    }
+
+    const list = document.getElementById('cmdk-list');
+    list.innerHTML = items.length === 0
+      ? '<div style="padding:18px;text-align:center;color:var(--muted)">No matching commands or employees.</div>'
+      : items.map((it, i) => `
+          <button class="cmdk-item ${i === 0 ? 'active' : ''}" data-cmdk-idx="${i}">
+            <div><strong>${esc(it.label)}</strong><div class="cmdk-item-sub">${esc(it.sub)}</div></div>
+            <span class="badge badge-info">Run</span>
+          </button>
+        `).join('');
+    list.querySelectorAll('[data-cmdk-idx]').forEach((btn) => {
+      btn.onclick = () => {
+        closeCmdK();
+        items[Number(btn.dataset.cmdkIdx)].act();
+      };
+    });
+  }
+
+  function jumpView(v) {
+    window.state.view = v;
+    if (v === 'operations' || v === 'compliance' || v === 'qa') {
+      loadViewData(v).then(() => window.render());
+    } else {
+      window.render();
+    }
+  }
+
+  function initCmdK() {
+    const btn = document.getElementById('btn-open-cmdk');
+    if (btn) btn.onclick = openCmdK;
+    const bd = document.getElementById('cmdk-backdrop');
+    if (bd) bd.addEventListener('click', (e) => { if (e.target.id === 'cmdk-backdrop') closeCmdK(); });
+    const inp = document.getElementById('cmdk-input');
+    if (inp) inp.oninput = (e) => renderCmdK(e.target.value);
+    document.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (bd.classList.contains('open')) closeCmdK();
+        else openCmdK();
+      } else if (e.key === 'Escape' && bd.classList.contains('open')) {
+        closeCmdK();
+      }
+    });
+  }
+
+  // ---------- Employee Bulk Upload, Export & On-Device AI Fixer Hub ----------
+  async function fetchAiStatus() {
+    try {
+      const r = await apiFetch('/api/ai/local/status');
+      if (r.data.ok) {
+        v2State.aiStatus = r.data;
+        const online = (r.data.providers || []).find((p) => p.online && (p.models || []).length > 0);
+        if (online && !v2State.bulkProvider) {
+          v2State.bulkProvider = online.id;
+          v2State.bulkModel = online.models[0];
+        }
+      }
+    } catch (_) {}
+  }
+
+  async function openEmployeeBulkHub() {
+    if (!v2State.aiStatus) await fetchAiStatus();
+    renderEmployeeBulkHubDrawer();
+  }
+
+  function renderEmployeeBulkHubDrawer() {
+    const ai = v2State.aiStatus || { on_device_only: true, deterministic_engine: 'active', llm_available: false, providers: [] };
+    const onlineProviders = (ai.providers || []).filter((p) => p.online);
+    const activeProv = onlineProviders.find((p) => p.id === v2State.bulkProvider) || onlineProviders[0] || null;
+    const prev = v2State.bulkPreview;
+
+    window.openDrawer('Employee Bulk Engine & On-Device AI Data Fixer', `
+      <div class="card" style="padding:13px;border-left:4px solid #0f766e;background:var(--bg-soft)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <div>
+            <strong style="font-size:13.5px">100% On-Device AI Data Protection (127.0.0.1 Only)</strong>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px">Zero cloud API calls. Employee PAN, Bank A/C, UAN &amp; salaries never leave your Mac or external SSD.</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <span class="badge badge-pass">Tier 1 Rules: ACTIVE</span>
+            <span class="badge ${ai.llm_available ? 'badge-pass' : 'badge-info'}">Tier 2 Local LLM: ${ai.llm_available ? `${onlineProviders.map((p) => p.name).join(', ')} Online` : 'Offline (Tier 1 Ready)'}</span>
+          </div>
+        </div>
+        ${onlineProviders.length > 0 ? `
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px;padding-top:8px;border-top:1px solid var(--border);font-size:12px">
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer">
+              <input type="checkbox" id="bulk-use-llm" ${v2State.bulkUseLlm ? 'checked' : ''} />
+              <strong>Assist with Local LLM</strong>
+            </label>
+            <select id="bulk-llm-provider" style="font-size:12px;padding:3px 6px">
+              ${onlineProviders.map((p) => `<option value="${esc(p.id)}" ${p.id === (activeProv?.id || '') ? 'selected' : ''}>${esc(p.name)} (${esc(p.endpoint)})</option>`).join('')}
+            </select>
+            <select id="bulk-llm-model" style="font-size:12px;padding:3px 6px">
+              ${(activeProv?.models || []).map((m) => `<option value="${esc(m)}" ${m === v2State.bulkModel ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+            </select>
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="card" style="padding:13px">
+        <h3 style="margin:0 0 8px">Step 1 — Sample Excel &amp; Bulk Export (.xlsx)</h3>
+        <p class="sub" style="margin:0 0 10px">Download the pre-formatted Sample Excel (includes <code>Employees_Template</code> + <code>Field_Guide</code>) or export your current staff directory to edit in Excel and re-upload.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <a class="btn btn-primary btn-sm" href="/api/employees/bulk/sample-xlsx" download>Download Sample Excel (.xlsx)</a>
+          <a class="btn btn-sm" href="/api/employees/bulk/export-xlsx?unmask=0" download>Bulk Export Masked (.xlsx)</a>
+          <a class="btn btn-sm" href="/api/employees/bulk/export-xlsx?unmask=1" download>Bulk Export Full Unmasked (.xlsx)</a>
+        </div>
+      </div>
+
+      <div class="card" style="padding:13px">
+        <h3 style="margin:0 0 8px">Step 2 — Bulk Upload / Bulk Update Excel</h3>
+        <p class="sub" style="margin:0 0 10px">Supports <code>.xlsx</code>, <code>.xls</code>, <code>.csv</code>, and <code>.tsv</code>. Matching Employee Codes are updated; new Codes are inserted automatically.</p>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <input type="file" id="bulk-emp-file" accept=".xlsx,.xls,.csv,.tsv" style="max-width:260px" />
+          <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
+            <input type="checkbox" id="bulk-auto-ai" checked />
+            Auto-Fix messy data with On-Device AI
+          </label>
+          <button class="btn btn-primary btn-sm" id="btn-bulk-parse">Parse &amp; Preview</button>
+        </div>
+      </div>
+
+      ${prev ? `
+        <div class="card" style="padding:13px">
+          <div class="toolbar" style="margin-bottom:10px">
+            <div>
+              <h3 style="margin:0">Step 3 — Preview, AI Fixes &amp; Atomic Apply</h3>
+              <div style="font-size:12px;color:var(--muted)">Format: <strong>${esc(prev.file_format)}</strong> · Sheet: <strong>${esc(prev.sheet_name || 'Sheet1')}</strong></div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn btn-sm" id="btn-bulk-run-ai" style="background:#0f766e;color:#fff;border-color:#0f766e">Run On-Device AI Fixer</button>
+              <button class="btn btn-primary btn-sm" id="btn-bulk-apply" ${prev.valid_count === 0 ? 'disabled' : ''}>Apply ${prev.valid_count} Valid Row(s) Atomically</button>
+            </div>
+          </div>
+
+          <div class="summary-strip" style="margin-bottom:12px">
+            <div><div class="summary-item-label">Total Rows</div><div class="summary-item-val">${prev.total_rows}</div></div>
+            <div><div class="summary-item-label">New Inserts</div><div class="summary-item-val accent">${prev.insert_count}</div></div>
+            <div><div class="summary-item-label">Updates</div><div class="summary-item-val">${prev.update_count}</div></div>
+            <div><div class="summary-item-label">Valid Ready</div><div class="summary-item-val accent">${prev.valid_count}</div></div>
+            <div><div class="summary-item-label">Errors / Warnings</div><div class="summary-item-val" style="color:${prev.error_count > 0 ? 'var(--risk-ink)' : 'var(--warn-ink)'}">${prev.error_count} / ${prev.warning_count}</div></div>
+            <div><div class="summary-item-label">AI Fixes</div><div class="summary-item-val" style="color:#0f766e">${prev.ai_report?.fixes_count || 0}</div></div>
+          </div>
+
+          ${prev.ai_report && prev.ai_report.fixes_count > 0 ? `
+            <details open style="margin-bottom:12px">
+              <summary style="cursor:pointer;font-weight:600;font-size:12.5px;color:#0f766e">On-Device AI Auto-Fixes (${prev.ai_report.fixes_count} change(s) — ${esc(prev.ai_report.engine_note || 'On-Device')})</summary>
+              <div class="table-wrap" style="max-height:180px;overflow-y:auto;margin-top:6px">
+                <table>
+                  <thead><tr><th>Row</th><th>Code</th><th>Field</th><th>Before</th><th>After</th><th>Reason</th></tr></thead>
+                  <tbody>
+                    ${(prev.ai_report.fixes || []).slice(0, 60).map((f) => `
+                      <tr>
+                        <td class="mono">${f.row}</td>
+                        <td class="mono">${esc(f.code || '—')}</td>
+                        <td><strong>${esc(f.field)}</strong></td>
+                        <td style="color:var(--risk-ink);text-decoration:line-through">${esc(String(f.before ?? ''))}</td>
+                        <td style="color:#0f766e;font-weight:600">${esc(String(f.after ?? ''))}</td>
+                        <td style="font-size:11.5px;color:var(--muted)">${esc(f.reason)}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          ` : ''}
+
+          <div class="table-wrap" style="max-height:260px;overflow-y:auto">
+            <table>
+              <thead><tr><th>Row</th><th>Action</th><th>Code</th><th>Name</th><th>Branch / Dept</th><th class="num">Gross / CTC</th><th>Validation</th></tr></thead>
+              <tbody>
+                ${(prev.rows || []).slice(0, 80).map((r) => `
+                  <tr>
+                    <td class="mono">${r.row_num}</td>
+                    <td><span class="badge ${r.action === 'insert' ? 'badge-pass' : 'badge-info'}">${esc(String(r.action || '').toUpperCase())}</span></td>
+                    <td class="mono">${esc(r.data?.code || '—')}</td>
+                    <td><strong>${esc(r.data?.name || '—')}</strong></td>
+                    <td>${esc(r.data?.branch || '—')} · ${esc(r.data?.department || '—')}</td>
+                    <td class="num">${fmtINR(r.data?.base_gross || r.data?.fixed_ctc || 0)}</td>
+                    <td style="font-size:11.5px">
+                      ${(r.errors || []).length > 0 ? `<span class="badge badge-risk">${esc(r.errors.join('; '))}</span>`
+                        : (r.warnings || []).length > 0 ? `<span class="badge badge-warn">${esc(r.warnings.join('; '))}</span>`
+                        : '<span class="badge badge-pass">Valid</span>'}
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
+    `, true);
+
+    const llmChk = document.getElementById('bulk-use-llm');
+    if (llmChk) llmChk.onchange = () => { v2State.bulkUseLlm = llmChk.checked; };
+    const provSel = document.getElementById('bulk-llm-provider');
+    if (provSel) provSel.onchange = () => {
+      v2State.bulkProvider = provSel.value;
+      const p = onlineProviders.find((x) => x.id === provSel.value);
+      v2State.bulkModel = p?.models?.[0] || '';
+      renderEmployeeBulkHubDrawer();
+    };
+    const modSel = document.getElementById('bulk-llm-model');
+    if (modSel) modSel.onchange = () => { v2State.bulkModel = modSel.value; };
+
+    const parseBtn = document.getElementById('btn-bulk-parse');
+    if (parseBtn) {
+      parseBtn.onclick = async () => {
+        const inp = document.getElementById('bulk-emp-file');
+        const file = inp?.files?.[0];
+        if (!file) return showToast('Please choose an .xlsx, .xls, or .csv file first');
+        try {
+          parseBtn.disabled = true;
+          parseBtn.textContent = 'Parsing...';
+          const b64 = await fileToBase64(file);
+          const autoFix = !!document.getElementById('bulk-auto-ai')?.checked;
+          const r = await apiFetch('/api/employees/bulk/parse', {
+            method: 'POST',
+            body: {
+              file_base64: b64,
+              filename: file.name,
+              auto_fix_ai: autoFix,
+              ai_options: {
+                use_llm: v2State.bulkUseLlm,
+                provider_id: v2State.bulkProvider,
+                model: v2State.bulkModel
+              }
+            }
+          });
+          if (!r.data.ok) return showToast(r.data.error || 'Parse failed');
+          v2State.bulkPreview = r.data;
+          showToast(`Parsed ${r.data.total_rows} rows (${r.data.ai_report?.fixes_count || 0} on-device AI fixes)`);
+          renderEmployeeBulkHubDrawer();
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          parseBtn.disabled = false;
+          parseBtn.textContent = 'Parse & Preview';
+        }
+      };
+    }
+
+    const aiBtn = document.getElementById('btn-bulk-run-ai');
+    if (aiBtn && prev) {
+      aiBtn.onclick = async () => {
+        try {
+          aiBtn.disabled = true;
+          aiBtn.textContent = 'Fixing on-device...';
+          const rawRows = (prev.rows || []).map((x) => x.data || x);
+          const r = await apiFetch('/api/employees/bulk/ai-fix', {
+            method: 'POST',
+            body: {
+              rows: rawRows,
+              use_llm: v2State.bulkUseLlm,
+              provider_id: v2State.bulkProvider,
+              model: v2State.bulkModel
+            }
+          });
+          if (!r.data.ok) return showToast(r.data.error || 'AI Fix failed');
+          v2State.bulkPreview = { ...prev, ...r.data };
+          showToast(`On-Device AI applied ${r.data.ai_report?.fixes_count || 0} fix(es)`);
+          renderEmployeeBulkHubDrawer();
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          aiBtn.disabled = false;
+          aiBtn.textContent = 'Run On-Device AI Fixer';
+        }
+      };
+    }
+
+    const applyBtn = document.getElementById('btn-bulk-apply');
+    if (applyBtn && prev) {
+      applyBtn.onclick = async () => {
+        try {
+          applyBtn.disabled = true;
+          applyBtn.textContent = 'Applying...';
+          const r = await apiFetch('/api/employees/bulk/apply', {
+            method: 'POST',
+            body: { rows: prev.rows || [] }
+          });
+          if (!r.data.ok) return showToast(r.data.error || 'Apply failed');
+          showToast(`Bulk Apply complete: ${r.data.inserted} inserted, ${r.data.updated} updated`);
+          v2State.bulkPreview = null;
+          window.closeDrawer();
+          await window.HRMS_LOAD_STORE();
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          applyBtn.disabled = false;
+        }
+      };
+    }
+  }
+
+  // ---------- In-App Multi-Select Bulk Edit Drawer ----------
+  function openEmployeeBulkEditDrawer(empIds) {
+    const ids = Array.isArray(empIds) ? empIds : [];
+    if (ids.length === 0) return showToast('Select at least one employee checkbox first');
+    const emap = window.getEmpMap();
+    const selected = ids.map((id) => emap.get(id)).filter(Boolean);
+    const branches = Array.from(new Set((window.state.store.employees || []).map((e) => e.branch).filter(Boolean))).sort();
+    const depts = Array.from(new Set((window.state.store.employees || []).map((e) => e.department).filter(Boolean))).sort();
+
+    window.openDrawer(`Bulk Edit ${selected.length} Selected Employee(s)`, `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+        ${selected.slice(0, 12).map((e) => `<span class="badge badge-info">${esc(e.code)} · ${esc(e.name)}</span>`).join('')}
+        ${selected.length > 12 ? `<span class="badge badge-warn">+${selected.length - 12} more</span>` : ''}
+      </div>
+      <p class="sub" style="margin:0 0 12px">Leave any field as <strong>No Change</strong> to keep each employee's existing value.</p>
+      <form id="bulk-edit-form" class="form-grid">
+        <div class="field">
+          <label>Branch</label>
+          <select name="branch">
+            <option value="">— No Change —</option>
+            ${branches.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label>Department</label>
+          <select name="department">
+            <option value="">— No Change —</option>
+            ${depts.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label>Salary Mode</label>
+          <select name="salary_mode">
+            <option value="">— No Change —</option>
+            <option value="fixed_gross">Fixed Gross</option>
+            <option value="reverse_ctc">Reverse All-Inclusive CTC</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Employment Status</label>
+          <select name="status" id="be-status">
+            <option value="">— No Change —</option>
+            <option value="active">Active</option>
+            <option value="left">Left / Separated</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Date of Leaving (if Left)</label>
+          <input type="date" name="dol" />
+        </div>
+        <div class="field">
+          <label>CL Balance Override</label>
+          <input type="number" name="balance_cl" step="0.5" placeholder="Leave blank for no change" />
+        </div>
+        <div class="field">
+          <label>EPF Enabled</label>
+          <select name="pf_enabled"><option value="">— No Change —</option><option value="true">Yes (Enabled)</option><option value="false">No (Disabled)</option></select>
+        </div>
+        <div class="field">
+          <label>ESIC Enabled</label>
+          <select name="esi_enabled"><option value="">— No Change —</option><option value="true">Yes (Enabled)</option><option value="false">No (Disabled)</option></select>
+        </div>
+        <div class="field">
+          <label>P.Tax Enabled</label>
+          <select name="ptax_enabled"><option value="">— No Change —</option><option value="true">Yes (Enabled)</option><option value="false">No (Disabled)</option></select>
+        </div>
+        <div class="field">
+          <label>Salary Adjustment Type</label>
+          <select name="salary_adjust_type">
+            <option value="none">None</option>
+            <option value="pct">Percentage Increase/Decrease (%)</option>
+            <option value="flat">Flat Amount Change (₹)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Adjustment Value (% or ₹)</label>
+          <input type="number" name="salary_adjust_val" step="0.1" value="0" />
+        </div>
+        <div style="grid-column:1 / -1;display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+          <button type="button" class="btn btn-sm" id="btn-be-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary">Apply Bulk Update (${selected.length})</button>
+        </div>
+      </form>
+    `, true);
+
+    document.getElementById('btn-be-cancel').onclick = () => window.closeDrawer();
+    document.getElementById('bulk-edit-form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const patch = {};
+      for (const k of ['branch', 'department', 'salary_mode', 'status', 'dol']) {
+        const v = String(fd.get(k) || '').trim();
+        if (v) patch[k] = v;
+      }
+      if (patch.status === 'left' && !patch.dol) {
+        return showToast('Please enter Date of Leaving (DOL) when setting status to Left');
+      }
+      for (const bk of ['pf_enabled', 'esi_enabled', 'ptax_enabled']) {
+        const v = String(fd.get(bk) || '');
+        if (v === 'true') patch[bk] = true;
+        else if (v === 'false') patch[bk] = false;
+      }
+      const cl = String(fd.get('balance_cl') || '').trim();
+      if (cl !== '') patch.balance_cl = Number(cl);
+      const adjType = String(fd.get('salary_adjust_type') || 'none');
+      const adjVal = Number(fd.get('salary_adjust_val') || 0);
+      if (adjType !== 'none' && adjVal !== 0) {
+        patch.salary_adjust_type = adjType;
+        patch.salary_adjust_val = adjVal;
+      }
+
+      const r = await apiFetch('/api/employees/bulk/edit', {
+        method: 'POST',
+        body: { employee_ids: ids, patch }
+      });
+      if (!r.data.ok) return showToast(r.data.error || 'Bulk edit failed');
+      window.state.selectedEmpIds = [];
+      window.closeDrawer();
+      showToast(`Bulk updated ${r.data.modified_count} employee(s)`);
+      await window.HRMS_LOAD_STORE();
+    };
+  }
+
+  // ---------- Employee 360° Quick-Inspector Drawer (Instant Open, Audited 30s PII Reveal & Live Snapshot) ----------
+  let active360EmpId = null;
+  let pii360Timer = null;
+  let pii360Interval = null;
+
+  function clear360Timers() {
+    if (pii360Timer) { clearTimeout(pii360Timer); pii360Timer = null; }
+    if (pii360Interval) { clearInterval(pii360Interval); pii360Interval = null; }
+    active360EmpId = null;
+  }
+
+  function openEmployee360(empId) {
+    clear360Timers();
+    const e = window.getEmpMap().get(empId);
+    if (!e) {
+      showToast('Employee record not found');
+      return;
+    }
+    active360EmpId = empId;
+
+    const statusStr = String(e.status || 'active').toLowerCase();
+    const comp = window.getEmployeeComp(e);
+    const basicRatio = Number(window.state.store.policies?.pf_basic_ratio ?? 0.5);
+    const basic = Number(e.basic_fixed) > 0 ? Number(e.basic_fixed) : Math.round(comp.gross * basicRatio);
+    const ratioPct = comp.gross > 0 ? Math.round((basic / comp.gross) * 1000) / 10 : 100;
+    const wageFloorOk = ratioPct >= 50;
+    const isReverseCtc = e.salary_mode === 'reverse_ctc';
+
+    // Locate selected or latest payroll record for this employee
+    const monthsMap = window.state.store?.payroll_months || {};
+    const sortedMonths = Object.keys(monthsMap).sort().reverse();
+    const prefMonth = window.state.selectedMonth;
+    let snapYm = null;
+    let snapRec = null;
+    if (prefMonth && monthsMap[prefMonth]) {
+      const found = (monthsMap[prefMonth].records || []).find((r) => r.employee_id === empId);
+      if (found) { snapYm = prefMonth; snapRec = found; }
+    }
+    if (!snapRec) {
+      for (const m of sortedMonths) {
+        const found = (monthsMap[m].records || []).find((r) => r.employee_id === empId);
+        if (found) { snapYm = m; snapRec = found; break; }
+      }
+    }
+
+    const snapDed = snapRec
+      ? (Number(snapRec.pf_emp || 0) + Number(snapRec.esi_emp || 0) + Number(snapRec.ptax || 0) + Number(snapRec.tds || 0) + Number(snapRec.advance_ded || 0))
+      : 0;
+    const payStatus = String(snapRec?.payment_status || 'pending').toLowerCase();
+    const payBadgeCls = payStatus === 'paid' ? 'badge-pass' : (payStatus === 'hold' ? 'badge-warn' : 'badge-info');
+
+    const renderPiiFields = (src) => `
+      <div class="emp360-pii-item"><span class="muted">Bank A/C</span><strong class="mono">${esc(src.bank_account || '—')}</strong></div>
+      <div class="emp360-pii-item"><span class="muted">IFSC</span><strong class="mono">${esc(src.ifsc || '—')}</strong></div>
+      <div class="emp360-pii-item"><span class="muted">PAN</span><strong class="mono">${esc(src.pan || '—')}</strong></div>
+      <div class="emp360-pii-item"><span class="muted">Aadhaar</span><strong class="mono">${esc(src.aadhaar || '—')}</strong></div>
+      <div class="emp360-pii-item"><span class="muted">UAN (12d)</span><strong class="mono">${esc(src.uan || '—')}</strong></div>
+      <div class="emp360-pii-item"><span class="muted">ESIC IP (10d)</span><strong class="mono">${esc(src.esic_ip || '—')}</strong></div>
+      <div class="emp360-pii-item" style="grid-column:1 / -1"><span class="muted">DOJ / DOL</span><strong class="mono">${esc(e.doj || '—')} / ${esc(e.dol || (statusStr === 'active' ? 'Active' : '—'))}</strong></div>
+    `;
+
+    window.openDrawer(`Employee 360° — ${e.name}`, `
+      <div class="emp360-badges">
+        <span class="badge ${statusStr === 'active' ? 'badge-pass' : 'badge-risk'}">${esc(statusStr.toUpperCase())}</span>
+        <span class="badge badge-info">${esc(e.code || '—')} · ${esc(e.branch || '—')} · ${esc(e.department || '—')}</span>
+        <span class="badge ${wageFloorOk ? 'badge-pass' : 'badge-warn'}">50% Labour Code: ${ratioPct}% Basic</span>
+      </div>
+
+      <div class="emp360-kpi-grid">
+        <div class="inc-preview-card accent">
+          <div class="inc-preview-label">Monthly CTC</div>
+          <div class="inc-preview-val">${fmtINR(comp.ctc)}</div>
+          <div class="yoy-cell-sub">Gross ${fmtINR(comp.gross)} · In-Hand ${fmtINR(comp.net_pay)}</div>
+        </div>
+        <div class="inc-preview-card">
+          <div class="inc-preview-label">Statutory Snapshot</div>
+          <div class="inc-preview-val">PF ${fmtINR(comp.pf_emp)}+${fmtINR(comp.pf_com)}</div>
+          <div class="yoy-cell-sub">ESI ${fmtINR(comp.esi_emp)}+${fmtINR(comp.esi_com)} · P.Tax ${fmtINR(comp.ptax)}</div>
+        </div>
+        <div class="inc-preview-card">
+          <div class="inc-preview-label">Biometric PIN &amp; Leave</div>
+          <div class="inc-preview-val mono">${e.biometric_pin ? `PIN ${esc(e.biometric_pin)}` : 'Unmapped'}</div>
+          <div class="yoy-cell-sub">CL Balance: <strong>${Number(e.balance_cl ?? 0)}</strong> day(s)</div>
+        </div>
+        <div class="inc-preview-card">
+          <div class="inc-preview-label">Salary Mode</div>
+          <div class="inc-preview-val">${isReverseCtc ? 'Reverse CTC' : 'Fixed Gross'}</div>
+          <div class="yoy-cell-sub">${e.pf_enabled ? 'PF' : 'No PF'} · ${e.esi_enabled ? 'ESIC' : 'No ESIC'} · ${e.ptax_enabled ? 'P.Tax' : 'No P.Tax'}</div>
+        </div>
+      </div>
+
+      <div class="card" style="padding:13px">
+        <div class="toolbar" style="margin-bottom:8px">
+          <h3 style="margin:0">Payroll &amp; Attendance Snapshot${snapYm ? ` (${esc(monthLabel(snapYm))})` : ''}</h3>
+          ${snapRec ? `<span class="badge ${payBadgeCls}">${esc(payStatus.toUpperCase())}</span>` : ''}
+        </div>
+        ${snapRec ? `
+          <div class="emp360-payroll-grid">
+            <div class="emp360-metric"><div class="emp360-metric-lbl">Present / CL</div><div class="emp360-metric-val">${Number(snapRec.present_days || 0)} / ${Number(snapRec.cl_taken || 0)}</div></div>
+            <div class="emp360-metric"><div class="emp360-metric-lbl">Late / Payable</div><div class="emp360-metric-val">${Number(snapRec.late_days || 0)} / ${Number(snapRec.payable_days || 0)}d</div></div>
+            <div class="emp360-metric"><div class="emp360-metric-lbl">Earned Gross</div><div class="emp360-metric-val">${fmtINR(snapRec.earned_gross || 0)}</div></div>
+            <div class="emp360-metric"><div class="emp360-metric-lbl">Deductions</div><div class="emp360-metric-val ded">-${fmtINR(snapDed)}</div></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-size:12.5px">
+            <span class="muted">In-Hand Bank Payout${snapRec.utr_number ? ` · UTR <code class="mono">${esc(snapRec.utr_number)}</code>` : ''}</span>
+            <strong style="font-size:15px;color:var(--accent)">${fmtINR(snapRec.in_hand_bank || 0)}</strong>
+          </div>
+        ` : '<div style="font-size:12.5px;color:var(--muted)">No monthly payroll record generated for this employee yet.</div>'}
+      </div>
+
+      <div class="card" style="padding:13px">
+        <div class="toolbar" style="margin-bottom:8px">
+          <h3 style="margin:0">Encrypted PII Vault (AES-256-GCM)</h3>
+          <div style="display:flex;gap:6px;align-items:center">
+            <span id="pii-360-countdown" class="badge badge-warn" style="display:none"></span>
+            <button type="button" class="btn btn-sm" id="btn-reveal-pii-360">Reveal for 30s (Audited)</button>
+            <button type="button" class="btn btn-sm" id="btn-mask-pii-360" style="display:none">Mask Now</button>
+          </div>
+        </div>
+        <div id="pii-vault-box" class="emp360-pii-grid">${renderPiiFields(e)}</div>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary btn-sm" id="btn-360-edit">Edit Employee</button>
+        ${snapRec ? `<button type="button" class="btn btn-sm" id="btn-360-payslip">View Payslip</button>` : ''}
+        ${snapRec ? `<button type="button" class="btn btn-sm" id="btn-360-payslip-pdf">Payslip PDF</button>` : ''}
+        <button type="button" class="btn btn-sm" id="btn-360-pinmap">Map Biometric PIN</button>
+        <a class="btn btn-sm" href="/api/tds/form130-pdf/${encodeURIComponent(e.id)}" download>Form 130 (Form 16) PDF</a>
+        ${statusStr === 'left' ? `<a class="btn btn-sm" href="/api/fnf/pdf/${encodeURIComponent(e.id)}" download>FnF Settlement PDF</a>` : ''}
+      </div>
+
+      <div class="card" style="padding:13px">
+        <h3 style="margin:0 0 8px">Per-Employee Change-Log</h3>
+        <div id="emp-360-audit-box" style="font-size:12px;color:var(--muted)">Loading audit history…</div>
+      </div>
+    `, true);
+
+    const editBtn = document.getElementById('btn-360-edit');
+    if (editBtn) editBtn.onclick = () => { clear360Timers(); window.openEmployeeDrawer(empId); };
+
+    const psBtn = document.getElementById('btn-360-payslip');
+    if (psBtn && snapYm) {
+      psBtn.onclick = () => {
+        clear360Timers();
+        window.state.selectedMonth = snapYm;
+        if (typeof window.openPayslip === 'function') window.openPayslip(empId);
+      };
+    }
+    const psPdfBtn = document.getElementById('btn-360-payslip-pdf');
+    if (psPdfBtn && snapYm) {
+      psPdfBtn.onclick = () => {
+        window.state.selectedMonth = snapYm;
+        if (typeof window.downloadPayslipPDF === 'function') window.downloadPayslipPDF(empId);
+      };
+    }
+    const pinBtn = document.getElementById('btn-360-pinmap');
+    if (pinBtn) pinBtn.onclick = () => { clear360Timers(); openPinMapperDrawer(); };
+
+    const revBtn = document.getElementById('btn-reveal-pii-360');
+    const maskBtn = document.getElementById('btn-mask-pii-360');
+    const cdBadge = document.getElementById('pii-360-countdown');
+
+    const maskNow = (silent = false) => {
+      if (pii360Timer) { clearTimeout(pii360Timer); pii360Timer = null; }
+      if (pii360Interval) { clearInterval(pii360Interval); pii360Interval = null; }
+      const box = document.getElementById('pii-vault-box');
+      if (box && active360EmpId === empId) box.innerHTML = renderPiiFields(e);
+      if (revBtn) { revBtn.style.display = ''; revBtn.disabled = false; revBtn.textContent = 'Reveal for 30s (Audited)'; }
+      if (maskBtn) maskBtn.style.display = 'none';
+      if (cdBadge) cdBadge.style.display = 'none';
+      if (!silent) showToast('PII re-masked');
+    };
+
+    if (maskBtn) maskBtn.onclick = () => maskNow(false);
+
+    if (revBtn) {
+      revBtn.onclick = async () => {
+        revBtn.disabled = true;
+        revBtn.textContent = 'Decrypting…';
+        try {
+          const r = await apiFetch(`/api/pii/reveal/${encodeURIComponent(empId)}`);
+          if (active360EmpId !== empId) return;
+          if (!r.data.ok) {
+            revBtn.disabled = false;
+            revBtn.textContent = 'Reveal for 30s (Audited)';
+            return showToast(r.data.error || 'PII reveal not permitted');
+          }
+          const p = r.data.pii || {};
+          const box = document.getElementById('pii-vault-box');
+          if (box) box.innerHTML = renderPiiFields(p);
+          revBtn.style.display = 'none';
+          if (maskBtn) maskBtn.style.display = '';
+          let secs = 30;
+          if (cdBadge) { cdBadge.textContent = `Auto-masking in ${secs}s`; cdBadge.style.display = ''; }
+          showToast('PII decrypted & logged to immutable Audit Trail');
+          pii360Interval = setInterval(() => {
+            secs -= 1;
+            if (active360EmpId !== empId) { clear360Timers(); return; }
+            if (cdBadge && secs > 0) cdBadge.textContent = `Auto-masking in ${secs}s`;
+          }, 1000);
+          pii360Timer = setTimeout(() => maskNow(true), 30000);
+        } catch (err) {
+          revBtn.disabled = false;
+          revBtn.textContent = 'Reveal for 30s (Audited)';
+          showToast(err.message || 'PII reveal failed');
+        }
+      };
+    }
+
+    // Load per-employee audit log asynchronously without blocking drawer open
+    apiFetch(`/api/audit?entity_type=employee&entity_id=${encodeURIComponent(empId)}&limit=10`)
+      .then((r) => {
+        if (active360EmpId !== empId) return;
+        const box = document.getElementById('emp-360-audit-box');
+        if (!box) return;
+        if (r.status === 403) {
+          box.innerHTML = '<span class="muted">Audit history is restricted to HR / Admin / Auditor roles.</span>';
+          return;
+        }
+        const logs = r.data?.ok ? (r.data.logs || []) : [];
+        if (logs.length === 0) {
+          box.innerHTML = '<span class="muted">No recent audited events for this employee yet.</span>';
+          return;
+        }
+        box.innerHTML = logs.map((a) => `
+          <div class="emp360-audit-row">
+            <div><strong class="mono">${esc(a.action)}</strong> by ${esc(a.actor || 'system')}</div>
+            <span class="muted">${a.ts ? new Date(a.ts).toLocaleString('en-IN') : '—'}</span>
+          </div>
+        `).join('');
+      })
+      .catch(() => {
+        if (active360EmpId !== empId) return;
+        const box = document.getElementById('emp-360-audit-box');
+        if (box) box.innerHTML = '<span class="muted">Unable to load audit log right now.</span>';
+      });
+  }
+
+  // ---------- 4-Step Guided Monthly Payroll Wizard ----------
+  async function openPayrollWizard() {
+    const ym = window.state.selectedMonth;
+    const mobj = window.state.store.payroll_months[ym];
+    if (!mobj) return;
+    let chk = { checks: [], blockers: [], warnings: [], ready_to_lock: true };
+    try {
+      const r = await apiFetch(`/api/payroll/checklist/${ym}`);
+      if (r.data.ok) chk = r.data;
+    } catch (_) {}
+
+    const st = mobj.status || 'draft';
+    const nextAction = st === 'draft' ? 'reviewed' : (st === 'reviewed' ? 'approved' : (st === 'approved' ? 'locked' : (st === 'locked' ? 'paid' : null)));
+
+    window.openDrawer(`4-Step Guided Payroll Run Wizard — ${monthLabel(ym)}`, `
+      <div class="state-steps" style="margin-bottom:8px">
+        ${['draft', 'reviewed', 'approved', 'locked', 'paid'].map((s, idx) => {
+          const curIdx = ['draft', 'reviewed', 'approved', 'locked', 'paid'].indexOf(st);
+          const cls = idx < curIdx ? 'done' : (idx === curIdx ? 'current' : '');
+          return `<span class="state-step ${cls}">${idx + 1}. ${s}</span>`;
+        }).join('')}
+      </div>
+
+      <div class="card" style="padding:14px">
+        <h3>Step 1 &amp; 2 — Pre-Run Anomaly &amp; Compliance Checklist</h3>
+        <div class="check-list">
+          ${(chk.checks || []).map((c) => `
+            <div class="check-row ${c.passed ? 'pass' : 'fail'}">
+              <span>${c.passed ? '✓' : '⚠'} ${esc(c.label)}</span>
+              <span class="badge ${c.passed ? 'badge-pass' : 'badge-warn'}">${c.passed ? 'PASS' : `${c.count} Flag(s)`}</span>
+            </div>
+          `).join('')}
+        </div>
+        ${(chk.warnings || []).length > 0 ? `
+          <details style="margin-top:10px;font-size:12px">
+            <summary style="cursor:pointer;font-weight:600;color:var(--warn-ink)">Inspect ${chk.warnings.length} Warning Detail(s)</summary>
+            <div style="margin-top:6px;max-height:140px;overflow-y:auto;display:grid;gap:4px">
+              ${chk.warnings.slice(0, 25).map((w) => `<div><strong>${esc(w.code || w.emp)}:</strong> ${esc(w.detail)}</div>`).join('')}
+            </div>
+          </details>
+        ` : ''}
+      </div>
+
+      <div class="card" style="padding:14px">
+        <h3>Step 3 — Workflow State Transition &amp; Lock</h3>
+        <p class="sub" style="margin-bottom:10px">Current status: <strong>${st.toUpperCase()}</strong>. Locking automatically creates a pre-lock backup snapshot and blocks silent edits.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${nextAction ? `<button class="btn btn-primary" id="btn-wiz-advance" data-next="${nextAction}">Advance to ${nextAction.toUpperCase()} →</button>` : '<span class="badge badge-pass">Month Completed &amp; PAID</span>'}
+          ${(st === 'locked' || st === 'paid') && v2State.user?.role === 'super_admin' ? `<button class="btn btn-danger btn-sm" id="btn-wiz-reopen">Super Admin Reopen</button>` : ''}
+        </div>
+      </div>
+
+      <div class="card" style="padding:14px">
+        <h3>Step 4 — One-Click Statutory &amp; Bank Exports</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <a class="btn btn-primary btn-sm" href="/api/exports/pack/${ym}" download>Download All-in-One Compliance ZIP</a>
+          <a class="btn btn-sm" href="/api/exports/ecr/${ym}" download>EPFO ECR .txt</a>
+          <a class="btn btn-sm" href="/api/exports/esic/${ym}" download>ESIC MC .xls</a>
+          <a class="btn btn-sm" href="/api/exports/ptax/${ym}" download>WB P.Tax Form III</a>
+          <a class="btn btn-sm" href="/api/exports/bank/${ym}?format=hdfc" download>HDFC Bank CSV</a>
+          <a class="btn btn-sm" href="/api/exports/gl/${ym}" download>Accounting GL CSV</a>
+        </div>
+      </div>
+    `, true);
+
+    const advBtn = document.getElementById('btn-wiz-advance');
+    if (advBtn) {
+      advBtn.onclick = async () => {
+        const res = await apiFetch(`/api/payroll/transition/${ym}`, { method: 'POST', body: { status: advBtn.dataset.next } });
+        if (!res.data.ok) return showToast(res.data.error);
+        showToast(`Payroll ${ym} moved to ${advBtn.dataset.next.toUpperCase()}`);
+        await window.HRMS_LOAD_STORE();
+        openPayrollWizard();
+      };
+    }
+    const reopenBtn = document.getElementById('btn-wiz-reopen');
+    if (reopenBtn) {
+      reopenBtn.onclick = async () => {
+        const reason = prompt('Mandatory audit reason to reopen this LOCKED/PAID month:');
+        if (!reason) return;
+        const res = await apiFetch(`/api/payroll/transition/${ym}`, { method: 'POST', body: { status: 'draft', reason } });
+        if (!res.data.ok) return showToast(res.data.error);
+        showToast(`Payroll ${ym} reopened to DRAFT (audited)`);
+        await window.HRMS_LOAD_STORE();
+        openPayrollWizard();
+      };
+    }
+  }
+
+  // ---------- 2026 Compliance & Exports Hub View ----------
+  function renderComplianceView() {
+    const months = Object.keys(window.state.store.payroll_months || {}).sort();
+    const ym = window.state.selectedMonth || months[months.length - 1];
+    const sum = v2State.exportSummary;
+    const emps = window.state.store.employees || [];
+    const activeTdsId = v2State.tdsEmpId || emps[0]?.id || '';
+
+    return `
+      <div class="view">
+        <div class="card">
+          <div class="toolbar">
+            <div class="tab-bar">
+              <button class="tab-btn ${v2State.compTab === 'exports' ? 'active' : ''}" data-comp-tab="exports">Statutory &amp; Bank Exports</button>
+              <button class="tab-btn ${v2State.compTab === 'tds' ? 'active' : ''}" data-comp-tab="tds">Income-tax Act 2025 (TDS / Form 130)</button>
+              <button class="tab-btn ${v2State.compTab === 'fnf' ? 'active' : ''}" data-comp-tab="fnf">2-Day FnF &amp; Gratuity</button>
+              <button class="tab-btn ${v2State.compTab === 'gl' ? 'active' : ''}" data-comp-tab="gl">Accounting GL Journal</button>
+            </div>
+            <div class="toolbar-group">
+              <select id="comp-month">
+                ${months.map((m) => `<option value="${m}" ${m === ym ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}
+              </select>
+              <a class="btn btn-primary btn-sm" href="/api/exports/pack/${ym}" download>Download Monthly Compliance ZIP</a>
+            </div>
+          </div>
+        </div>
+
+        ${v2State.compTab === 'exports' ? `
+          <div class="export-grid" style="margin-top:14px">
+            <div class="export-card">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <h3 style="margin:0">EPFO ECR v2 (.txt)</h3>
+                  <span class="badge badge-info">Ceiling ${fmtINR(sum?.epfo_rule?.wage_ceiling || 25000)}</span>
+                </div>
+                <p class="sub" style="margin:6px 0 8px">11-column <code>#~#</code> delimited, zero-header. Dual effective-dated ceiling (₹15k ≤16 Sep 2026 / ₹25k ≥17 Sep 2026).</p>
+                <div class="export-stat">${fmtINR(sum?.ecr?.grand_challan_payable || 0)}</div>
+                <div class="yoy-cell-sub">${sum?.ecr?.member_count || 0} PF members · Admin ${fmtINR(sum?.ecr?.admin_charges || 0)}</div>
+              </div>
+              <a class="btn btn-primary btn-sm" href="/api/exports/ecr/${ym}" download>Download EPFO ECR .txt</a>
+            </div>
+
+            <div class="export-card">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <h3 style="margin:0">ESIC MC Upload (.xls)</h3>
+                  <span class="badge badge-info">6-Mo Lock</span>
+                </div>
+                <p class="sub" style="margin:6px 0 8px">6 Text columns, upward rupee rounding, contractual gross check (₹21k / ₹25k PwD) &amp; Reason Codes 0–13.</p>
+                <div class="export-stat">${fmtINR(sum?.esic?.grand_challan_payable || 0)}</div>
+                <div class="yoy-cell-sub">${sum?.esic?.ip_count || 0} IPs · Emp ${fmtINR(sum?.esic?.total_esi_emp || 0)} + Org ${fmtINR(sum?.esic?.total_esi_org || 0)}</div>
+              </div>
+              <a class="btn btn-primary btn-sm" href="/api/exports/esic/${ym}" download>Download ESIC MC .xls</a>
+            </div>
+
+            <div class="export-card">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <h3 style="margin:0">West Bengal P.Tax Form III</h3>
+                  <span class="badge badge-info">Due 21st</span>
+                </div>
+                <p class="sub" style="margin:6px 0 8px">Slab-wise Form III return + Tamluk / Contai / Kolkata branch PTRC totals.</p>
+                <div class="export-stat">${fmtINR(sum?.ptax?.total_tax || 0)}</div>
+                <div class="yoy-cell-sub">Official WB slabs: Nil / ₹110 / ₹130 / ₹150 / ₹200</div>
+              </div>
+              <a class="btn btn-primary btn-sm" href="/api/exports/ptax/${ym}" download>Download WB Form III CSV</a>
+            </div>
+
+            <div class="export-card">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <h3 style="margin:0">Bank Bulk Payout</h3>
+                  <span class="badge badge-info">IFSC Validated</span>
+                </div>
+                <p class="sub" style="margin:6px 0 8px">Validated 11-char IFSC, stripped special chars, Text-typed A/C, auto IFT/NEFT/RTGS routing.</p>
+                <div class="export-stat">${fmtINR(sum?.bank?.total_amount || 0)}</div>
+                <div class="yoy-cell-sub">${sum?.bank?.transfer_count || 0} transfers · ${(sum?.bank?.warnings || []).length} IFSC/A/C warning(s)</div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <a class="btn btn-primary btn-sm" href="/api/exports/bank/${ym}?format=hdfc" download>HDFC ENet</a>
+                <a class="btn btn-sm" href="/api/exports/bank/${ym}?format=icici" download>ICICI CIB</a>
+                <a class="btn btn-sm" href="/api/exports/bank/${ym}?format=sbi" download>SBI CMP</a>
+              </div>
+            </div>
+
+            <div class="export-card">
+              <div>
+                <h3 style="margin:0">Accounting GL Journal</h3>
+                <p class="sub" style="margin:6px 0 8px">Balanced Double-Entry Debit/Credit journal voucher ready for Tally or Zoho Books.</p>
+                <div class="export-stat">${fmtINR(sum?.gl?.total_debit || 0)}</div>
+                <div class="yoy-cell-sub">Dr = Cr Balanced (${(sum?.gl?.entries || []).length} ledger lines)</div>
+              </div>
+              <a class="btn btn-primary btn-sm" href="/api/exports/gl/${ym}" download>Download GL Journal CSV</a>
+            </div>
+
+            <div class="export-card">
+              <div>
+                <h3 style="margin:0">All-in-One Compliance ZIP</h3>
+                <p class="sub" style="margin:6px 0 8px">Bundles ECR .txt, ESIC .xls, WB Form III, HDFC Bank CSV, GL Journal + all employee A4 PDF payslips.</p>
+                <div class="export-stat">1 Click</div>
+                <div class="yoy-cell-sub">Accountant &amp; CA-ready monthly archive</div>
+              </div>
+              <a class="btn btn-primary btn-sm" href="/api/exports/pack/${ym}" download>Download Complete ZIP</a>
+            </div>
+          </div>
+        ` : v2State.compTab === 'tds' ? `
+          <div class="card" style="margin-top:14px">
+            <h2>Income-tax Act, 2025 — Sec 392(1) TDS &amp; Form 130 (Form 16)</h2>
+            <p class="sub">New Regime Default (₹75,000 Std Ded, 7 slabs, ₹60,000 Sec 87A Rebate up to ₹12.75L gross + Marginal Relief) vs. Old Regime.</p>
+            <div class="toolbar" style="margin-bottom:14px">
+              <div class="toolbar-group">
+                <select id="tds-emp-sel">
+                  ${emps.map((e) => `<option value="${e.id}" ${e.id === activeTdsId ? 'selected' : ''}>${esc(e.name)} (${esc(e.code)} · ${fmtINR(e.base_gross)}/mo)</option>`).join('')}
+                </select>
+                <select id="tds-regime-sel">
+                  <option value="new">New Regime (2025 Act Default)</option>
+                  <option value="old">Old Regime (80C / 80D / HRA)</option>
+                </select>
+                <button class="btn btn-primary btn-sm" id="btn-calc-tds">Compute TDS</button>
+              </div>
+              <a class="btn btn-sm" id="btn-dl-form130" href="/api/tds/form130-pdf/${encodeURIComponent(activeTdsId)}" download>Download Form 130 PDF</a>
+            </div>
+            ${v2State.tdsPreview ? `
+              <div class="summary-strip">
+                <div><div class="summary-item-label">Annual Gross</div><div class="summary-item-val">${fmtINR(v2State.tdsPreview.annual_gross)}</div></div>
+                <div><div class="summary-item-label">Taxable Income</div><div class="summary-item-val">${fmtINR(v2State.tdsPreview.taxable_income)}</div></div>
+                <div><div class="summary-item-label">87A Rebate / Relief</div><div class="summary-item-val accent">-${fmtINR(v2State.tdsPreview.rebate_87a + (v2State.tdsPreview.marginal_relief || 0))}</div></div>
+                <div><div class="summary-item-label">Annual Tax (+4% Cess)</div><div class="summary-item-val">${fmtINR(v2State.tdsPreview.annual_tax)}</div></div>
+                <div><div class="summary-item-label">Monthly TDS</div><div class="summary-item-val accent">${fmtINR(v2State.tdsPreview.monthly_tds)}/mo</div></div>
+              </div>
+            ` : '<div style="color:var(--muted);font-size:13px">Select an employee and click <strong>Compute TDS</strong>.</div>'}
+          </div>
+        ` : v2State.compTab === 'fnf' ? `
+          <div class="card" style="margin-top:14px">
+            <h2>2-Working-Day Full &amp; Final (FnF) Settlement &amp; Gratuity Engine</h2>
+            <p class="sub">Code on Wages Sec 17(2) mandates unpaid wage settlement within 2 working days of Last Working Day. Gratuity uses <code>(15 × Last Wages × Years) / 26</code> (₹20L cap).</p>
+            <div class="form-grid" style="margin-bottom:14px">
+              <div class="field">
+                <label>Employee</label>
+                <select id="fnf-emp-sel">
+                  ${emps.map((e) => `<option value="${e.id}">${esc(e.name)} (${esc(e.code)} · ${esc(e.status)} · DOL: ${esc(e.dol || 'Active')})</option>`).join('')}
+                </select>
+              </div>
+              <div class="field"><label>Last Working Day (DOL)</label><input type="date" id="fnf-dol" value="${new Date().toISOString().slice(0, 10)}" /></div>
+              <div class="field"><label>Worked Days in Exit Month</label><input type="number" id="fnf-worked" value="15" /></div>
+              <div class="field"><label>Pending Advances / Recoveries (₹)</label><input type="number" id="fnf-rec" value="0" /></div>
+            </div>
+            <div style="display:flex;gap:8px;margin-bottom:14px">
+              <button class="btn btn-primary btn-sm" id="btn-calc-fnf">Calculate &amp; Save FnF</button>
+            </div>
+            ${v2State.fnfPreview ? `
+              <div class="summary-strip">
+                <div><div class="summary-item-label">2-Day Statutory Due By</div><div class="summary-item-val" style="color:var(--risk-ink)">${esc(v2State.fnfPreview.due_by_date)}</div></div>
+                <div><div class="summary-item-label">Pro-Rata + Leave Encash</div><div class="summary-item-val">${fmtINR(v2State.fnfPreview.prorata_salary + v2State.fnfPreview.leave_encashment)}</div></div>
+                <div><div class="summary-item-label">Gratuity (${v2State.fnfPreview.gratuity_details?.rounded_years || 0}y)</div><div class="summary-item-val">${fmtINR(v2State.fnfPreview.gratuity_amount)}</div></div>
+                <div><div class="summary-item-label">Statutory Bonus</div><div class="summary-item-val">${fmtINR(v2State.fnfPreview.bonus_amount)}</div></div>
+                <div><div class="summary-item-label">Net FnF Payable</div><div class="summary-item-val accent">${fmtINR(v2State.fnfPreview.net_payable)}</div></div>
+              </div>
+              <div style="margin-top:10px">
+                <a class="btn btn-primary btn-sm" href="/api/fnf/pdf/${encodeURIComponent(v2State.fnfPreview.employee_id)}" download>Download FnF Settlement Statement PDF</a>
+              </div>
+            ` : ''}
+          </div>
+        ` : `
+          <div class="card" style="margin-top:14px">
+            <div class="toolbar" style="margin-bottom:10px">
+              <div><h2 style="margin:0">Double-Entry Accounting GL Journal (${monthLabel(ym)})</h2><p class="sub" style="margin:2px 0 0">Balanced Debit/Credit summary ready for Tally / CA filing.</p></div>
+              <a class="btn btn-primary btn-sm" href="/api/exports/gl/${ym}" download>Export GL CSV</a>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Ledger Name</th><th>Narration</th><th class="num">Debit (₹)</th><th class="num">Credit (₹)</th></tr></thead>
+                <tbody>
+                  ${(sum?.gl?.entries || []).map((e) => `
+                    <tr>
+                      <td><strong>${esc(e.ledger)}</strong></td>
+                      <td style="color:var(--muted)">${esc(e.narration)}</td>
+                      <td class="num">${e.type === 'Dr' ? fmtINR(e.amount) : '—'}</td>
+                      <td class="num">${e.type === 'Cr' ? fmtINR(e.amount) : '—'}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colspan="2">TOTAL BALANCED VOUCHER</td>
+                    <td class="num">${fmtINR(sum?.gl?.total_debit || 0)}</td>
+                    <td class="num">${fmtINR(sum?.gl?.total_credit || 0)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+        `}
+      </div>
+    `;
+  }
+
+  // ---------- Biometric & Operations Hub View ----------
+  function renderOperationsView() {
+    const months = Object.keys(window.state.store.payroll_months || {}).sort();
+    const ym = window.state.selectedMonth || months[months.length - 1];
+    const arrears = window.state.store.arrears_loans || [];
+    const emps = window.state.store.employees || [];
+    const emap = window.getEmpMap();
+    const branches = Array.from(new Set(emps.map((e) => e.branch).filter(Boolean))).sort();
+    const bioEx = v2State.bioExcelPreview;
+    const devices = v2State.bioDevices || [];
+    const pending = v2State.bioPending || [];
+    const netInfo = v2State.bioNetwork || { primary_ip: '127.0.0.1', primary_subnet: '192.168.1', http_port: 4321, ebkn_ws_port: 8089, ebkn_tcp_port: 5005, bio_lan_enabled: false };
+    const scanRes = v2State.bioScanResults;
+    const prefill = v2State.bioPrefill || {};
+    const board = v2State.liveBoard || { date: new Date().toISOString().slice(0, 10), total_punches_today: 0, staff_checked_in: 0, on_time_count: 0, grace_count: 0, late_count: 0, board: [] };
+    const origin = window.location.origin;
+    const lanIp = netInfo.primary_ip || '127.0.0.1';
+
+    return `
+      <div class="view">
+        <div class="card">
+          <div class="toolbar">
+            <div class="tab-bar">
+              <button class="tab-btn ${v2State.opsTab === 'biometric' ? 'active' : ''}" data-ops-tab="biometric">Biometric Excel Auto-Arrange</button>
+              <button class="tab-btn ${v2State.opsTab === 'biometric_live' ? 'active' : ''}" data-ops-tab="biometric_live">Live On-Time Attendance &amp; Secure Setup (${devices.length})</button>
+              <button class="tab-btn ${v2State.opsTab === 'arrears' ? 'active' : ''}" data-ops-tab="arrears">Arrears &amp; Loans Ledger (${arrears.length})</button>
+              <button class="tab-btn ${v2State.opsTab === 'reconcile' ? 'active' : ''}" data-ops-tab="reconcile">Bank UTR Reconciliation</button>
+            </div>
+            <div class="toolbar-group">
+              <button class="btn btn-sm" id="btn-ops-bulk-hub" style="background:#1d4ed8;color:#fff;border-color:#1d4ed8">Employee Bulk &amp; AI Fixer</button>
+              <select id="ops-month">
+                ${months.map((m) => `<option value="${m}" ${m === ym ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        ${v2State.opsTab === 'biometric' ? `
+          <div class="card" style="margin-top:14px">
+            <div class="toolbar" style="margin-bottom:10px">
+              <div>
+                <h2 style="margin:0">Auto-Detect &amp; Auto-Arrange Biometric Excel Importer</h2>
+                <p class="sub" style="margin:2px 0 0">Upload any biometric machine export (<code>.xlsx</code>, <code>.xls</code>, <code>.csv</code>, <code>.tsv</code>, or ZKTeco <code>attlog.dat</code>). Automatically skips banner rows, detects layout (Punch Log, Daily In/Out, or Monthly Matrix), fuzzy-matches staff, arranges Branch → Employee → Date, and classifies On-Time / Grace / Late.</p>
+              </div>
+              <a class="btn btn-sm" href="/api/biometric/sample-xlsx?month=${encodeURIComponent(ym)}" download>Download Sample Biometric Excel (.xlsx)</a>
+            </div>
+
+            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+              <input type="file" id="bio-excel-file" accept=".xlsx,.xls,.csv,.tsv,.dat,.txt" />
+              <button class="btn btn-sm" id="btn-bio-excel-preview">Auto-Detect &amp; Arrange Preview</button>
+              <button class="btn btn-primary btn-sm" id="btn-bio-excel-apply">Apply Arranged Attendance to ${monthLabel(ym)}</button>
+            </div>
+
+            <details style="margin-bottom:10px">
+              <summary style="cursor:pointer;font-size:12.5px;color:var(--muted)">Or paste raw ZKTeco / eSSL <code>attlog.dat</code> / CSV text directly</summary>
+              <textarea id="bio-raw-text" rows="4" style="width:100%;font-family:monospace;font-size:12px;margin-top:6px" placeholder="CNT-001\t${ym}-02 09:52:10\tZK-01\t0\nCNT-001\t${ym}-02 18:45:00\tZK-01\t1"></textarea>
+              <div style="margin-top:6px"><button class="btn btn-sm" id="btn-bio-sample">Load Sample ZKTeco Text</button></div>
+            </details>
+
+            ${bioEx ? `
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">
+                <span class="badge badge-pass">Detected Layout: ${esc(bioEx.detected_layout)}</span>
+                <span class="badge badge-info">Format: ${esc(bioEx.file_format)} · Sheet: ${esc(bioEx.sheet_name || 'Default')}</span>
+                <span class="badge badge-info">Header Row: #${(bioEx.header_row_index || 0) + 1}</span>
+              </div>
+              <div class="summary-strip" style="margin-bottom:14px">
+                <div><div class="summary-item-label">Raw Records</div><div class="summary-item-val">${bioEx.stats.raw_records}</div></div>
+                <div><div class="summary-item-label">Dupes / Debounced</div><div class="summary-item-val">${bioEx.stats.exact_duplicates_removed} / ${bioEx.stats.double_taps_debounced}</div></div>
+                <div><div class="summary-item-label">Matched / Unmatched</div><div class="summary-item-val accent">${bioEx.stats.matched_employees} / ${bioEx.stats.unmatched_employees}</div></div>
+                <div><div class="summary-item-label">On-Time / Grace / Late</div><div class="summary-item-val">${bioEx.stats.on_time_punches} / ${bioEx.stats.grace_punches} / <span style="color:var(--risk-ink)">${bioEx.stats.late_punches}</span></div></div>
+                <div><div class="summary-item-label">Missed Punches</div><div class="summary-item-val" style="color:var(--warn-ink)">${bioEx.stats.missed_punch_anomalies}</div></div>
+              </div>
+
+              <h3 style="margin:0 0 8px">Auto-Arranged Employee Attendance Summary (${(bioEx.employee_summary || []).length} staff)</h3>
+              <div class="table-wrap" style="max-height:280px;overflow-y:auto;margin-bottom:12px">
+                <table>
+                  <thead><tr><th>Branch</th><th>Code</th><th>Name</th><th class="num">Present</th><th class="num">On-Time</th><th class="num">Grace</th><th class="num">Late</th><th class="num">Late Ded</th><th class="num">Missed</th></tr></thead>
+                  <tbody>
+                    ${(bioEx.employee_summary || []).map((s) => `
+                      <tr>
+                        <td>${esc(s.branch || '—')}</td>
+                        <td class="mono">${esc(s.code || '—')}</td>
+                        <td><strong>${esc(s.name || '—')}</strong> ${!s.matched ? '<span class="badge badge-warn">Unmatched</span>' : ''}</td>
+                        <td class="num"><strong>${s.present_days}</strong></td>
+                        <td class="num" style="color:#0f766e">${s.on_time_days}</td>
+                        <td class="num">${s.grace_days}</td>
+                        <td class="num" style="color:${s.late_days > 0 ? 'var(--risk-ink)' : 'inherit'}">${s.late_days}</td>
+                        <td class="num">${s.late_deduction_days}</td>
+                        <td class="num">${s.missed_punches}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+
+              ${(bioEx.daily_summary || []).length > 0 ? `
+                <details>
+                  <summary style="cursor:pointer;font-weight:600;font-size:12.5px">Inspect Arranged Daily Records (first 60 of ${bioEx.daily_summary.length})</summary>
+                  <div class="table-wrap" style="max-height:220px;overflow-y:auto;margin-top:6px">
+                    <table>
+                      <thead><tr><th>Date</th><th>Branch</th><th>Code</th><th>Name</th><th>First In</th><th>Last Out</th><th>Punctuality</th><th class="num">Late (m)</th></tr></thead>
+                      <tbody>
+                        ${bioEx.daily_summary.slice(0, 60).map((d) => `
+                          <tr>
+                            <td class="mono">${esc(d.date)}</td>
+                            <td>${esc(d.branch || '—')}</td>
+                            <td class="mono">${esc(d.code || '—')}</td>
+                            <td>${esc(d.name || '—')}</td>
+                            <td class="mono">${esc(d.first_in || '—')}</td>
+                            <td class="mono">${esc(d.last_out || '—')}</td>
+                            <td><span class="badge ${d.punctuality === 'on_time' ? 'badge-pass' : d.punctuality === 'grace' ? 'badge-info' : 'badge-risk'}">${esc(d.punctuality)}</span></td>
+                            <td class="num">${d.late_minutes || 0}</td>
+                          </tr>
+                        `).join('')}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              ` : ''}
+            ` : ''}
+          </div>
+        ` : v2State.opsTab === 'biometric_live' ? `
+          ${v2State.newDeviceToken ? `
+            <div class="card" style="margin-top:14px;border:2px solid #0f766e;background:var(--bg-soft)">
+              <div class="toolbar">
+                <div>
+                  <h3 style="margin:0;color:#0f766e">Device Secret Token — Copy Once Now</h3>
+                  <p class="sub" style="margin:2px 0 0">Stored hashed with SHA-256 on external SSD. Plaintext is never stored.</p>
+                </div>
+                <button class="btn btn-sm" id="btn-dismiss-dev-token">Dismiss</button>
+              </div>
+              <div style="margin-top:8px;padding:10px;background:var(--card);border:1px solid var(--border);border-radius:8px;font-family:monospace;font-size:12.5px;word-break:break-all">
+                Device ID: <strong>${esc(v2State.newDeviceToken.device_id)}</strong><br/>
+                Secret Token: <strong>${esc(v2State.newDeviceToken.plain_token)}</strong>
+              </div>
+            </div>
+          ` : ''}
+
+          ${pending.length > 0 ? `
+            <div class="card" style="margin-top:14px;border:2px solid #d97706;background:var(--bg-soft)">
+              <h3 style="margin:0 0 6px;color:#b45309">Pending Auto-Detected Secureye / EBKN Terminals (${pending.length})</h3>
+              <p class="sub" style="margin:0 0 10px">These unregistered terminals contacted your server. Approve to save permanently or dismiss.</p>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Serial Number (DeviceSN)</th><th>LAN IP</th><th>Protocol</th><th>Firmware</th><th>First Seen</th><th>Action</th></tr></thead>
+                  <tbody>
+                    ${pending.map((p) => `
+                      <tr>
+                        <td class="mono"><strong>${esc(p.serial_number)}</strong></td>
+                        <td class="mono">${esc(p.ip || p.remote_ip || '—')}</td>
+                        <td class="mono">${esc(p.protocol || 'ebkn_fkweb')}</td>
+                        <td class="mono">${esc(p.firmware || 'M61BH')}</td>
+                        <td class="mono">${p.last_seen_at ? new Date(p.last_seen_at).toLocaleString('en-IN') : 'Just now'}</td>
+                        <td style="display:flex;gap:6px">
+                          <button class="btn btn-primary btn-sm" data-approve-pending="${esc(p.serial_number)}">Approve &amp; Save</button>
+                          <button class="btn btn-danger btn-sm" data-dismiss-pending="${esc(p.serial_number)}">Dismiss</button>
+                        </td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="card" style="margin-top:14px;border-left:4px solid #1d4ed8">
+            <div class="toolbar">
+              <div>
+                <h2 style="margin:0">1-Click Local Network (LAN) Auto-Discovery</h2>
+                <p class="sub" style="margin:2px 0 0">Scans your office Wi-Fi/LAN for Secureye / EBKN M61 (ports <code>5005, 8089, 8080, 80</code>) and ZKTeco/eSSL (<code>4370</code>). Your PC LAN IP: <strong class="mono">${esc(lanIp)}</strong></p>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <input id="lan-scan-subnet" value="${esc(netInfo.primary_subnet || '192.168.1')}" placeholder="192.168.1" style="width:120px;font-family:monospace" title="Subnet prefix (first 3 octets)" />
+                <button class="btn btn-primary btn-sm" id="btn-scan-lan" ${v2State.bioScanning ? 'disabled' : ''}>${v2State.bioScanning ? 'Scanning LAN...' : 'Scan Local Network'}</button>
+                <button class="btn btn-sm" id="btn-open-pin-mapper">Employee PIN Mapper</button>
+              </div>
+            </div>
+            ${scanRes ? `
+              <div style="margin-top:10px">
+                <div style="font-size:12px;color:var(--muted);margin-bottom:6px">Scanned <strong>${esc(scanRes.subnet)}</strong> in <strong>${scanRes.duration_ms || 0} ms</strong> — Found <strong>${(scanRes.devices || []).length}</strong> active biometric-port device(s).</div>
+                ${(scanRes.devices || []).length === 0
+                  ? '<div style="font-size:12.5px;color:var(--muted);padding:8px 0">No biometric terminals answered on this subnet. You can also register directly by Serial Number below or point your Secureye terminal Cloud Server Setting to this PC IP.</div>'
+                  : `<div class="table-wrap"><table>
+                      <thead><tr><th>LAN IP</th><th>Open Ports</th><th>Detected Type</th><th>Suggested Protocol</th><th class="num">Latency</th><th>Action</th></tr></thead>
+                      <tbody>
+                        ${scanRes.devices.map((f, idx) => `
+                          <tr>
+                            <td class="mono"><strong>${esc(f.ip)}</strong></td>
+                            <td class="mono">${esc((f.open_ports || []).join(', '))}</td>
+                            <td>${esc(f.detected_family || 'Biometric Terminal')}</td>
+                            <td class="mono">${esc(f.suggested_protocol)}</td>
+                            <td class="num">${f.latency_ms} ms</td>
+                            <td><button class="btn btn-primary btn-sm" data-prefill-lan="${idx}">Add Permanently</button></td>
+                          </tr>
+                        `).join('')}
+                      </tbody>
+                    </table></div>`}
+              </div>
+            ` : ''}
+          </div>
+
+          <div class="grid-2" style="margin-top:14px">
+            <div class="card">
+              <h2 style="margin-top:0">Add Permanent Biometric Device</h2>
+              <p class="sub">Enter your Secureye / EBKN M61 Serial Number (<code>DeviceSN</code>) and LAN IP to save permanently, or register now and edit the Serial Number tomorrow.</p>
+              <form id="bio-dev-form" class="form-grid">
+                <div class="field"><label>Device Name</label><input name="name" value="${esc(prefill.name || '')}" placeholder="Office Main Gate Secureye" required /></div>
+                <div class="field">
+                  <label>Branch</label>
+                  <select name="branch">${branches.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('')}</select>
+                </div>
+                <div class="field"><label>Serial Number (DeviceSN)</label><input name="serial_number" value="${esc(prefill.serial_number || '')}" placeholder="e.g. M61BH20260001 (or edit tomorrow)" /></div>
+                <div class="field"><label>Model</label><input name="model" value="${esc(prefill.model || 'Secureye S-FB3K / M61BH')}" placeholder="Secureye S-FB3K / S-FB4K" /></div>
+                <div class="field"><label>LAN IP Address</label><input name="ip" value="${esc(prefill.ip || '')}" placeholder="192.168.1.201" /></div>
+                <div class="field"><label>Port</label><input type="number" name="port" value="${esc(prefill.port || 8080)}" placeholder="8080 / 8089 / 5005" /></div>
+                <div class="field" style="grid-column:1 / -1">
+                  <label>Protocol</label>
+                  <select name="protocol">
+                    <option value="ebkn_fkweb" ${prefill.protocol === 'ebkn_fkweb' ? 'selected' : ''}>Secureye / EBKN M61 — FkWeb HTTP JSON (/ebkn)</option>
+                    <option value="ebkn_ws" ${prefill.protocol === 'ebkn_ws' ? 'selected' : ''}>Secureye / EBKN M61 — WebSocket F500 (Port 8089)</option>
+                    <option value="ebkn_logclient" ${prefill.protocol === 'ebkn_logclient' ? 'selected' : ''}>Secureye / EBKN M61 — LogClient TCP XML (Port 5005)</option>
+                    <option value="zkteco_adms" ${prefill.protocol === 'zkteco_adms' ? 'selected' : ''}>ZKTeco ADMS Push (/iclock/cdata)</option>
+                    <option value="essl_adms" ${prefill.protocol === 'essl_adms' ? 'selected' : ''}>eSSL eTimeTrack / ADMS</option>
+                    <option value="generic_hmac" ${prefill.protocol === 'generic_hmac' ? 'selected' : ''}>Secure HMAC-SHA256 JSON (/api/biometric/push)</option>
+                  </select>
+                </div>
+                <div style="grid-column:1 / -1"><button type="submit" class="btn btn-primary btn-sm">+ Save Device Permanently</button></div>
+              </form>
+            </div>
+
+            <div class="card">
+              <h2 style="margin-top:0">Secureye Terminal Setup &amp; Live Punch Tester</h2>
+              <div style="font-size:12px;line-height:1.6;margin-bottom:10px;padding:9px;background:var(--bg-soft);border-radius:8px">
+                <div><strong>On Secureye Device:</strong> <code>Menu → Comm → Cloud Server Setting</code></div>
+                <div><strong>FkWeb (HTTP JSON):</strong> Server IP <code>${esc(lanIp)}</code> · Port <code>${netInfo.http_port || 4321}</code> · Path <code>/ebkn</code></div>
+                <div><strong>WebSocket (F500):</strong> <code>${esc(lanIp)}:${netInfo.ebkn_ws_port || 8089}</code> · <strong>LogClient TCP:</strong> <code>${esc(lanIp)}:${netInfo.ebkn_tcp_port || 5005}</code></div>
+                <div><strong>ADMS / HMAC Push:</strong> <code>${esc(origin)}/iclock/cdata</code> · <code>${esc(origin)}/api/biometric/push</code></div>
+              </div>
+              <form id="bio-sim-form" class="form-grid">
+                <div class="field">
+                  <label>Device</label>
+                  <select name="device_id">
+                    ${devices.length === 0 ? '<option value="">Register a device first</option>' : devices.map((d) => `<option value="${esc(d.id)}">${esc(d.name)} (${esc(d.branch)})</option>`).join('')}
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Employee</label>
+                  <select name="pin">${emps.slice(0, 60).map((e) => `<option value="${esc(e.biometric_pin || e.code)}">${esc(e.code)} — ${esc(e.name)}${e.biometric_pin ? ` [PIN:${esc(e.biometric_pin)}]` : ''}</option>`).join('')}</select>
+                </div>
+                <div class="field">
+                  <label>Punch Mode</label>
+                  <select name="in_out_mode"><option value="0">Check-In (0)</option><option value="1">Check-Out (1)</option></select>
+                </div>
+                <div class="field">
+                  <label>Timestamp (YYYY-MM-DD HH:MM:SS)</label>
+                  <input name="timestamp" value="${new Date().toISOString().slice(0, 10)} 09:55:00" />
+                </div>
+                <div style="grid-column:1 / -1">
+                  <button type="submit" class="btn btn-sm" style="background:#0f766e;color:#fff;border-color:#0f766e" ${devices.length === 0 ? 'disabled' : ''}>Test Secure Live Punch</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:14px">
+            <h2 style="margin-top:0">Total Biometric Device Management (${devices.length})</h2>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Name &amp; Model</th><th>Serial Number</th><th>Branch</th><th>LAN IP:Port</th><th>Protocol</th><th>Status</th><th class="num">Punches</th><th>Actions</th></tr></thead>
+                <tbody>
+                  ${devices.length === 0
+                    ? '<tr><td colspan="8" style="text-align:center;padding:16px;color:var(--muted)">No biometric terminals registered yet. Scan your LAN above or add a device permanently.</td></tr>'
+                    : devices.map((d) => `
+                      <tr>
+                        <td><strong>${esc(d.name)}</strong><div class="emp-sub">${esc(d.model || d.id)}</div></td>
+                        <td class="mono"><strong>${esc(d.serial_number || d.id)}</strong></td>
+                        <td>${esc(d.branch)}</td>
+                        <td class="mono">${d.ip ? `${esc(d.ip)}:${d.port || 8080}` : '—'}</td>
+                        <td class="mono">${esc(d.protocol)}</td>
+                        <td>
+                          <span class="badge ${d.active ? 'badge-pass' : 'badge-warn'}">${d.active ? 'ACTIVE' : 'PAUSED'}</span>
+                          ${d.last_ping_ok === true ? `<span class="badge badge-info">${d.last_ping_ms}ms</span>` : d.last_ping_ok === false ? '<span class="badge badge-risk">OFFLINE</span>' : ''}
+                        </td>
+                        <td class="num">${d.total_punches || 0}</td>
+                        <td style="display:flex;gap:4px;flex-wrap:wrap">
+                          <button class="btn btn-sm" data-edit-biodev="${esc(d.id)}">Edit</button>
+                          ${d.ip ? `<button class="btn btn-sm" data-ping-biodev="${esc(d.id)}">Ping</button>` : ''}
+                          <button class="btn btn-sm" data-toggle-biodev="${esc(d.id)}" data-active="${d.active ? '1' : '0'}">${d.active ? 'Pause' : 'Resume'}</button>
+                          <button class="btn btn-sm" data-rotate-biodev="${esc(d.id)}">Rotate Key</button>
+                          <button class="btn btn-danger btn-sm" data-del-biodev="${esc(d.id)}">Revoke</button>
+                        </td>
+                      </tr>
+                    `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:14px">
+            <h2 style="margin-top:0">Today's Live On-Time Attendance Board (${esc(board.date)})</h2>
+            <div class="summary-strip" style="margin-bottom:12px">
+              <div><div class="summary-item-label">Punches Today</div><div class="summary-item-val">${board.total_punches_today}</div></div>
+              <div><div class="summary-item-label">Checked In</div><div class="summary-item-val accent">${board.staff_checked_in}</div></div>
+              <div><div class="summary-item-label">On-Time</div><div class="summary-item-val" style="color:#0f766e">${board.on_time_count}</div></div>
+              <div><div class="summary-item-label">Grace</div><div class="summary-item-val">${board.grace_count}</div></div>
+              <div><div class="summary-item-label">Late</div><div class="summary-item-val" style="color:var(--risk-ink)">${board.late_count}</div></div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Code</th><th>Employee</th><th>Branch</th><th>Shift</th><th>First In</th><th>Last Out</th><th class="num">Punches</th><th>Status</th><th class="num">Late (m)</th></tr></thead>
+                <tbody>
+                  ${(board.board || []).length === 0
+                    ? '<tr><td colspan="9" style="text-align:center;padding:18px;color:var(--muted)">No live biometric punches recorded today yet. Use the Test Secure Live Punch simulator above or punch on your Secureye terminal.</td></tr>'
+                    : board.board.map((r) => `
+                      <tr>
+                        <td class="mono">${esc(r.code)}</td>
+                        <td><strong>${esc(r.name)}</strong></td>
+                        <td>${esc(r.branch)}</td>
+                        <td class="mono">${esc(r.shift_start)}</td>
+                        <td class="mono">${esc(r.first_in || '—')}</td>
+                        <td class="mono">${esc(r.last_out || '—')}</td>
+                        <td class="num">${r.punch_count}</td>
+                        <td><span class="badge ${r.punctuality === 'on_time' ? 'badge-pass' : r.punctuality === 'grace' ? 'badge-info' : 'badge-risk'}">${esc(r.punctuality)}</span></td>
+                        <td class="num">${r.late_minutes || 0}</td>
+                      </tr>
+                    `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : v2State.opsTab === 'arrears' ? `
+          <div class="card" style="margin-top:14px">
+            <div class="toolbar" style="margin-bottom:10px">
+              <div><h2 style="margin:0">Arrears, Loans &amp; Advances EMI Ledger</h2><p class="sub" style="margin:2px 0 0">Track retro-pay arrears or staff loans (<code>Draft → Confirmed → Applied</code>).</p></div>
+              <button class="btn btn-primary btn-sm" id="btn-add-arrear">+ Add Arrear / Loan</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Employee</th><th>Type</th><th class="num">Total (₹)</th><th class="num">Monthly EMI</th><th>Target Month</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody>
+                  ${arrears.length === 0 ? '<tr><td colspan="7" style="text-align:center;padding:22px;color:var(--muted)">No arrears or loan schedules recorded yet.</td></tr>' : arrears.map((a, i) => {
+                    const e = emap.get(a.employee_id) || {};
+                    return `
+                      <tr>
+                        <td><strong>${esc(e.name || a.employee_id)}</strong> <span class="emp-sub mono">${esc(e.code || '')}</span></td>
+                        <td><span class="badge badge-info">${esc(String(a.type || '').toUpperCase())}</span></td>
+                        <td class="num">${fmtINR(a.amount)}</td>
+                        <td class="num">${fmtINR(a.emi_amount || a.amount)}</td>
+                        <td class="mono">${esc(a.target_month || ym)}</td>
+                        <td><span class="badge ${a.status === 'applied' ? 'badge-pass' : 'badge-warn'}">${esc(a.status)}</span></td>
+                        <td><button class="btn btn-danger btn-sm" data-del-arrear="${i}">Remove</button></td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : `
+          <div class="card" style="margin-top:14px">
+            <h2>Bank Payout UTR Reconciliation Matcher (${monthLabel(ym)})</h2>
+            <p class="sub">Paste your bank disbursement confirmation CSV (columns: <code>Code,Account,Amount,UTR</code>) to auto-match against ${monthLabel(ym)} payroll and stamp UTR numbers onto payslips.</p>
+            <textarea id="rec-csv-text" rows="5" style="width:100%;font-family:monospace;font-size:12px" placeholder="Code,Account,Amount,UTR\nCNT-001,45238490160,10500,UTR20261130001"></textarea>
+            <div style="display:flex;gap:8px;margin-top:10px">
+              <button class="btn btn-sm" id="btn-rec-preview">Preview Match</button>
+              <button class="btn btn-primary btn-sm" id="btn-rec-apply">Stamp Matched UTRs &amp; Mark Paid</button>
+            </div>
+            ${v2State.reconcilePreview ? `
+              <div class="summary-strip" style="margin-top:14px">
+                <div><div class="summary-item-label">Matched &amp; Claimed</div><div class="summary-item-val accent">${v2State.reconcilePreview.matched_count}</div></div>
+                <div><div class="summary-item-label">Unmatched Bank Rows</div><div class="summary-item-val" style="color:var(--warn-ink)">${v2State.reconcilePreview.unmatched_bank_count}</div></div>
+                <div><div class="summary-item-label">Unpaid Payroll Rows</div><div class="summary-item-val">${v2State.reconcilePreview.unmatched_payroll_count}</div></div>
+              </div>
+            ` : ''}
+          </div>
+        `}
+      </div>
+    `;
+  }
+
+  // ---------- Security, Immutable Audit Log & Backups Governance View ----------
+  function renderGovernanceView() {
+    const h = window.state.health || {};
+    const gates = window.state.store.qa_qc_gates || [];
+    return `
+      <div class="view">
+        <div class="card">
+          <div class="toolbar">
+            <div class="tab-bar">
+              <button class="tab-btn ${v2State.govTab === 'audit' ? 'active' : ''}" data-gov-tab="audit">Immutable Audit Log (${v2State.auditLogs.length})</button>
+              <button class="tab-btn ${v2State.govTab === 'backups' ? 'active' : ''}" data-gov-tab="backups">Backups &amp; Restore (${v2State.backups.length})</button>
+              <button class="tab-btn ${v2State.govTab === 'users' ? 'active' : ''}" data-gov-tab="users">5-Role RBAC Users</button>
+              <button class="tab-btn ${v2State.govTab === 'isolation' ? 'active' : ''}" data-gov-tab="isolation">Zero Internal Drive Proof</button>
+            </div>
+            <button class="btn btn-primary btn-sm" id="btn-create-backup">+ Create Backup Snapshot Now</button>
+          </div>
+        </div>
+
+        ${v2State.govTab === 'audit' ? `
+          <div class="card" style="margin-top:14px">
+            <h2>Append-Only Security &amp; Payroll Audit Trail</h2>
+            <p class="sub">Protected by PostgreSQL <code>BEFORE UPDATE OR DELETE</code> trigger and append-only SSD log (<code>data/audit_log.jsonl</code>).</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Timestamp</th><th>Actor</th><th>Role</th><th>Action</th><th>Entity</th><th>Reason / Details</th></tr></thead>
+                <tbody>
+                  ${v2State.auditLogs.map((a) => `
+                    <tr>
+                      <td class="mono">${new Date(a.ts).toLocaleString('en-IN')}</td>
+                      <td><strong>${esc(a.actor)}</strong></td>
+                      <td><span class="badge badge-info">${esc(a.role)}</span></td>
+                      <td class="mono">${esc(a.action)}</td>
+                      <td class="mono">${esc(a.entity_type)}:${esc(a.entity_id)}</td>
+                      <td style="font-size:12px;color:var(--ink-2)">${esc(a.reason || JSON.stringify(a.details || {}))}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : v2State.govTab === 'backups' ? `
+          <div class="card" style="margin-top:14px">
+            <h2>Point-in-Time Backups &amp; One-Click Restore</h2>
+            <p class="sub">Stored strictly inside <code>${esc(h.payroll_root || 'PAYROLL_ROOT')}/data/backups/</code>. Restoring automatically creates a pre-restore safety snapshot.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Snapshot File</th><th>Type</th><th class="num">Size</th><th>Modified</th><th>Action</th></tr></thead>
+                <tbody>
+                  ${v2State.backups.map((b) => `
+                    <tr>
+                      <td class="mono"><strong>${esc(b.filename)}</strong></td>
+                      <td><span class="badge badge-info">${esc(b.type)}</span></td>
+                      <td class="num">${(b.size_bytes / 1024).toFixed(1)} KB</td>
+                      <td class="mono">${new Date(b.modified_at).toLocaleString('en-IN')}</td>
+                      <td>${b.filename.endsWith('.json') ? `<button class="btn btn-sm" data-restore-snap="${esc(b.filename)}">Restore</button>` : '<span class="muted">SQL Dump</span>'}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : v2State.govTab === 'users' ? `
+          <div class="card" style="margin-top:14px">
+            <h2>Local 5-Role RBAC Accounts (scrypt Hashed)</h2>
+            <p class="sub">Passwords are stored with salted <code>scrypt</code> hashes in <code>data/users_auth.json</code> (mode 0600).</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Username</th><th>Display Name</th><th>Role</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody>
+                  ${v2State.users.map((u) => `
+                    <tr>
+                      <td class="mono"><strong>${esc(u.username)}</strong></td>
+                      <td>${esc(u.display_name)}</td>
+                      <td><span class="badge badge-info">${esc(u.role)}</span></td>
+                      <td><span class="badge badge-pass">Active</span></td>
+                      <td><button class="btn btn-sm" data-chg-pass="${esc(u.username)}">Change Password</button></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : `
+          <div class="grid-2" style="margin-top:14px">
+            <div class="card">
+              <h2>Zero Internal Drive Storage Proof</h2>
+              <table>
+                <tbody>
+                  <tr><td><strong>External Root</strong></td><td class="mono">${esc(h.payroll_root)}</td></tr>
+                  <tr><td><strong>Persistence Engine</strong></td><td><span class="badge badge-pass">${esc(h.db_engine || 'postgresql_16')}</span></td></tr>
+                  <tr><td><strong>PostgreSQL 16 Data Dir</strong></td><td class="mono">${esc(h.db_data_directory)}</td></tr>
+                  <tr><td><strong>Active EPFO Ceiling</strong></td><td class="mono"><strong>${fmtINR(h.epfo_active_ceiling || 25000)}</strong> (S.O. 5109(E))</td></tr>
+                  <tr><td><strong>Internal Drive Writes</strong></td><td><span class="badge badge-pass">0 Bytes</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="card">
+              <h2>QA / QC Gate History (Min 95 / 100)</h2>
+              <table>
+                <thead><tr><th>Gate</th><th class="num">Score</th><th>Status</th></tr></thead>
+                <tbody>
+                  ${gates.map((g) => `<tr><td>${esc(g.gate_label)}</td><td class="num"><strong>${g.score_total}/100</strong></td><td><span class="badge badge-pass">${esc(g.status)}</span></td></tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `}
+      </div>
+    `;
+  }
+
+  async function loadViewData(view) {
+    const ym = window.state.selectedMonth;
+    try {
+      if (view === 'compliance') {
+        const r = await apiFetch(`/api/exports/summary/${ym}`);
+        if (r.data.ok) v2State.exportSummary = r.data;
+      } else if (view === 'operations') {
+        const [d, ai] = await Promise.all([
+          apiFetch('/api/biometric/devices'),
+          apiFetch('/api/ai/local/status')
+        ]);
+        if (d.data.ok) {
+          v2State.bioDevices = d.data.devices || [];
+          v2State.bioPending = d.data.pending_devices || [];
+          v2State.bioUnmappedPins = d.data.unmapped_pins || [];
+          v2State.bioNetwork = d.data.network || null;
+          v2State.liveBoard = d.data.live_board || null;
+        }
+        if (ai.data.ok) v2State.aiStatus = ai.data;
+      } else if (view === 'qa') {
+        const [a, b] = await Promise.all([
+          apiFetch('/api/audit?limit=120'),
+          v2State.user?.role === 'super_admin' ? apiFetch('/api/backups') : Promise.resolve({ data: { ok: false } })
+        ]);
+        if (a.data.ok) v2State.auditLogs = a.data.logs || [];
+        if (b.data.ok) v2State.backups = b.data.backups || [];
+        if (v2State.user?.role === 'super_admin') {
+          const u = await apiFetch('/api/users');
+          if (u.data.ok) v2State.users = u.data.users || [];
+        }
+      }
+    } catch (_) {}
+  }
+
+  function bindExtraEvents() {
+    document.querySelectorAll('[data-comp-tab]').forEach((b) => {
+      b.onclick = () => { v2State.compTab = b.dataset.compTab; window.render(); };
+    });
+    document.querySelectorAll('[data-ops-tab]').forEach((b) => {
+      b.onclick = async () => {
+        v2State.opsTab = b.dataset.opsTab;
+        if (v2State.opsTab === 'biometric_live') await loadViewData('operations');
+        window.render();
+      };
+    });
+    document.querySelectorAll('[data-gov-tab]').forEach((b) => {
+      b.onclick = () => { v2State.govTab = b.dataset.govTab; window.render(); };
+    });
+    const compM = document.getElementById('comp-month');
+    if (compM) compM.onchange = async (e) => { window.state.selectedMonth = e.target.value; await loadViewData('compliance'); window.render(); };
+    const opsM = document.getElementById('ops-month');
+    if (opsM) opsM.onchange = (e) => { window.state.selectedMonth = e.target.value; window.render(); };
+
+    const opsBulkBtn = document.getElementById('btn-ops-bulk-hub');
+    if (opsBulkBtn) opsBulkBtn.onclick = () => openEmployeeBulkHub();
+
+    // TDS compute
+    const tdsBtn = document.getElementById('btn-calc-tds');
+    if (tdsBtn) {
+      tdsBtn.onclick = async () => {
+        const empId = document.getElementById('tds-emp-sel').value;
+        const regime = document.getElementById('tds-regime-sel').value;
+        v2State.tdsEmpId = empId;
+        const r = await apiFetch(`/api/tds/compute/${encodeURIComponent(empId)}?regime=${regime}`);
+        if (r.data.ok) { v2State.tdsPreview = r.data.summary; window.render(); }
+      };
+    }
+
+    // FnF compute
+    const fnfBtn = document.getElementById('btn-calc-fnf');
+    if (fnfBtn) {
+      fnfBtn.onclick = async () => {
+        const r = await apiFetch('/api/fnf/calculate', {
+          method: 'POST',
+          body: {
+            employee_id: document.getElementById('fnf-emp-sel').value,
+            dol: document.getElementById('fnf-dol').value,
+            worked_days: Number(document.getElementById('fnf-worked').value || 0),
+            recoveries: Number(document.getElementById('fnf-rec').value || 0),
+            save: true
+          }
+        });
+        if (r.data.ok) { v2State.fnfPreview = r.data.fnf; showToast('FnF settlement calculated & saved'); window.render(); }
+        else showToast(r.data.error);
+      };
+    }
+
+    // Biometric Excel Auto-Arrange (file or raw text)
+    const bioSample = document.getElementById('btn-bio-sample');
+    if (bioSample) {
+      bioSample.onclick = () => {
+        const firstCode = (window.state.store.employees[0]?.code) || 'CNT-001';
+        const ym = window.state.selectedMonth;
+        document.getElementById('bio-raw-text').value = [
+          `${firstCode}\t${ym}-02 09:50:12\tZK-01\t0`,
+          `${firstCode}\t${ym}-02 09:51:45\tZK-01\t0`,
+          `${firstCode}\t${ym}-02 18:40:00\tZK-01\t1`,
+          `${firstCode}\t${ym}-03 10:25:00\tZK-01\t0`
+        ].join('\n');
+      };
+    }
+    const runBioExcel = async (apply) => {
+      const fileInp = document.getElementById('bio-excel-file');
+      const file = fileInp?.files?.[0];
+      const raw = document.getElementById('bio-raw-text')?.value || '';
+      if (!file && !raw.trim()) return showToast('Upload a biometric Excel/CSV/DAT file or paste raw punch text');
+      const payload = { month: window.state.selectedMonth, apply, debounce_minutes: 3 };
+      if (file) {
+        payload.file_base64 = await fileToBase64(file);
+        payload.filename = file.name;
+      } else {
+        payload.raw_text = raw;
+        payload.filename = 'attlog.dat';
+      }
+      const r = await apiFetch('/api/biometric/import-excel', { method: 'POST', body: payload });
+      if (r.data.ok) {
+        v2State.bioExcelPreview = r.data;
+        showToast(apply ? `Applied arranged attendance to ${r.data.applied_employees || 0} staff` : `Detected ${r.data.detected_layout} (${r.data.stats.matched_employees} matched staff)`);
+        if (apply) await window.HRMS_LOAD_STORE();
+        window.render();
+      } else showToast(r.data.error || 'Biometric import failed');
+    };
+    const bioExPrev = document.getElementById('btn-bio-excel-preview');
+    if (bioExPrev) bioExPrev.onclick = () => runBioExcel(false);
+    const bioExApp = document.getElementById('btn-bio-excel-apply');
+    if (bioExApp) bioExApp.onclick = () => runBioExcel(true);
+
+    // Live Biometric Device Registration, Revocation & Simulator
+    const dismissTok = document.getElementById('btn-dismiss-dev-token');
+    if (dismissTok) dismissTok.onclick = () => { v2State.newDeviceToken = null; window.render(); };
+
+    const scanBtn = document.getElementById('btn-scan-lan');
+    if (scanBtn) {
+      scanBtn.onclick = async () => {
+        const subnet = (document.getElementById('lan-scan-subnet')?.value || '').trim();
+        v2State.bioScanning = true;
+        window.render();
+        try {
+          const r = await apiFetch('/api/biometric/scan-lan', { method: 'POST', body: { subnet } });
+          if (!r.data.ok) showToast(r.data.error || 'LAN scan failed');
+          else {
+            v2State.bioScanResults = r.data;
+            showToast(`LAN scan done: ${(r.data.devices || []).length} device(s) found`);
+          }
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          v2State.bioScanning = false;
+          window.render();
+        }
+      };
+    }
+
+    document.querySelectorAll('[data-prefill-lan]').forEach((btn) => {
+      btn.onclick = () => {
+        const item = (v2State.bioScanResults?.devices || [])[Number(btn.dataset.prefillLan)];
+        if (!item) return;
+        v2State.bioPrefill = {
+          name: `Secureye ${item.ip.split('.').pop()}`,
+          ip: item.ip,
+          port: item.best_port || 8080,
+          protocol: item.suggested_protocol || 'ebkn_fkweb',
+          model: item.detected_family || 'Secureye / EBKN M61'
+        };
+        showToast(`Prefilled ${item.ip} — enter Serial Number & click Save Device Permanently`);
+        window.render();
+      };
+    });
+
+    document.querySelectorAll('[data-approve-pending]').forEach((btn) => {
+      btn.onclick = async () => {
+        const sn = btn.dataset.approvePending;
+        const name = prompt(`Enter permanent name for device ${sn}:`, `Secureye ${sn}`);
+        if (!name) return;
+        const r = await apiFetch(`/api/biometric/pending/${encodeURIComponent(sn)}/approve`, { method: 'POST', body: { name } });
+        if (!r.data.ok) return showToast(r.data.error || 'Approve failed');
+        v2State.newDeviceToken = { device_id: r.data.device.id, plain_token: r.data.plain_token };
+        showToast(`Approved & permanently saved ${sn}`);
+        await loadViewData('operations');
+        window.render();
+      };
+    });
+
+    document.querySelectorAll('[data-dismiss-pending]').forEach((btn) => {
+      btn.onclick = async () => {
+        const sn = btn.dataset.dismissPending;
+        const r = await apiFetch(`/api/biometric/pending/${encodeURIComponent(sn)}`, { method: 'DELETE' });
+        if (!r.data.ok) return showToast(r.data.error || 'Dismiss failed');
+        showToast(`Dismissed ${sn}`);
+        await loadViewData('operations');
+        window.render();
+      };
+    });
+
+    const pinMapBtn = document.getElementById('btn-open-pin-mapper');
+    if (pinMapBtn) pinMapBtn.onclick = () => openPinMapperDrawer();
+
+    const devForm = document.getElementById('bio-dev-form');
+    if (devForm) {
+      devForm.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const r = await apiFetch('/api/biometric/devices', {
+          method: 'POST',
+          body: {
+            name: fd.get('name'),
+            branch: fd.get('branch'),
+            serial_number: fd.get('serial_number'),
+            ip: fd.get('ip'),
+            port: Number(fd.get('port') || 8080),
+            protocol: fd.get('protocol'),
+            model: fd.get('model')
+          }
+        });
+        if (!r.data.ok) return showToast(r.data.error || 'Device registration failed');
+        v2State.bioPrefill = null;
+        v2State.newDeviceToken = { device_id: r.data.device.id, plain_token: r.data.plain_token };
+        showToast(`Biometric device ${r.data.device.name} saved permanently`);
+        await loadViewData('operations');
+        window.render();
+      };
+    }
+
+    document.querySelectorAll('[data-edit-biodev]').forEach((btn) => {
+      btn.onclick = () => {
+        const dev = (v2State.bioDevices || []).find((d) => d.id === btn.dataset.editBiodev);
+        if (!dev) return;
+        const branches = Array.from(new Set((window.state.store.employees || []).map((e) => e.branch).filter(Boolean))).sort();
+        const isSuper = v2State.user?.role === 'super_admin';
+        window.openDrawer(`Edit Biometric Device — ${dev.name}`, `
+          <form id="bio-edit-dev-form" class="form-grid">
+            <div class="field"><label>Device Name</label><input name="name" value="${esc(dev.name)}" required /></div>
+            <div class="field"><label>Branch</label><select name="branch">${branches.map((b) => `<option value="${esc(b)}" ${b === dev.branch ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></div>
+            <div class="field"><label>Serial Number (DeviceSN)</label><input name="serial_number" value="${esc(dev.serial_number || '')}" required /></div>
+            <div class="field"><label>Model</label><input name="model" value="${esc(dev.model || '')}" /></div>
+            <div class="field"><label>LAN IP Address</label><input name="ip" value="${esc(dev.ip || '')}" placeholder="192.168.1.201" /></div>
+            <div class="field"><label>Port</label><input type="number" name="port" value="${esc(dev.port || 8080)}" /></div>
+            <div class="field" style="grid-column:1 / -1">
+              <label>Protocol</label>
+              <select name="protocol">
+                <option value="ebkn_fkweb" ${dev.protocol === 'ebkn_fkweb' ? 'selected' : ''}>Secureye / EBKN M61 — FkWeb HTTP JSON</option>
+                <option value="ebkn_ws" ${dev.protocol === 'ebkn_ws' ? 'selected' : ''}>Secureye / EBKN M61 — WebSocket F500</option>
+                <option value="ebkn_logclient" ${dev.protocol === 'ebkn_logclient' ? 'selected' : ''}>Secureye / EBKN M61 — LogClient TCP XML</option>
+                <option value="zkteco_adms" ${dev.protocol === 'zkteco_adms' ? 'selected' : ''}>ZKTeco ADMS Push</option>
+                <option value="essl_adms" ${dev.protocol === 'essl_adms' ? 'selected' : ''}>eSSL ADMS</option>
+                <option value="generic_hmac" ${dev.protocol === 'generic_hmac' ? 'selected' : ''}>HMAC-SHA256 JSON</option>
+              </select>
+            </div>
+            <div class="field"><label>Status</label><select name="active"><option value="true" ${dev.active ? 'selected' : ''}>Active</option><option value="false" ${!dev.active ? 'selected' : ''}>Paused</option></select></div>
+            ${isSuper ? `<div class="field"><label>Remote Door Unlock (LockControl)</label><select name="allow_door_unlock"><option value="false" ${!dev.allow_door_unlock ? 'selected' : ''}>Disabled (Safe Default)</option><option value="true" ${dev.allow_door_unlock ? 'selected' : ''}>Enabled (Super Admin)</option></select></div>` : ''}
+            <div style="grid-column:1 / -1;display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+              <button type="button" class="btn btn-sm" id="btn-edit-biodev-cancel">Cancel</button>
+              <button type="submit" class="btn btn-primary btn-sm">Update Device</button>
+            </div>
+          </form>
+        `, true);
+        document.getElementById('btn-edit-biodev-cancel').onclick = () => window.closeDrawer();
+        document.getElementById('bio-edit-dev-form').onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.target);
+          const payload = {
+            name: fd.get('name'),
+            branch: fd.get('branch'),
+            serial_number: fd.get('serial_number'),
+            model: fd.get('model'),
+            ip: fd.get('ip'),
+            port: Number(fd.get('port') || 8080),
+            protocol: fd.get('protocol'),
+            active: fd.get('active') === 'true'
+          };
+          if (isSuper) payload.allow_door_unlock = fd.get('allow_door_unlock') === 'true';
+          const r = await apiFetch(`/api/biometric/devices/${encodeURIComponent(dev.id)}`, { method: 'PUT', body: payload });
+          if (!r.data.ok) return showToast(r.data.error || 'Update failed');
+          window.closeDrawer();
+          showToast(`Updated ${r.data.device.name}`);
+          await loadViewData('operations');
+          window.render();
+        };
+      };
+    });
+
+    document.querySelectorAll('[data-ping-biodev]').forEach((btn) => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        const r = await apiFetch(`/api/biometric/devices/${encodeURIComponent(btn.dataset.pingBiodev)}/ping`, { method: 'POST', body: {} });
+        if (!r.data.ok) showToast(r.data.error || 'Ping failed');
+        else showToast(r.data.reachable ? `Device ONLINE (${r.data.latency_ms} ms)` : 'Device OFFLINE / Unreachable');
+        await loadViewData('operations');
+        window.render();
+      };
+    });
+
+    document.querySelectorAll('[data-toggle-biodev]').forEach((btn) => {
+      btn.onclick = async () => {
+        const nextActive = btn.dataset.active !== '1';
+        const r = await apiFetch(`/api/biometric/devices/${encodeURIComponent(btn.dataset.toggleBiodev)}`, { method: 'PUT', body: { active: nextActive } });
+        if (!r.data.ok) return showToast(r.data.error);
+        showToast(nextActive ? 'Device resumed' : 'Device paused');
+        await loadViewData('operations');
+        window.render();
+      };
+    });
+
+    document.querySelectorAll('[data-rotate-biodev]').forEach((btn) => {
+      btn.onclick = async () => {
+        if (!confirm('Rotate secret key for this device? Old key will stop working immediately.')) return;
+        const r = await apiFetch(`/api/biometric/devices/${encodeURIComponent(btn.dataset.rotateBiodev)}/rotate-token`, { method: 'POST', body: {} });
+        if (!r.data.ok) return showToast(r.data.error);
+        v2State.newDeviceToken = { device_id: r.data.device.id, plain_token: r.data.plain_token };
+        showToast('Device secret key rotated');
+        await loadViewData('operations');
+        window.render();
+      };
+    });
+
+    document.querySelectorAll('[data-del-biodev]').forEach((btn) => {
+      btn.onclick = async () => {
+        if (!confirm(`Revoke biometric device ${btn.dataset.delBiodev}?`)) return;
+        const r = await apiFetch(`/api/biometric/devices/${encodeURIComponent(btn.dataset.delBiodev)}`, { method: 'DELETE' });
+        if (!r.data.ok) return showToast(r.data.error);
+        showToast('Device revoked');
+        await loadViewData('operations');
+        window.render();
+      };
+    });
+
+    const simForm = document.getElementById('bio-sim-form');
+    if (simForm) {
+      simForm.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const r = await apiFetch('/api/biometric/simulate-punch', {
+          method: 'POST',
+          body: {
+            device_id: fd.get('device_id'),
+            pin: fd.get('pin'),
+            in_out_mode: Number(fd.get('in_out_mode') || 0),
+            timestamp: fd.get('timestamp')
+          }
+        });
+        if (!r.data.ok) return showToast(r.data.error || 'Punch simulation failed');
+        v2State.liveBoard = r.data.live_board || v2State.liveBoard;
+        showToast(r.data.debounced ? 'Punch debounced (within 3 min window)' : `Live punch recorded (${r.data.punch?.punctuality || 'ok'})`);
+        await loadViewData('operations');
+        window.render();
+      };
+    }
+
+    // Arrears add/delete
+    const addArr = document.getElementById('btn-add-arrear');
+    if (addArr) {
+      addArr.onclick = () => {
+        const emps = window.state.store.employees || [];
+        window.openDrawer('Add Arrear / Staff Loan Schedule', `
+          <form id="arrear-form" class="form-grid">
+            <div class="field" style="grid-column:1 / -1">
+              <label>Employee</label>
+              <select name="employee_id">${emps.map((e) => `<option value="${e.id}">${esc(e.name)} (${esc(e.code)})</option>`).join('')}</select>
+            </div>
+            <div class="field"><label>Entry Type</label><select name="type"><option value="arrear">Retro-Pay Arrear (+)</option><option value="loan">Staff Loan / Advance (-)</option><option value="bonus">Bonus / Incentive (+)</option></select></div>
+            <div class="field"><label>Target Month</label><input name="target_month" value="${window.state.selectedMonth}" /></div>
+            <div class="field"><label>Total Amount (₹)</label><input type="number" name="amount" value="2000" required /></div>
+            <div class="field"><label>Monthly EMI (₹)</label><input type="number" name="emi_amount" value="1000" /></div>
+            <div style="grid-column:1 / -1;display:flex;justify-content:flex-end"><button type="submit" class="btn btn-primary">Save Entry</button></div>
+          </form>
+        `);
+        document.getElementById('arrear-form').onsubmit = (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.target);
+          window.state.store.arrears_loans = window.state.store.arrears_loans || [];
+          window.state.store.arrears_loans.unshift({
+            id: `arr-${Date.now()}`,
+            employee_id: fd.get('employee_id'),
+            type: fd.get('type'),
+            target_month: fd.get('target_month'),
+            amount: Number(fd.get('amount')) || 0,
+            emi_amount: Number(fd.get('emi_amount')) || 0,
+            status: 'confirmed'
+          });
+          window.closeDrawer();
+          window.render();
+          window.scheduleAutosave('Arrear/Loan schedule saved');
+        };
+      };
+    }
+    document.querySelectorAll('[data-del-arrear]').forEach((b) => {
+      b.onclick = () => {
+        window.state.store.arrears_loans.splice(Number(b.dataset.delArrear), 1);
+        window.render();
+        window.scheduleAutosave('Arrear/Loan entry removed');
+      };
+    });
+
+    // Bank UTR Reconciliation
+    const runRec = async (apply) => {
+      const csv = document.getElementById('rec-csv-text')?.value || '';
+      const r = await apiFetch(`/api/reconcile/bank/${window.state.selectedMonth}`, {
+        method: 'POST',
+        body: { csv_text: csv, apply }
+      });
+      if (r.data.ok) {
+        v2State.reconcilePreview = r.data;
+        showToast(apply ? `Stamped ${r.data.matched_count} UTRs & marked Paid` : `Matched ${r.data.matched_count} rows`);
+        if (apply) await window.HRMS_LOAD_STORE();
+        window.render();
+      } else showToast(r.data.error);
+    };
+    const recPrev = document.getElementById('btn-rec-preview');
+    if (recPrev) recPrev.onclick = () => runRec(false);
+    const recApp = document.getElementById('btn-rec-apply');
+    if (recApp) recApp.onclick = () => runRec(true);
+
+    // Backups & Password change
+    const mkBak = document.getElementById('btn-create-backup');
+    if (mkBak) {
+      mkBak.onclick = async () => {
+        const r = await apiFetch('/api/backups/create', { method: 'POST', body: { label: 'manual' } });
+        if (r.data.ok) {
+          showToast(`Snapshot created: ${r.data.json_file}`);
+          await loadViewData('qa');
+          window.render();
+        } else showToast(r.data.error);
+      };
+    }
+    document.querySelectorAll('[data-restore-snap]').forEach((b) => {
+      b.onclick = async () => {
+        if (!confirm(`Restore snapshot ${b.dataset.restoreSnap}? A safety snapshot will be taken first.`)) return;
+        const r = await apiFetch('/api/backups/restore', { method: 'POST', body: { filename: b.dataset.restoreSnap } });
+        if (r.data.ok) {
+          showToast(`Restored ${b.dataset.restoreSnap}`);
+          await window.HRMS_LOAD_STORE();
+          window.render();
+        } else showToast(r.data.error);
+      };
+    });
+    document.querySelectorAll('[data-chg-pass]').forEach((b) => {
+      b.onclick = async () => {
+        const np = prompt(`Enter new password (min 6 chars) for ${b.dataset.chgPass}:`);
+        if (!np || np.length < 6) return showToast('Password must be at least 6 characters');
+        const r = await apiFetch('/api/users/password', { method: 'POST', body: { username: b.dataset.chgPass, password: np } });
+        if (r.data.ok) showToast(`Password updated for ${b.dataset.chgPass}`);
+        else showToast(r.data.error);
+      };
+    });
+  }
+
+  // ---------- Upgraded Employee Biometric PIN Mapper (Simple, Robust, Clean, Sortable & Filterable) ----------
+  function openPinMapperDrawer() {
+    const allEmps = window.state.store?.employees || [];
+    const origPins = new Map(allEmps.map((e) => [e.id, String(e.biometric_pin || '').trim()]));
+    const draftPins = new Map(origPins);
+    const branches = Array.from(new Set(allEmps.map((e) => e.branch).filter(Boolean))).sort();
+    const depts = Array.from(new Set(allEmps.map((e) => e.department).filter(Boolean))).sort();
+    const pm = {
+      search: '',
+      branch: 'ALL',
+      dept: 'ALL',
+      mapFilter: 'all', // all | unmapped | mapped | modified | conflicts
+      empStatus: 'active', // active | all | left
+      sortBy: 'code', // code | name | branch | department | pin | status
+      sortDir: 'asc',
+      showPaste: false,
+      lastFocusedEmpId: null
+    };
+    const natCmp = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
+
+    function analyzeDraft() {
+      const pinOwners = new Map();
+      const invalidMap = new Map();
+      const modifiedSet = new Set();
+      for (const e of allEmps) {
+        const val = String(draftPins.get(e.id) || '').trim();
+        const orig = origPins.get(e.id) || '';
+        if (val !== orig) modifiedSet.add(e.id);
+        if (val && !/^[A-Za-z0-9_-]{1,24}$/.test(val)) {
+          invalidMap.set(e.id, 'Use 1–24 letters, digits, - or _ (no spaces)');
+          continue;
+        }
+        if (val) {
+          const k = val.toUpperCase();
+          if (!pinOwners.has(k)) pinOwners.set(k, []);
+          pinOwners.get(k).push(e);
+        }
+      }
+      const conflictMap = new Map();
+      for (const list of pinOwners.values()) {
+        if (list.length > 1) {
+          for (const e of list) {
+            const others = list.filter((o) => o.id !== e.id).map((o) => `${o.code} (${o.name})`).join(', ');
+            conflictMap.set(e.id, `Duplicate PIN with ${others}`);
+          }
+        }
+      }
+      const scoped = allEmps.filter((e) => pm.empStatus === 'all' || e.status === pm.empStatus);
+      let mapped = 0;
+      let unmapped = 0;
+      for (const e of scoped) {
+        if (String(draftPins.get(e.id) || '').trim()) mapped += 1;
+        else unmapped += 1;
+      }
+      return { modifiedSet, invalidMap, conflictMap, mapped, unmapped, scopedTotal: scoped.length };
+    }
+
+    function getVisibleRows(analysis) {
+      const q = pm.search.trim().toLowerCase();
+      const filtered = allEmps.filter((e) => {
+        if (pm.empStatus !== 'all' && e.status !== pm.empStatus) return false;
+        if (pm.branch !== 'ALL' && e.branch !== pm.branch) return false;
+        if (pm.dept !== 'ALL' && e.department !== pm.dept) return false;
+        const pin = String(draftPins.get(e.id) || '').trim();
+        if (pm.mapFilter === 'unmapped' && pin) return false;
+        if (pm.mapFilter === 'mapped' && !pin) return false;
+        if (pm.mapFilter === 'modified' && !analysis.modifiedSet.has(e.id)) return false;
+        if (pm.mapFilter === 'conflicts' && !analysis.conflictMap.has(e.id) && !analysis.invalidMap.has(e.id)) return false;
+        if (q) {
+          const hay = `${e.code || ''} ${e.name || ''} ${e.branch || ''} ${e.department || ''} ${pin}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      const dir = pm.sortDir === 'desc' ? -1 : 1;
+      filtered.sort((a, b) => {
+        const pa = String(draftPins.get(a.id) || '').trim();
+        const pb = String(draftPins.get(b.id) || '').trim();
+        let cmp = 0;
+        if (pm.sortBy === 'code') cmp = natCmp(a.code, b.code);
+        else if (pm.sortBy === 'name') cmp = natCmp(a.name, b.name);
+        else if (pm.sortBy === 'branch') cmp = natCmp(a.branch, b.branch) || natCmp(a.code, b.code);
+        else if (pm.sortBy === 'department') cmp = natCmp(a.department, b.department) || natCmp(a.name, b.name);
+        else if (pm.sortBy === 'pin') {
+          if (!pa && !pb) cmp = natCmp(a.code, b.code);
+          else if (!pa) return 1;
+          else if (!pb) return -1;
+          else cmp = natCmp(pa, pb);
+        } else if (pm.sortBy === 'status') {
+          const sa = (analysis.conflictMap.has(a.id) || analysis.invalidMap.has(a.id)) ? 0 : (!pa ? 1 : (analysis.modifiedSet.has(a.id) ? 2 : 3));
+          const sb = (analysis.conflictMap.has(b.id) || analysis.invalidMap.has(b.id)) ? 0 : (!pb ? 1 : (analysis.modifiedSet.has(b.id) ? 2 : 3));
+          cmp = sa - sb || natCmp(a.code, b.code);
+        }
+        return cmp * dir;
+      });
+      return filtered;
+    }
+
+    window.openDrawer('Employee Biometric PIN Mapper', `
+      <div id="pinmap-shell" style="display:grid;gap:12px">
+        <div id="pinmap-kpis" class="pinmap-kpi-strip"></div>
+        <div id="pinmap-unmapped-live"></div>
+        <div class="pinmap-filters">
+          <input type="text" id="pm-search" placeholder="Search name, code, PIN, dept…" autocomplete="off" />
+          <select id="pm-branch"><option value="ALL">All Branches</option>${branches.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('')}</select>
+          <select id="pm-dept"><option value="ALL">All Departments</option>${depts.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select>
+          <select id="pm-map-filter">
+            <option value="all">All PIN Status</option>
+            <option value="unmapped">Unmapped Only</option>
+            <option value="mapped">Mapped Only</option>
+            <option value="modified">Unsaved Changes</option>
+            <option value="conflicts">Conflicts / Errors</option>
+          </select>
+          <select id="pm-emp-status">
+            <option value="active" selected>Active Staff</option>
+            <option value="all">All Staff</option>
+            <option value="left">Left Staff</option>
+          </select>
+        </div>
+        <div class="pinmap-actions">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <button type="button" class="btn btn-sm" id="pm-autofill" title="Assign clean unique numeric PINs to visible unmapped staff">Auto-Fill Unmapped</button>
+            <button type="button" class="btn btn-sm" id="pm-toggle-paste">Paste CSV / Excel</button>
+            <button type="button" class="btn btn-sm" id="pm-export-csv">Export CSV</button>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <span id="pm-showing" style="font-size:12px;color:var(--muted)"></span>
+            <button type="button" class="btn btn-sm" id="pm-reset" disabled>Reset</button>
+          </div>
+        </div>
+        <div id="pm-paste-box" style="display:none;padding:10px 12px;background:var(--surface-2);border:1px solid var(--border);border-radius:8px">
+          <div style="font-size:12px;color:var(--ink-2);margin-bottom:6px">Paste two columns from Excel or CSV (<code>EmpCode,PIN</code> or <code>EmpCode[TAB]PIN</code>, one per line):</div>
+          <textarea id="pm-paste-text" rows="3" style="width:100%;font-family:monospace;font-size:12px" placeholder="CNT-001,101&#10;CNT-002,102"></textarea>
+          <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:6px">
+            <button type="button" class="btn btn-sm" id="pm-paste-close">Close</button>
+            <button type="button" class="btn btn-primary btn-sm" id="pm-paste-apply">Apply to Draft</button>
+          </div>
+        </div>
+        <div id="pm-error-banner"></div>
+        <div class="table-wrap" style="max-height:430px;overflow-y:auto">
+          <table>
+            <thead id="pm-thead"></thead>
+            <tbody id="pm-tbody"></tbody>
+          </table>
+        </div>
+        <div class="pinmap-footer">
+          <span style="font-size:11.5px;color:var(--muted)">Tip: Press <strong>Enter</strong> or <strong>↓</strong> to jump to the next employee PIN. Duplicate PINs are blocked automatically.</span>
+          <div style="display:flex;gap:8px">
+            <button type="button" class="btn btn-sm" id="btn-pinmap-cancel">Close</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-pinmap-save" disabled>Save Changes</button>
+          </div>
+        </div>
+      </div>
+    `, true);
+
+    function sortInd(col) {
+      if (pm.sortBy !== col) return '<span class="sort-ind">↕</span>';
+      return `<span class="sort-ind">${pm.sortDir === 'asc' ? '↑' : '↓'}</span>`;
+    }
+
+    function renderLiveUnmappedBar() {
+      const box = document.getElementById('pinmap-unmapped-live');
+      if (!box) return;
+      const live = (v2State.bioUnmappedPins || []).filter((u) => {
+        const key = String(u.pin || '').toUpperCase();
+        for (const val of draftPins.values()) { if (String(val || '').toUpperCase() === key) return false; }
+        return true;
+      });
+      if (live.length === 0) { box.innerHTML = ''; return; }
+      box.innerHTML = `
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 10px;background:var(--warn-bg);border:1px solid rgba(146,64,14,0.28);border-radius:8px;font-size:12px">
+          <strong style="color:var(--warn-ink)">Unmapped Machine PINs Detected:</strong>
+          ${live.slice(0, 12).map((u) => `<button type="button" class="saved-view-chip" data-pick-live-pin="${esc(u.pin)}" title="Click to assign to selected row or copy">PIN ${esc(u.pin)} (${u.count}x)</button>`).join('')}
+        </div>
+      `;
+      box.querySelectorAll('[data-pick-live-pin]').forEach((btn) => {
+        btn.onclick = () => {
+          const pinVal = btn.dataset.pickLivePin;
+          if (pm.lastFocusedEmpId) {
+            draftPins.set(pm.lastFocusedEmpId, pinVal);
+            refreshTableAndChrome(pm.lastFocusedEmpId);
+            showToast(`Assigned machine PIN ${pinVal}`);
+          } else if (navigator.clipboard) {
+            navigator.clipboard.writeText(pinVal).catch(() => {});
+            showToast(`Copied PIN ${pinVal} — click any employee PIN box to paste`);
+          }
+        };
+      });
+    }
+
+    function updateChromeOnly(analysis) {
+      const kpiBox = document.getElementById('pinmap-kpis');
+      const totalIssues = analysis.conflictMap.size + analysis.invalidMap.size;
+      if (kpiBox) {
+        kpiBox.innerHTML = `
+          <button type="button" class="pinmap-kpi ${pm.mapFilter === 'mapped' ? 'active' : ''}" data-kpi-filter="mapped">
+            <div class="pinmap-kpi-lbl">Mapped</div>
+            <div class="pinmap-kpi-val ok">${analysis.mapped} / ${analysis.scopedTotal}</div>
+          </button>
+          <button type="button" class="pinmap-kpi ${pm.mapFilter === 'unmapped' ? 'active' : ''}" data-kpi-filter="unmapped">
+            <div class="pinmap-kpi-lbl">Unmapped</div>
+            <div class="pinmap-kpi-val ${analysis.unmapped > 0 ? 'warn' : 'ok'}">${analysis.unmapped}</div>
+          </button>
+          <button type="button" class="pinmap-kpi ${pm.mapFilter === 'modified' ? 'active' : ''}" data-kpi-filter="modified">
+            <div class="pinmap-kpi-lbl">Unsaved Changes</div>
+            <div class="pinmap-kpi-val info">${analysis.modifiedSet.size}</div>
+          </button>
+          <button type="button" class="pinmap-kpi ${pm.mapFilter === 'conflicts' ? 'active' : ''}" data-kpi-filter="conflicts">
+            <div class="pinmap-kpi-lbl">Conflicts / Errors</div>
+            <div class="pinmap-kpi-val ${totalIssues > 0 ? 'risk' : 'ok'}">${totalIssues}</div>
+          </button>
+        `;
+        kpiBox.querySelectorAll('[data-kpi-filter]').forEach((b) => {
+          b.onclick = () => {
+            const next = b.dataset.kpiFilter;
+            pm.mapFilter = pm.mapFilter === next ? 'all' : next;
+            const sel = document.getElementById('pm-map-filter');
+            if (sel) sel.value = pm.mapFilter;
+            refreshTableAndChrome();
+          };
+        });
+      }
+      const errBanner = document.getElementById('pm-error-banner');
+      if (errBanner) {
+        errBanner.innerHTML = totalIssues > 0
+          ? `<div class="alert-banner risk"><span><strong>${totalIssues} issue(s) must be fixed before saving:</strong> Duplicate or invalid PINs are highlighted in red below.</span><button type="button" class="btn btn-sm" id="pm-show-conflicts">Show Only Conflicts</button></div>`
+          : '';
+        const sc = document.getElementById('pm-show-conflicts');
+        if (sc) sc.onclick = () => {
+          pm.mapFilter = 'conflicts';
+          const sel = document.getElementById('pm-map-filter');
+          if (sel) sel.value = 'conflicts';
+          refreshTableAndChrome();
+        };
+      }
+      const resetBtn = document.getElementById('pm-reset');
+      if (resetBtn) resetBtn.disabled = analysis.modifiedSet.size === 0;
+      const saveBtn = document.getElementById('btn-pinmap-save');
+      if (saveBtn) {
+        saveBtn.disabled = analysis.modifiedSet.size === 0 || totalIssues > 0;
+        saveBtn.textContent = analysis.modifiedSet.size > 0
+          ? `Save ${analysis.modifiedSet.size} Change${analysis.modifiedSet.size > 1 ? 's' : ''}`
+          : 'Save Changes';
+      }
+      renderLiveUnmappedBar();
+    }
+
+    function refreshTableAndChrome(refocusEmpId = null) {
+      const analysis = analyzeDraft();
+      updateChromeOnly(analysis);
+      const rows = getVisibleRows(analysis);
+      const showEl = document.getElementById('pm-showing');
+      if (showEl) showEl.textContent = `Showing ${rows.length} of ${analysis.scopedTotal}`;
+
+      const thead = document.getElementById('pm-thead');
+      if (thead) {
+        thead.innerHTML = `<tr>
+          <th class="sort-th ${pm.sortBy === 'code' ? 'sort-active' : ''}" data-pm-sort="code">Emp Code${sortInd('code')}</th>
+          <th class="sort-th ${pm.sortBy === 'name' ? 'sort-active' : ''}" data-pm-sort="name">Employee${sortInd('name')}</th>
+          <th class="sort-th ${pm.sortBy === 'branch' ? 'sort-active' : ''}" data-pm-sort="branch">Branch${sortInd('branch')}</th>
+          <th class="sort-th ${pm.sortBy === 'department' ? 'sort-active' : ''}" data-pm-sort="department">Department${sortInd('department')}</th>
+          <th class="sort-th ${pm.sortBy === 'pin' ? 'sort-active' : ''}" data-pm-sort="pin">Biometric PIN${sortInd('pin')}</th>
+          <th class="sort-th ${pm.sortBy === 'status' ? 'sort-active' : ''}" data-pm-sort="status">Status${sortInd('status')}</th>
+        </tr>`;
+        thead.querySelectorAll('[data-pm-sort]').forEach((th) => {
+          th.onclick = () => {
+            const col = th.dataset.pmSort;
+            if (pm.sortBy === col) pm.sortDir = pm.sortDir === 'asc' ? 'desc' : 'asc';
+            else { pm.sortBy = col; pm.sortDir = 'asc'; }
+            refreshTableAndChrome();
+          };
+        });
+      }
+
+      const tbody = document.getElementById('pm-tbody');
+      if (tbody) {
+        if (rows.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--muted)">No employees match the current filters.</td></tr>';
+        } else {
+          tbody.innerHTML = rows.map((e, idx) => {
+            const val = String(draftPins.get(e.id) || '');
+            const errMsg = analysis.conflictMap.get(e.id) || analysis.invalidMap.get(e.id) || '';
+            const isMod = analysis.modifiedSet.has(e.id);
+            const rowCls = errMsg ? 'pinmap-row-conflict' : (isMod ? 'pinmap-row-modified' : '');
+            const inpCls = `pinmap-input ${errMsg ? 'is-conflict' : (isMod ? 'is-modified' : '')}`;
+            const badge = errMsg
+              ? '<span class="badge badge-risk">Conflict</span>'
+              : (val.trim()
+                ? (isMod ? '<span class="badge badge-info">Modified</span>' : '<span class="badge badge-pass">Mapped</span>')
+                : '<span class="badge badge-warn">Unmapped</span>');
+            return `
+              <tr class="${rowCls}" data-pm-row="${esc(e.id)}">
+                <td class="mono"><strong>${esc(e.code)}</strong></td>
+                <td>
+                  <div class="emp-name">${esc(e.name)}</div>
+                  ${e.status !== 'active' ? '<div class="emp-sub">Left / Inactive</div>' : ''}
+                </td>
+                <td>${esc(e.branch || '—')}</td>
+                <td>${esc(e.department || '—')}</td>
+                <td>
+                  <div class="pinmap-input-wrap">
+                    <input type="text" class="${inpCls}" data-pin-emp="${esc(e.id)}" data-row-idx="${idx}" value="${esc(val)}" placeholder="e.g. 101" autocomplete="off" />
+                    <button type="button" class="pinmap-clear" data-clear-pin="${esc(e.id)}" title="Clear PIN" style="visibility:${val ? 'visible' : 'hidden'}">×</button>
+                  </div>
+                  <div class="pinmap-err-hint" data-err-emp="${esc(e.id)}">${esc(errMsg)}</div>
+                </td>
+                <td data-badge-emp="${esc(e.id)}">${badge}</td>
+              </tr>
+            `;
+          }).join('');
+        }
+
+        const inputs = Array.from(tbody.querySelectorAll('[data-pin-emp]'));
+        inputs.forEach((inp, idx) => {
+          inp.onfocus = () => { pm.lastFocusedEmpId = inp.dataset.pinEmp; };
+          inp.oninput = () => {
+            const empId = inp.dataset.pinEmp;
+            draftPins.set(empId, inp.value.trim());
+            const nextA = analyzeDraft();
+            updateChromeOnly(nextA);
+            tbody.querySelectorAll('tr[data-pm-row]').forEach((tr) => {
+              const id = tr.dataset.pmRow;
+              const v = String(draftPins.get(id) || '').trim();
+              const err = nextA.conflictMap.get(id) || nextA.invalidMap.get(id) || '';
+              const mod = nextA.modifiedSet.has(id);
+              tr.className = err ? 'pinmap-row-conflict' : (mod ? 'pinmap-row-modified' : '');
+              const rowInp = tr.querySelector('[data-pin-emp]');
+              if (rowInp) rowInp.className = `pinmap-input ${err ? 'is-conflict' : (mod ? 'is-modified' : '')}`;
+              const clr = tr.querySelector('[data-clear-pin]');
+              if (clr) clr.style.visibility = v ? 'visible' : 'hidden';
+              const errEl = tr.querySelector('[data-err-emp]');
+              if (errEl) errEl.textContent = err;
+              const bEl = tr.querySelector('[data-badge-emp]');
+              if (bEl) {
+                bEl.innerHTML = err
+                  ? '<span class="badge badge-risk">Conflict</span>'
+                  : (v ? (mod ? '<span class="badge badge-info">Modified</span>' : '<span class="badge badge-pass">Mapped</span>') : '<span class="badge badge-warn">Unmapped</span>');
+              }
+            });
+          };
+          inp.onkeydown = (ev) => {
+            if (ev.key === 'Enter' || ev.key === 'ArrowDown') {
+              ev.preventDefault();
+              const next = inputs[idx + 1];
+              if (next) { next.focus(); next.select(); }
+            } else if (ev.key === 'ArrowUp') {
+              ev.preventDefault();
+              const prev = inputs[idx - 1];
+              if (prev) { prev.focus(); prev.select(); }
+            }
+          };
+        });
+        tbody.querySelectorAll('[data-clear-pin]').forEach((btn) => {
+          btn.onclick = () => {
+            draftPins.set(btn.dataset.clearPin, '');
+            refreshTableAndChrome(btn.dataset.clearPin);
+          };
+        });
+        if (refocusEmpId) {
+          const target = tbody.querySelector(`[data-pin-emp="${CSS.escape(refocusEmpId)}"]`);
+          if (target) target.focus();
+        }
+      }
+    }
+
+    document.getElementById('pm-search').oninput = (ev) => { pm.search = ev.target.value; refreshTableAndChrome(); };
+    document.getElementById('pm-branch').onchange = (ev) => { pm.branch = ev.target.value; refreshTableAndChrome(); };
+    document.getElementById('pm-dept').onchange = (ev) => { pm.dept = ev.target.value; refreshTableAndChrome(); };
+    document.getElementById('pm-map-filter').onchange = (ev) => { pm.mapFilter = ev.target.value; refreshTableAndChrome(); };
+    document.getElementById('pm-emp-status').onchange = (ev) => { pm.empStatus = ev.target.value; refreshTableAndChrome(); };
+
+    document.getElementById('pm-autofill').onclick = () => {
+      const analysis = analyzeDraft();
+      const visibleUnmapped = getVisibleRows(analysis).filter((e) => !String(draftPins.get(e.id) || '').trim());
+      if (visibleUnmapped.length === 0) return showToast('All visible employees already have PINs');
+      const used = new Set(Array.from(draftPins.values()).map((v) => String(v || '').trim().toUpperCase()).filter(Boolean));
+      let seq = 101;
+      let filled = 0;
+      for (const e of visibleUnmapped) {
+        const digits = String(e.code || '').replace(/\D+/g, '').replace(/^0+/, '');
+        let candidate = digits && !used.has(digits.toUpperCase()) ? digits : '';
+        if (!candidate) {
+          while (used.has(String(seq))) seq += 1;
+          candidate = String(seq);
+          seq += 1;
+        }
+        draftPins.set(e.id, candidate);
+        used.add(candidate.toUpperCase());
+        filled += 1;
+      }
+      refreshTableAndChrome();
+      showToast(`Auto-filled ${filled} unique PIN(s) in draft — review and click Save`);
+    };
+
+    document.getElementById('pm-toggle-paste').onclick = () => {
+      pm.showPaste = !pm.showPaste;
+      document.getElementById('pm-paste-box').style.display = pm.showPaste ? 'block' : 'none';
+      if (pm.showPaste) document.getElementById('pm-paste-text').focus();
+    };
+    document.getElementById('pm-paste-close').onclick = () => {
+      pm.showPaste = false;
+      document.getElementById('pm-paste-box').style.display = 'none';
+    };
+    document.getElementById('pm-paste-apply').onclick = () => {
+      const raw = document.getElementById('pm-paste-text').value || '';
+      const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (lines.length === 0) return showToast('Paste at least one EmpCode,PIN line');
+      const byCode = new Map(allEmps.map((e) => [String(e.code || '').trim().toUpperCase(), e]));
+      const byName = new Map(allEmps.map((e) => [String(e.name || '').trim().toUpperCase(), e]));
+      let matched = 0;
+      let skipped = 0;
+      for (const line of lines) {
+        const parts = line.split(/[\t,;]+/).map((s) => s.trim());
+        if (parts.length < 2) { skipped += 1; continue; }
+        const emp = byCode.get(parts[0].toUpperCase()) || byName.get(parts[0].toUpperCase());
+        if (!emp) { skipped += 1; continue; }
+        draftPins.set(emp.id, parts[1]);
+        matched += 1;
+      }
+      pm.showPaste = false;
+      document.getElementById('pm-paste-box').style.display = 'none';
+      document.getElementById('pm-paste-text').value = '';
+      refreshTableAndChrome();
+      showToast(`Matched ${matched} row(s) into draft${skipped > 0 ? ` (${skipped} skipped)` : ''}`);
+    };
+
+    document.getElementById('pm-export-csv').onclick = () => {
+      const analysis = analyzeDraft();
+      const rows = getVisibleRows(analysis);
+      const escCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const lines = ['EmpCode,EmployeeName,Branch,Department,Status,BiometricPIN'];
+      for (const e of rows) {
+        lines.push([e.code, e.name, e.branch, e.department, e.status, draftPins.get(e.id) || ''].map(escCsv).join(','));
+      }
+      const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `Biometric_PIN_Map_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      showToast(`Exported ${rows.length} PIN mapping row(s) to CSV`);
+    };
+
+    document.getElementById('pm-reset').onclick = () => {
+      for (const [id, orig] of origPins.entries()) draftPins.set(id, orig);
+      refreshTableAndChrome();
+      showToast('Reverted unsaved PIN changes');
+    };
+
+    document.getElementById('btn-pinmap-cancel').onclick = () => window.closeDrawer();
+    document.getElementById('btn-pinmap-save').onclick = async () => {
+      const analysis = analyzeDraft();
+      if (analysis.conflictMap.size > 0 || analysis.invalidMap.size > 0) {
+        return showToast('Fix highlighted PIN conflicts before saving');
+      }
+      const mappings = [];
+      for (const id of analysis.modifiedSet) {
+        mappings.push({ employee_id: id, biometric_pin: String(draftPins.get(id) || '').trim() });
+      }
+      if (mappings.length === 0) return;
+      const saveBtn = document.getElementById('btn-pinmap-save');
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Saving…';
+      try {
+        const r = await apiFetch('/api/biometric/pin-map', { method: 'PUT', body: { mappings } });
+        if (!r.data.ok) {
+          showToast(r.data.error || 'Failed to save PIN map');
+          refreshTableAndChrome();
+          return;
+        }
+        if (Array.isArray(r.data.unmapped_pins)) v2State.bioUnmappedPins = r.data.unmapped_pins;
+        window.closeDrawer();
+        showToast(`Saved ${r.data.updated} biometric PIN(s) (${r.data.mapped_total} mapped)`);
+        await window.HRMS_LOAD_STORE();
+      } catch (err) {
+        showToast(err.message || 'Save failed');
+        refreshTableAndChrome();
+      }
+    };
+
+    refreshTableAndChrome();
+  }
+
+  return {
+    state: v2State,
+    apiFetch,
+    initTheme,
+    wireAuthUI,
+    initCmdK,
+    showAuthGate,
+    hideAuthGate,
+    applyUserChrome,
+    openEmployee360,
+    clear360Timers,
+    openEmployeeBulkHub,
+    openEmployeeBulkEditDrawer,
+    openPinMapperDrawer,
+    openPayrollWizard,
+    renderComplianceView,
+    renderOperationsView,
+    renderGovernanceView,
+    loadViewData,
+    bindExtraEvents
+  };
+})();
