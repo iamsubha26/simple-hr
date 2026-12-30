@@ -1681,6 +1681,31 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+
+    if (req.method === 'POST' && pathname === '/api/cloud-sync/google/import-credentials') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      const body = await readJsonBody(req);
+      const config = cloudSyncEngine.importGoogleCredentialsJson(body.credentials || body);
+      db.appendAudit(sess.user.username, sess.user.role, 'CLOUD_SYNC_IMPORT_GOOGLE_CREDENTIALS', 'cloud_sync', 'Imported Google OAuth credentials JSON');
+      return sendJson(res, 200, { ok: true, config });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/cloud-sync/google/sync') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      const body = await readJsonBody(req);
+      const result = await cloudSyncEngine.smartSyncGoogleDrive({
+        passphrase: body.passphrase,
+        actor: sess.user.username
+      });
+      if (!result.ok && result.conflict) {
+        return sendJson(res, 409, result);
+      }
+      db.appendAudit(sess.user.username, sess.user.role, 'CLOUD_SYNC_GOOGLE_SMART_SYNC', 'cloud_sync', result.message || result.action || 'Synced');
+      return sendJson(res, 200, { ...result, config: cloudSyncEngine.getSanitizedConfig() });
+    }
+
     if (req.method === 'POST' && pathname === '/api/cloud-sync/google/disconnect') {
       const sess = requireAuth(req, res, 'manage_backups', true);
       if (!sess) return;

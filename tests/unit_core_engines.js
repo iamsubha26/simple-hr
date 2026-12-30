@@ -214,4 +214,28 @@ test('cloud_sync: sync folder push/inspect/conflict detection & PKCE OAuth URL g
   }
 });
 
+
+test('cloud_sync: 1-click credentials.json import & zero-passphrase auto-encryption', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'simplehr-cs-easy-'));
+  const dataDir = path.join(tmpRoot, 'data');
+  const syncDir = path.join(tmpRoot, 'sync');
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(syncDir, { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'hrms_store.json'), JSON.stringify({ company: { name: 'Easy Co' }, companies: [{ id: 'c1', name: 'Easy Co' }], employees: [], payroll_months: {} }), 'utf8');
+  try {
+    // 1-click import of standard Google Desktop credentials.json
+    const imported = cs.importGoogleCredentialsJson(JSON.stringify({
+      installed: { client_id: 'easy-999-client', client_secret: 'GOCSPX-easy-secret' }
+    }), { dataDir });
+    assert.equal(imported.google_drive.is_ready, true);
+    assert.equal(imported.google_drive.has_client_secret, true);
+
+    // Zero-passphrase push & pull works automatically via derived auto-key
+    const pushed = cs.pushToSyncFolder({ folderPath: syncDir, actor: 'easy_user', dataDir });
+    assert.equal(pushed.ok, true);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
 console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);

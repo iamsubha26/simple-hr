@@ -160,6 +160,63 @@ function pushHistory(cfg, entry) {
   if (cfg.history.length > 40) cfg.history = cfg.history.slice(0, 40);
 }
 
+
+function loadBundledGoogleOAuthClient() {
+  const envId = String(process.env.SIMPLEHR_GOOGLE_CLIENT_ID || '').trim();
+  const envSecret = String(process.env.SIMPLEHR_GOOGLE_CLIENT_SECRET || '').trim();
+  if (envId) return { clientId: envId, clientSecret: envSecret, source: 'env' };
+  const bundledPath = path.join(__dirname, '..', 'config', 'google_oauth_client.json');
+  if (fs.existsSync(bundledPath)) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(bundledPath, 'utf8'));
+      const node = raw.installed || raw.web || raw;
+      const cid = String(node.client_id || '').trim();
+      const csec = String(node.client_secret || '').trim();
+      if (cid) return { clientId: cid, clientSecret: csec, source: 'bundled' };
+    } catch (_err) {
+      return null;
+    }
+  }
+  return null;
+}
+
+function resolveGoogleOAuthCredentials(cfg) {
+  const userCid = String(cfg?.google_drive?.client_id || '').trim();
+  if (userCid) {
+    const userSec = cfg.google_drive.client_secret_enc ? decryptPII(cfg.google_drive.client_secret_enc) : '';
+    return { clientId: userCid, clientSecret: userSec || '', source: 'user' };
+  }
+  const bundled = loadBundledGoogleOAuthClient();
+  if (bundled) return bundled;
+  return { clientId: '', clientSecret: '', source: 'none' };
+}
+
+function importGoogleCredentialsJson(rawInput, options = {}) {
+  let obj = rawInput;
+  if (typeof rawInput === 'string') {
+    try {
+      obj = JSON.parse(rawInput);
+    } catch (err) {
+      throw new Error('Invalid JSON file. Please select the credentials.json file downloaded from Google Cloud Console.');
+    }
+  }
+  const node = (obj && (obj.installed || obj.web)) || obj || {};
+  const clientId = String(node.client_id || '').trim();
+  const clientSecret = String(node.client_secret || '').trim();
+  if (!clientId) {
+    throw new Error('Could not find client_id inside that JSON file. Please upload a valid Google Desktop OAuth credentials.json.');
+  }
+  return updateSyncSettings({ google_drive: { client_id: clientId, client_secret: clientSecret } }, options);
+}
+
+function deriveAutoPassphrase(cfg) {
+  const acct = String(cfg?.google_drive?.account_email || '').trim().toLowerCase();
+  if (acct) {
+    return 'shr_auto_' + sha256Hex(Buffer.from('SimpleHR-AutoVault-v1|google|' + acct, 'utf8')).slice(0, 40);
+  }
+  return 'shr_auto_' + sha256Hex(Buffer.from('SimpleHR-AutoVault-v1|local-folder-sync', 'utf8')).slice(0, 40);
+}
+
 function resolvePassphrase(cfg, providedPassphrase) {
   const direct = String(providedPassphrase || '').trim();
   if (direct.length >= 6) return direct;
@@ -167,7 +224,7 @@ function resolvePassphrase(cfg, providedPassphrase) {
     const dec = decryptPII(cfg.passphrase_enc);
     if (dec && dec.length >= 6) return dec;
   }
-  throw new Error('Sync encryption passphrase (min 6 characters) is required. Set it in Cloud Sync settings first.');
+  return deriveAutoPassphrase(cfg);
 }
 
 function getSanitizedConfig(options = {}) {
@@ -191,6 +248,8 @@ function getSanitizedConfig(options = {}) {
     google_drive: {
       client_id: cfg.google_drive.client_id || '',
       has_client_secret: Boolean(cfg.google_drive.client_secret_enc),
+      is_ready: Boolean(resolveGoogleOAuthCredentials(cfg).clientId),
+      using_builtin_app: resolveGoogleOAuthCredentials(cfg).source === 'bundled' || resolveGoogleOAuthCredentials(cfg).source === 'env',
       connected: Boolean(cfg.google_drive.connected && cfg.google_drive.refresh_token_enc),
       account_email: cfg.google_drive.account_email || '',
       account_name: cfg.google_drive.account_name || '',
@@ -716,9 +775,9 @@ function pruneExpiredOAuthStates() {
 function startGoogleOAuth({ host = '127.0.0.1', port = 4321, dataDir } = {}) {
   pruneExpiredOAuthStates();
   const cfg = loadSyncConfig({ dataDir });
-  const clientId = String(cfg.google_drive.client_id || '').trim();
+  const { clientId } = resolveGoogleOAuthCredentials(cfg);
   if (!clientId) {
-    throw new Error('Google OAuth Client ID is not configured. Paste your Desktop App Client ID from Google Cloud Console first.');
+    throw new Error('Google OAuth Client ID is not configured. Import your Google credentials.json once to enable 1-click Sign in with Google.');
   }
 
   const redirectHost = host === '0.0.0.0' ? '127.0.0.1' : host;
@@ -769,8 +828,7 @@ async function completeGoogleOAuth({ code, state, error }) {
   }
 
   const cfg = loadSyncConfig({ dataDir: pending.dataDir });
-  const clientId = String(cfg.google_drive.client_id || '').trim();
-  const clientSecret = cfg.google_drive.client_secret_enc ? decryptPII(cfg.google_drive.client_secret_enc) : '';
+  const { clientId, clientSecret } = resolveGoogleOAuthCredentials(cfg);
 
   const form = new URLSearchParams({
     code: String(code),
@@ -816,6 +874,7 @@ async function completeGoogleOAuth({ code, state, error }) {
   }
 
   cfg.google_drive.connected = true;
+  cfg.google_drive.auto_sync_on_save = true;
   cfg.google_drive.account_email = accountEmail;
   cfg.google_drive.account_name = accountName;
   cfg.google_drive.access_token_enc = encryptPII(tokenJson.access_token);
@@ -861,8 +920,7 @@ async function getValidGoogleAccessToken(cfg, options = {}) {
   const refreshToken = decryptPII(cfg.google_drive.refresh_token_enc);
   if (!refreshToken) throw new Error('Stored Google refresh token could not be decrypted. Please reconnect Google Drive.');
 
-  const clientId = String(cfg.google_drive.client_id || '').trim();
-  const clientSecret = cfg.google_drive.client_secret_enc ? decryptPII(cfg.google_drive.client_secret_enc) : '';
+  const { clientId, clientSecret } = resolveGoogleOAuthCredentials(cfg);
 
   const form = new URLSearchParams({
     client_id: clientId,
@@ -1157,6 +1215,42 @@ async function pullFromGoogleDrive({ passphrase, actor = 'admin', force = false,
   };
 }
 
+
+async function smartSyncGoogleDrive({ passphrase, actor = 'admin', dataDir } = {}) {
+  const cfg = loadSyncConfig({ dataDir });
+  if (!cfg.google_drive.connected) {
+    throw new Error('Google Drive is not connected. Click Sign in with Google first.');
+  }
+  const inspected = await inspectGoogleDriveRemote({ dataDir });
+  if (!inspected.exists || !inspected.remote) {
+    const pushed = await pushToGoogleDrive({ passphrase, actor, force: true, dataDir });
+    return { ...pushed, action: 'pushed', message: 'Backed up your company data to Google Drive.' };
+  }
+
+  const remote = inspected.remote;
+  const localUnsynced = Number(cfg.local_revision || 0) > Number(cfg.last_synced_revision || 0);
+  const sameAsLastSync = Boolean(cfg.last_synced_sha256 && remote.bundle_sha256 && remote.bundle_sha256 === cfg.last_synced_sha256);
+
+  if (sameAsLastSync && !localUnsynced) {
+    return { ok: true, action: 'up_to_date', remote, message: 'Already up to date with Google Drive.' };
+  }
+  if (!localUnsynced && !sameAsLastSync && remote.device_id !== cfg.device_id) {
+    const pulled = await pullFromGoogleDrive({ passphrase, actor, force: true, dataDir });
+    return { ...pulled, action: 'pulled', message: 'Pulled latest updates from ' + (remote.device_name || 'another computer') + '.' };
+  }
+  if (localUnsynced && (sameAsLastSync || remote.device_id === cfg.device_id)) {
+    const pushed = await pushToGoogleDrive({ passphrase, actor, force: true, dataDir });
+    return { ...pushed, action: 'pushed', message: 'Synced latest local changes to Google Drive.' };
+  }
+
+  // Both devices changed since last sync -> return clean conflict choice
+  const pushedCheck = await pushToGoogleDrive({ passphrase, actor, force: false, dataDir });
+  if (pushedCheck.ok) {
+    return { ...pushedCheck, action: 'pushed', message: 'Synced latest changes to Google Drive.' };
+  }
+  return { ...pushedCheck, action: 'conflict' };
+}
+
 function disconnectGoogleDrive({ clearCredentials = false, dataDir } = {}) {
   const cfg = loadSyncConfig({ dataDir });
   const prevEmail = cfg.google_drive.account_email || '';
@@ -1243,6 +1337,8 @@ module.exports = {
   inspectGoogleDriveRemote,
   pushToGoogleDrive,
   pullFromGoogleDrive,
+  importGoogleCredentialsJson,
+  smartSyncGoogleDrive,
   disconnectGoogleDrive,
   notifyLocalDataChanged
 };
