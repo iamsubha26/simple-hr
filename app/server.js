@@ -165,7 +165,7 @@ const server = http.createServer(async (req, res) => {
       const epfoRule = getEpfoRuleForMonth(new Date().toISOString().slice(0, 7));
       return sendJson(res, 200, {
         ok: true,
-        version: '2.13.0',
+        version: '2.14.0',
         platform: process.platform,
         arch: process.arch,
         node_version: process.version,

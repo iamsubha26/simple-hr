@@ -346,8 +346,8 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=40') && html.includes('modules_extra.js?v=40') && html.includes('app.js?v=40'));
-    return 'All 3 assets aligned on ?v=40';
+    assert.ok(html.includes('styles.css?v=41') && html.includes('modules_extra.js?v=41') && html.includes('app.js?v=41'));
+    return 'All 3 assets aligned on ?v=41';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
@@ -529,21 +529,21 @@ function listJsFiles(dir, out = []) {
     return 'Per-company workspace isolation, instant switching, inactive-company branch CRUD & global sidebar switcher verified';
   });
 
-  await check('qc', 'Simple HR v2.13 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
+  await check('qc', 'Simple HR v2.14 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'favicon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'icon-192.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=40') && html.includes('icon-192.png?v=40') && html.includes('manifest.json?v=40') && html.includes('v2.13'));
+    assert.ok(html.includes('favicon.png?v=41') && html.includes('icon-192.png?v=41') && html.includes('manifest.json?v=41') && html.includes('v2.14'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
     assert.ok(lic.includes('MIT License') && lic.includes('Subhabrata Maity'));
     assert.ok(gi.includes('data/') && gi.includes('vendor/'));
-    assert.ok(rd.includes('Simple HR') && rd.includes('v2.13') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
-    return 'v2.13 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
+    assert.ok(rd.includes('Simple HR') && rd.includes('v2.14') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
+    return 'v2.14 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
   });
 
   await check('qc', 'v2.12 Reports Studio (8 reports, custom column picker/ordering, Excel .xlsx / PDF / CSV / JSON exports & UI)', async () => {
@@ -700,10 +700,23 @@ function listJsFiles(dir, out = []) {
     });
     assert.equal(bulkRes.status, 200);
     const parsed = bulkRes.json || JSON.parse(String(bulkRes.body || '{}'));
-    assert.equal(parsed.software, 'Simple HR v2.13');
+    assert.equal(parsed.software, 'Simple HR v2.14');
     assert.equal(parsed.period_mode, 'last_5y');
     assert.ok(Array.isArray(parsed.months_included));
     return 'Sidebar Month+Year switcher, uninitialized-month UX & 9 multi-year report modes (1Y–5Y/FY/All-Time/Custom) verified';
+  });
+
+  await check('qc', 'v2.14 Design Audit Overhaul — Global Loader, Skeleton Shimmer, Status Popover & Unified Hero Banners', () => {
+    const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
+    const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
+    const appJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'app.js'), 'utf8');
+    const modJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'modules_extra.js'), 'utf8');
+    assert.ok(html.includes('id="global-top-loader"') && html.includes('class="boot-loader-card"') && html.includes('class="sys-status-menu"'), 'index.html missing v2.14 loader or status popover');
+    assert.ok(html.includes('id="isolation-pill"') && html.includes('id="qa-pill"') && html.includes('Encrypted Local Storage'), 'index.html missing preserved status IDs or plain-English footer');
+    assert.ok(css.includes('.top-loader.active') && css.includes('.skel-card') && css.includes('.sys-status-popover') && css.includes('.mod-hero-indigo') && css.includes('.mod-hero-teal') && css.includes('.mod-hero-amber') && css.includes('.mod-hero-blue'), 'styles.css missing v2.14 loader/hero classes');
+    assert.ok(appJs.includes('window.UI_LOADER') && appJs.includes('mod-hero-indigo') && appJs.includes('mod-hero-teal'), 'app.js missing UI_LOADER or Employees/Increments hero');
+    assert.ok(modJs.includes('mod-hero-amber') && modJs.includes('mod-hero-blue') && modJs.includes('UI_LOADER.renderSkeleton'), 'modules_extra.js missing Compliance/Ops hero or skeleton');
+    return 'Top progress loader, boot/async skeletons, System Healthy popover, dark-mode polish & 4 unified hero banners verified';
   });
 
   await check('qc', 'Single portable data/ folder rule — all persistent DB/auth/audit/key files live strictly inside data/', () => {

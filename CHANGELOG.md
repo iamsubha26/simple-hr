@@ -2,6 +2,19 @@
 
 All notable releases of **Simple HR** (by **Subhabrata Maity**) are documented here. Every release passes `node tests/full_enterprise_audit.js` at **100 / 100 PASS (0 P0/P1 defects)**.
 
+## [v2.14] — 2026-12-30
+
+### Highlights
+- **Modern Global Loader & Skeleton Shimmer System:**
+  - Added fixed top-edge slim animated progress bar (`#global-top-loader`) wired automatically into workspace boot, company switching, active period switching, navigation, and report exports via `window.UI_LOADER`.
+  - Replaced flat text loading placeholders with a branded boot splash card and reusable animated skeleton shimmer cards (`.boot-loader-card`, `.skel-card`, `.skel-line`) across async views.
+- **Unified Design System Across All 11 Views:**
+  - Upgraded the 4 remaining legacy flat views (**Employees Directory**, **Increments & YoY**, **Compliance & Exports**, and **Biometric & Ops Hub**) with matching compact colored hero banners (`.mod-hero`), live KPI strips, active company/period pills, and plain-English subtitles.
+- **Decluttered Topbar, Compact Sidebar & Readability Polish:**
+  - Tucked `#isolation-pill` and `#qa-pill` into a sleek `System Healthy` topbar popover (`<details class="sys-status-menu">`) so the header stays clean without wrapping.
+  - Tightened sidebar vertical rhythm so all 11 navigation items, both global switchers, and Sign Out fit comfortably on standard laptop screens, and simplified sidebar footer text to plain English (`Encrypted Local Storage · Private & Offline`).
+  - Fixed hardcoded light backgrounds in dark mode (`.cell-input`, `.btn-danger`, payroll table columns, active selections) and raised micro-font floors to `>= 11px`.
+
 ## [v2.13] — 2026-12-30
 
 ### Highlights

@@ -2,13 +2,13 @@
 
 <img src="docs/assets/simple-hr-icon.png" alt="Simple HR — Free Open-Source HRMS & Payroll Software Icon" width="128" height="128" />
 
-# Simple HR `v2.13`
+# Simple HR `v2.14`
 
 **Free, Open-Source, Zero-Config HRMS & Payroll Software for Windows 11, macOS & Linux**
 
 *Developed & Designed by **Subhabrata Maity** using AI · Thoroughly tested for everyday use & updated monthly as needed.*
 
-**`Release v2.13`** · **`MIT License`** · **`Windows 11 / macOS / Linux`** · **`Zero npm Dependencies`** · **`Zero Python Required`** · **`Single Portable data/ Folder`** · **`Global Month & Year Switcher`** · **`Multi-Year Reports Studio (1Y–5Y / FY / All-Time)`** · **`100/100 Enterprise QA/QC Pass`** · **`Open for Collaborators`**
+**`Release v2.14`** · **`MIT License`** · **`Windows 11 / macOS / Linux`** · **`Zero npm Dependencies`** · **`Zero Python Required`** · **`Single Portable data/ Folder`** · **`Global Month & Year Switcher`** · **`Multi-Year Reports Studio (1Y–5Y / FY / All-Time)`** · **`100/100 Enterprise QA/QC Pass`** · **`Open for Collaborators`**
 
 [Key Features](#-key-features) • [One-Click Install](#-one-click-installation) • [Portable Database](#-single-folder-portable-database) • [Biometric Setup](#-biometric-attendance-secureye--ebkn-m61) • [Customization](#-customization--extensibility) • [Collaborate](#-open-for-collaborators)
 

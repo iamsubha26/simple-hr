@@ -7,18 +7,20 @@
   <meta name="copyright" content="Copyright © 2026 Subhabrata Maity. All rights reserved." />
   <meta name="description" content="Simple HR — Open-source, zero-config HRMS &amp; Payroll software for Windows 11, macOS, and Linux. 2026 Indian statutory compliance (EPFO ECR, ESIC, P.Tax, TDS), Reverse CTC, Secureye/EBKN M61 biometric attendance, and single portable data folder." />
   <meta name="theme-color" content="#1e3a8a" />
-  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=40" />
-  <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png?v=40" />
-  <link rel="manifest" href="/manifest.json?v=40" />
-  <title>Simple HR v2.13 — Payroll &amp; HRMS Command Desk</title>
-  <link rel="stylesheet" href="/styles.css?v=40" />
+  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=41" />
+  <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png?v=41" />
+  <link rel="manifest" href="/manifest.json?v=41" />
+  <title>Simple HR v2.14 — Payroll &amp; HRMS Command Desk</title>
+  <link rel="stylesheet" href="/styles.css?v=41" />
 </head>
 <body>
+  <!-- Global Top-Edge Slim Progress Loader -->
+  <div id="global-top-loader" class="top-loader" aria-hidden="true"><div class="top-loader-bar"></div></div>
   <!-- Local Auth Login Gate (shown when unauthenticated) -->
   <div id="auth-gate" class="auth-gate" style="display:none" role="dialog" aria-modal="true" aria-labelledby="auth-title">
     <div class="auth-card">
       <div class="auth-brand">
-        <div class="brand-mark brand-mark-icon"><img id="auth-logo-img" src="/favicon.png?v=40" alt="Simple HR" class="brand-mark-img" /></div>
+        <div class="brand-mark brand-mark-icon"><img id="auth-logo-img" src="/favicon.png?v=41" alt="Simple HR" class="brand-mark-img" /></div>
         <div>
           <h1 id="auth-title" style="margin:0;font-size:18px;font-weight:800">Simple HR</h1>
           <div id="auth-company-sub" style="font-size:12px;color:var(--muted)">Portable ACID · 2026 India Compliance · Cross-Platform</div>
@@ -61,10 +63,10 @@
   <div class="shell" id="app-shell" style="display:none">
     <aside class="rail" aria-label="Main Navigation">
       <div class="brand">
-        <div class="brand-mark brand-mark-icon" aria-hidden="true"><img id="rail-logo-img" src="/favicon.png?v=40" alt="Simple HR" class="brand-mark-img" /></div>
+        <div class="brand-mark brand-mark-icon" aria-hidden="true"><img id="rail-logo-img" src="/favicon.png?v=41" alt="Simple HR" class="brand-mark-img" /></div>
         <div class="brand-text">
           <div class="brand-title" id="rail-company-title">Simple HR</div>
-          <div class="brand-sub" id="rail-company-sub">v2.13 · Portable SSD</div>
+          <div class="brand-sub" id="rail-company-sub">v2.14 · Portable SSD</div>
         </div>
       </div>
       <div class="rail-company-switcher" id="global-company-switcher-box" style="display:none">
@@ -114,9 +116,9 @@
       <div class="rail-card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px">
           <strong id="rail-user-name" style="margin:0">Signed In</strong>
-          <span id="rail-user-role" class="badge badge-info" style="font-size:10.5px;padding:2px 7px">ROLE</span>
+          <span id="rail-user-role" class="badge badge-info" style="font-size:11px;padding:2px 7px">ROLE</span>
         </div>
-        <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">AES-256 PII Vault · Append-Only Audit · External SSD Only</div>
+        <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">Encrypted Local Storage · Private &amp; Offline</div>
         <button class="btn btn-sm" id="btn-logout" style="width:100%">Sign Out</button>
       </div>
     </aside>
@@ -133,13 +135,31 @@
         <div class="topbar-right">
           <button class="btn btn-sm" id="btn-theme-toggle" title="Toggle Dark / Light Fintech Theme">☾ Dark</button>
           <span id="autosave-pill" class="badge badge-pass"><span class="pulse-dot"></span>All changes saved</span>
-          <span id="isolation-pill" class="badge badge-info">External SSD Only</span>
-          <span id="qa-pill" class="badge badge-pass">QA/QC 98/100</span>
+          <details class="sys-status-menu">
+            <summary class="badge badge-pass sys-status-trigger" title="View storage &amp; audit health"><span class="pulse-dot"></span>System Healthy</summary>
+            <div class="sys-status-popover">
+              <div class="sys-status-row"><span>Storage Mode</span><span id="isolation-pill" class="badge badge-info">External SSD Only</span></div>
+              <div class="sys-status-row"><span>Quality Gate</span><span id="qa-pill" class="badge badge-pass">QA/QC 100/100</span></div>
+            </div>
+          </details>
         </div>
       </header>
 
       <div class="content" id="app-root">
-        <div class="card">Loading your 2026 payroll ledger…</div>
+        <div class="boot-loader-card">
+          <div class="boot-loader-head">
+            <div class="ui-spinner" aria-hidden="true"></div>
+            <div>
+              <div class="boot-loader-title">Opening Simple HR Workspace…</div>
+              <div class="boot-loader-sub">Loading your active company, active month, and payroll ledger securely from local storage.</div>
+            </div>
+          </div>
+          <div class="skel-grid">
+            <div class="skel-card"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
+            <div class="skel-card"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
+            <div class="skel-card"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
+          </div>
+        </div>
       </div>
       <footer class="app-footer no-print" role="contentinfo">
         <span><strong>&copy; 2026 Subhabrata Maity &middot; Simple HR</strong> &middot; Developed &amp; Designed by Subhabrata Maity using AI</span>
@@ -169,7 +189,7 @@
   <!-- Dedicated A4 Print Container (shown only during window.print()) -->
   <div id="print-payslip-root" aria-hidden="true"></div>
 
-  <script src="/modules_extra.js?v=40"></script>
-  <script src="/app.js?v=40"></script>
+  <script src="/modules_extra.js?v=41"></script>
+  <script src="/app.js?v=41"></script>
 </body>
 </html>

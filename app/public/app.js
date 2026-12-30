@@ -1,5 +1,50 @@
 'use strict';
 
+// v2.14 Global UI Loader (Slim Top Progress Bar + Reusable Skeleton Shimmer)
+window.UI_LOADER = (() => {
+  let activeCount = 0;
+  let safetyTimer = null;
+  const getBar = () => document.getElementById('global-top-loader');
+  return {
+    start() {
+      activeCount += 1;
+      const bar = getBar();
+      if (bar) bar.classList.add('active');
+      clearTimeout(safetyTimer);
+      safetyTimer = setTimeout(() => {
+        activeCount = 0;
+        const b = getBar();
+        if (b) b.classList.remove('active');
+      }, 10000);
+    },
+    done() {
+      activeCount = Math.max(0, activeCount - 1);
+      if (activeCount === 0) {
+        clearTimeout(safetyTimer);
+        const bar = getBar();
+        if (bar) setTimeout(() => { if (activeCount === 0) bar.classList.remove('active'); }, 140);
+      }
+    },
+    renderSkeleton(title = 'Loading workspace…', subtitle = 'Fetching live records from local storage.') {
+      const safe = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      return `<div class="boot-loader-card">
+        <div class="boot-loader-head">
+          <div class="ui-spinner" aria-hidden="true"></div>
+          <div>
+            <div class="boot-loader-title">${safe(title)}</div>
+            <div class="boot-loader-sub">${safe(subtitle)}</div>
+          </div>
+        </div>
+        <div class="skel-grid">
+          <div class="skel-card"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
+          <div class="skel-card"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
+          <div class="skel-card"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
+        </div>
+      </div>`;
+    }
+  };
+})();
+
 const state = {
   store: null,
   health: null,
@@ -556,21 +601,26 @@ function resolveStartupActiveMonth(store) {
 
 async function setGlobalActiveMonth(ym, opts = {}) {
   if (!ym || !/^\d{4}-\d{2}$/.test(String(ym))) return;
-  state.selectedMonth = String(ym);
-  const cmpId = state.store?.meta?.active_company_id || 'default';
+  window.UI_LOADER?.start();
   try {
-    const saved = JSON.parse(localStorage.getItem('simplehr_active_period_v1') || '{}');
-    saved[cmpId] = state.selectedMonth;
-    localStorage.setItem('simplehr_active_period_v1', JSON.stringify(saved));
-  } catch (_) {}
-  window.HRMS_V2?.syncGlobalPeriodSwitcher?.(state.store);
-  if (window.HRMS_V2?.onGlobalPeriodChanged) {
-    await window.HRMS_V2.onGlobalPeriodChanged(state.selectedMonth);
-  }
-  if (!opts.silent) render();
-  if (!opts.quiet) {
-    const exists = Boolean(state.store?.payroll_months?.[state.selectedMonth]);
-    showToast(`Active Period: ${monthLabel(state.selectedMonth)}${exists ? '' : ' (Not initialized yet)'}`);
+    state.selectedMonth = String(ym);
+    const cmpId = state.store?.meta?.active_company_id || 'default';
+    try {
+      const saved = JSON.parse(localStorage.getItem('simplehr_active_period_v1') || '{}');
+      saved[cmpId] = state.selectedMonth;
+      localStorage.setItem('simplehr_active_period_v1', JSON.stringify(saved));
+    } catch (_) {}
+    window.HRMS_V2?.syncGlobalPeriodSwitcher?.(state.store);
+    if (window.HRMS_V2?.onGlobalPeriodChanged) {
+      await window.HRMS_V2.onGlobalPeriodChanged(state.selectedMonth);
+    }
+    if (!opts.silent) render();
+    if (!opts.quiet) {
+      const exists = Boolean(state.store?.payroll_months?.[state.selectedMonth]);
+      showToast(`Active Period: ${monthLabel(state.selectedMonth)}${exists ? '' : ' (Not initialized yet)'}`);
+    }
+  } finally {
+    window.UI_LOADER?.done();
   }
 }
 window.setGlobalActiveMonth = setGlobalActiveMonth;
@@ -1482,8 +1532,28 @@ function renderEmployees() {
     return `<th class="${sticky}${isNum ? 'num ' : ''}sort-th ${isActive ? 'sort-active' : ''}" data-emp-sort="${key}" title="Sort by ${label}"><span>${label}</span><span class="sort-ind">${arrow}</span></th>`;
   };
 
+  const empCompanyName = state.store?.company?.name || state.store?.meta?.company_name || 'Active Company';
   return `
     <div class="view">
+      <section class="mod-hero mod-hero-indigo">
+        <div class="mod-hero-top">
+          <div>
+            <div class="mod-hero-eyebrow">
+              <span class="mod-hero-pill">Staff Master · v2.14</span>
+              <span class="mod-hero-pill">${esc(empCompanyName)}</span>
+              <span class="mod-hero-pill">${counts.active} Active of ${counts.all}</span>
+            </div>
+            <h2 class="mod-hero-title">Employees Directory</h2>
+            <p class="mod-hero-sub">Manage staff profiles, salary modes, bank readiness, and bulk Excel imports in one place.</p>
+          </div>
+        </div>
+        <div class="mod-hero-kpis">
+          <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Active Staff</div><div class="mod-hero-kpi-val">${activeFilteredCnt} / ${filtered.length}</div></div>
+          <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Bank-Ready</div><div class="mod-hero-kpi-val">${readyCnt} / ${filtered.length}</div></div>
+          <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Monthly Gross</div><div class="mod-hero-kpi-val">${fmtINR(sumGross)}</div></div>
+          <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Monthly CTC</div><div class="mod-hero-kpi-val">${fmtINR(sumCtc)}</div></div>
+        </div>
+      </section>
       <div class="card">
         <!-- Quick Status Pills + Add Employee -->
         <div class="toolbar" style="margin-bottom:10px">
@@ -2087,8 +2157,28 @@ function renderIncrements() {
     return `<th class="${sticky}${isNum ? 'num ' : ''}sort-th ${isActive ? 'sort-active' : ''}" data-inc-sort="${key}" title="Sort by ${label}"><span>${label}</span><span class="sort-ind">${arrow}</span></th>`;
   };
 
+  const incCompanyName = state.store?.company?.name || state.store?.meta?.company_name || 'Active Company';
   return `
     <div class="view">
+      <section class="mod-hero mod-hero-teal">
+        <div class="mod-hero-top">
+          <div>
+            <div class="mod-hero-eyebrow">
+              <span class="mod-hero-pill">Appraisals &amp; YoY · v2.14</span>
+              <span class="mod-hero-pill">${esc(incCompanyName)}</span>
+              <span class="mod-hero-pill">${esc(s.fy)}</span>
+            </div>
+            <h2 class="mod-hero-title">Increments &amp; Year-on-Year Growth</h2>
+            <p class="mod-hero-sub">Plan annual Apr–Mar appraisals and compare year-on-year CTC growth with automatic Reverse CTC sync.</p>
+          </div>
+        </div>
+        <div class="mod-hero-kpis">
+          <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Incremented</div><div class="mod-hero-kpi-val">${fyIncs.length} / ${activeEmps.length}</div></div>
+          <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Monthly Hike</div><div class="mod-hero-kpi-val">${fmtINR(totalMonthlyInc)}</div></div>
+          <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Annual Impact</div><div class="mod-hero-kpi-val">${fmtINR(annualImpact)}</div></div>
+          <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Avg Hike %</div><div class="mod-hero-kpi-val">${avgPct}%</div></div>
+        </div>
+      </section>
       <div class="card">
         <div class="toolbar">
           <div class="status-pills" role="group" aria-label="Select Financial Year (Apr–Mar)">
@@ -5163,16 +5253,23 @@ window.resetCompanyTransientState = () => {
 
 document.querySelectorAll('.nav-btn').forEach((b) => {
   b.addEventListener('click', async () => {
-    state.view = b.dataset.view;
-    state.search = '';
-    if (window.HRMS_V2 && (state.view === 'compliance' || state.view === 'qa' || state.view === 'operations' || state.view === 'reports')) {
-      await window.HRMS_V2.loadViewData(state.view);
+    window.UI_LOADER?.start();
+    try {
+      state.view = b.dataset.view;
+      state.search = '';
+      if (window.HRMS_V2 && (state.view === 'compliance' || state.view === 'qa' || state.view === 'operations' || state.view === 'reports')) {
+        await window.HRMS_V2.loadViewData(state.view);
+      }
+      render();
+    } finally {
+      window.UI_LOADER?.done();
     }
-    render();
   });
 });
 
 async function loadAuthenticatedStore() {
+  window.UI_LOADER?.start();
+  try {
   const [hRes, sRes, aRes] = await Promise.all([
     fetch('/api/health'),
     fetch('/api/store'),
@@ -5209,6 +5306,9 @@ async function loadAuthenticatedStore() {
     await window.HRMS_V2.loadViewData(state.view);
   }
   render();
+  } finally {
+    window.UI_LOADER?.done();
+  }
 }
 window.HRMS_LOAD_STORE = loadAuthenticatedStore;
 

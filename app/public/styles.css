@@ -54,10 +54,10 @@ html, body {
 .rail {
   background: var(--surface);
   border-right: 1px solid var(--border);
-  padding: 18px 14px;
+  padding: 14px 12px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 11px;
   position: sticky;
   top: 0;
   height: 100vh;
@@ -94,10 +94,10 @@ nav button.nav-btn {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
+  padding: 8px 11px;
   border-radius: var(--radius-sm);
   color: var(--ink-2);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -283,14 +283,14 @@ input:focus, select:focus, textarea:focus {
   color: var(--ink);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
-  background: #FFFFFF;
+  background: var(--surface);
 }
 .cell-input.input-days { width: 66px; min-width: 62px; }
 .cell-input.input-money { width: 92px; min-width: 86px; }
 .cell-input.input-wide { width: 118px; min-width: 100px; }
 .cell-input:hover { border-color: #6B7280; }
 .cell-input:focus {
-  background: #FFFFFF;
+  background: var(--surface);
   border-color: var(--accent);
   box-shadow: 0 0 0 2.5px rgba(15, 81, 50, 0.16);
 }
@@ -327,7 +327,7 @@ input:focus, select:focus, textarea:focus {
 }
 .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 .btn-sm { padding: 5px 10px; font-size: 12px; }
-.btn-danger { color: var(--risk-ink); border-color: #FCA5A5; background: #FFF5F5; }
+.btn-danger { color: var(--risk-ink); border-color: #FCA5A5; background: var(--risk-bg); }
 .btn-danger:hover { background: var(--risk-bg); }
 
 /* Meta strip under payroll toolbar */
@@ -511,7 +511,7 @@ thead th {
 
 /* Grouped headers for Monthly Payroll */
 .payroll-table thead tr.group-row th {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-align: center;
@@ -629,7 +629,7 @@ tfoot td {
 .p-card-name { font-size: 15px; font-weight: 700; color: var(--ink); }
 .p-card-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
 .p-card-bank-wrap { text-align: right; flex-shrink: 0; }
-.p-card-bank-label { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.p-card-bank-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
 .p-card-bank { font-size: 19px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
 
 .p-card-grid {
@@ -858,7 +858,7 @@ tfoot td {
   align-items: center;
   padding: 1px 6px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
   background: var(--accent-tint);
@@ -994,7 +994,7 @@ tfoot td {
   grid-column: span 2;
 }
 .filter-item label {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--muted);
   text-transform: uppercase;
@@ -1038,7 +1038,7 @@ tfoot td {
 .sort-ind {
   display: inline-block;
   margin-left: 4px;
-  font-size: 10px;
+  font-size: 11px;
   opacity: 0.55;
 }
 .sort-th.sort-active .sort-ind { opacity: 1; }
@@ -1111,7 +1111,7 @@ tfoot td {
   margin-left: 4px;
   padding: 1px 5px;
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   background: var(--accent-tint);
   color: var(--accent);
@@ -1141,7 +1141,7 @@ tfoot td {
   border-color: #A3CFBB;
 }
 .inc-preview-label {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--muted);
   text-transform: uppercase;
@@ -1186,7 +1186,7 @@ tfoot td {
   gap: 6px;
 }
 .p-stat-cell { display: flex; flex-direction: column; gap: 2px; }
-.p-stat-lbl { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+.p-stat-lbl { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
 .p-stat-val { font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); }
 .p-stat-val.ded { color: #991B1B; }
 .p-stat-val.org { color: #1E40AF; }
@@ -1219,7 +1219,7 @@ tfoot td {
 }
 .pinmap-kpi:hover { border-color: var(--border-strong); background: var(--surface-3); }
 .pinmap-kpi.active { border-color: var(--accent); background: var(--accent-soft); }
-.pinmap-kpi-lbl { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.pinmap-kpi-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .pinmap-kpi-val { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; color: var(--ink); }
 .pinmap-kpi-val.ok { color: var(--accent); }
 .pinmap-kpi-val.warn { color: var(--warn-ink); }
@@ -1333,7 +1333,7 @@ tfoot td {
   border-radius: 7px;
 }
 .ps-meta-item { min-width: 0; }
-.ps-meta-lbl { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #6B7280; }
+.ps-meta-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #6B7280; }
 .ps-meta-val { font-size: 12.5px; font-weight: 600; color: #111827; margin-top: 1px; word-break: break-word; }
 
 .ps-two-col {
@@ -1397,7 +1397,7 @@ tfoot td {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
-.ps-ctc-lbl { font-size: 10px; font-weight: 700; text-transform: uppercase; color: #4B5563; }
+.ps-ctc-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; color: #4B5563; }
 .ps-ctc-val { font-size: 13px; font-weight: 700; color: #111827; font-variant-numeric: tabular-nums; margin-top: 2px; }
 
 .ps-note {
@@ -1518,7 +1518,7 @@ tfoot td {
   text-transform: uppercase;
   letter-spacing: 0.07em;
   color: var(--muted);
-  padding: 10px 10px 4px;
+  padding: 7px 10px 3px;
 }
 .nav-group-label:first-child { padding-top: 0; }
 
@@ -2013,7 +2013,7 @@ tfoot td {
 
 /* ================= v2.8 GLOBAL COMPANY SWITCHER & MASTER-DETAIL ORG HUB ================= */
 .rail-company-switcher {
-  margin: 0 12px 12px 12px;
+  margin: 0 2px 4px;
   padding: 10px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.04);
@@ -4037,7 +4037,7 @@ tfoot td {
    v2.13: Global Sidebar Active Period Switcher & Multi-Year Badges
    ================================================================ */
 .rail-period-switcher {
-  margin: 0 2px 14px;
+  margin: 0 2px 6px;
   padding: 10px 10px 9px;
   border-radius: 12px;
   background: var(--bg-soft, #f8fafc);
@@ -4154,3 +4154,257 @@ tfoot td {
   border-color: rgba(16, 185, 129, .4);
   color: #6ee7b7;
 }
+
+
+/* ==========================================================================
+   Simple HR v2.14 — Modern Loader, Status Popover, Dark Polish & Unified Hero
+   ========================================================================== */
+
+/* 1. Fixed Top-Edge Slim Progress Loader */
+.top-loader {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 9999;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms ease;
+  background: rgba(15, 81, 50, 0.08);
+  overflow: hidden;
+}
+.top-loader.active {
+  opacity: 1;
+}
+.top-loader-bar {
+  width: 42%;
+  height: 100%;
+  background: linear-gradient(90deg, #10b981, #2563eb, #10b981);
+  border-radius: 0 3px 3px 0;
+  transform: translateX(-100%);
+}
+.top-loader.active .top-loader-bar {
+  animation: topLoaderSlide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes topLoaderSlide {
+  0% { transform: translateX(-110%); }
+  60% { transform: translateX(180%); }
+  100% { transform: translateX(260%); }
+}
+
+/* 2. Branded Boot Splash & Reusable Skeleton Shimmer Cards */
+.boot-loader-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 28px;
+  box-shadow: var(--shadow-sm);
+}
+.boot-loader-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 22px;
+}
+.boot-loader-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.015em;
+}
+.boot-loader-sub {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.ui-spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
+  border-right-color: #2563eb;
+  animation: uiSpin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes uiSpin {
+  to { transform: rotate(360deg); }
+}
+.skel-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.skel-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.skel-line {
+  height: 11px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--surface-3) 25%, var(--border) 50%, var(--surface-3) 75%);
+  background-size: 220% 100%;
+  animation: skelShimmer 1.3s ease-in-out infinite;
+}
+.skel-line.lg { height: 22px; }
+.skel-line.w-40 { width: 40%; }
+.skel-line.w-60 { width: 60%; }
+.skel-line.w-75 { width: 78%; }
+@keyframes skelShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@media (max-width: 820px) {
+  .skel-grid { grid-template-columns: 1fr; }
+}
+
+/* 3. Topbar System Status Popover (Declutters External SSD & QA/QC pills) */
+.sys-status-menu {
+  position: relative;
+}
+.sys-status-trigger {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sys-status-trigger::-webkit-details-marker { display: none; }
+.sys-status-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  min-width: 256px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 60;
+}
+.sys-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+/* 4. Unified Module Hero Banners (Employees, Increments, Compliance, Ops) */
+.mod-hero {
+  border-radius: 16px;
+  padding: 20px 22px;
+  color: #ffffff;
+  margin-bottom: 16px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.mod-hero-indigo { background: linear-gradient(135deg, #1e3a8a 0%, #3730a3 55%, #4f46e5 100%); }
+.mod-hero-teal { background: linear-gradient(135deg, #0f4c5c 0%, #0f766e 55%, #0d9488 100%); }
+.mod-hero-amber { background: linear-gradient(135deg, #78350f 0%, #b45309 55%, #d97706 100%); }
+.mod-hero-blue { background: linear-gradient(135deg, #0c4a6e 0%, #0369a1 55%, #2563eb 100%); }
+.mod-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.mod-hero-eyebrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 8px;
+}
+.mod-hero-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+.mod-hero-title {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+.mod-hero-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.88);
+  max-width: 700px;
+  line-height: 1.45;
+}
+.mod-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mod-hero-btn {
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  font-weight: 700;
+}
+.mod-hero-btn:hover {
+  background: #ffffff;
+  transform: translateY(-1px);
+}
+.mod-hero-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.mod-hero-kpi {
+  background: rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 11px;
+  padding: 10px 13px;
+}
+.mod-hero-kpi-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.8);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.mod-hero-kpi-val {
+  font-size: 18px;
+  font-weight: 800;
+  color: #ffffff;
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 960px) {
+  .mod-hero-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* 5. Dark Mode Polish for Tables, Badges & Popovers */
+[data-theme="dark"] .payroll-table td.col-ded { color: #fca5a5; }
+[data-theme="dark"] .payroll-table td.col-org { color: #93c5fd; }
+[data-theme="dark"] .org-company-item.selected { background: rgba(16, 185, 129, 0.14); }
+[data-theme="dark"] .sys-status-popover { box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48); }
+[data-theme="dark"] .ps-sheet { border-color: var(--border-strong); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); }

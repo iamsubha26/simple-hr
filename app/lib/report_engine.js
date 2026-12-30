@@ -1122,7 +1122,7 @@ function exportReportPdf(dataset, { includeTotals = true } = {}) {
 // ---------- Format 4: Structured JSON (.json) ----------
 function exportReportJson(dataset) {
   return Buffer.from(JSON.stringify({
-    software: 'Simple HR v2.13',
+    software: 'Simple HR v2.14',
     company: dataset.company_name,
     report_id: dataset.report.id,
     report_title: dataset.report.title,

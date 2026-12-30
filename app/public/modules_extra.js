@@ -1005,8 +1005,31 @@ window.HRMS_V2 = (() => {
     const emps = window.state.store.employees || [];
     const activeTdsId = v2State.tdsEmpId || emps[0]?.id || '';
 
+    const compCompanyName = window.state.store?.company?.name || window.state.store?.meta?.company_name || 'Active Company';
     return `
       <div class="view">
+        <section class="mod-hero mod-hero-amber">
+          <div class="mod-hero-top">
+            <div>
+              <div class="mod-hero-eyebrow">
+                <span class="mod-hero-pill">Statutory Compliance · v2.14</span>
+                <span class="mod-hero-pill">${esc(compCompanyName)}</span>
+                <span class="mod-hero-pill">${esc(monthLabel(ym))}</span>
+              </div>
+              <h2 class="mod-hero-title">Compliance &amp; Statutory Exports</h2>
+              <p class="mod-hero-sub">Download ready-to-upload monthly PF (EPFO ECR), ESIC, West Bengal P.Tax, bank transfer files, TDS Form 130, and 2-day FnF settlements.</p>
+            </div>
+            <div class="mod-hero-actions">
+              <a class="btn btn-sm mod-hero-btn" href="/api/exports/pack/${ym}" download>↓ Monthly Compliance ZIP</a>
+            </div>
+          </div>
+          <div class="mod-hero-kpis">
+            <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">PF Challan (EPFO)</div><div class="mod-hero-kpi-val">${fmtINR(sum?.ecr?.grand_challan_payable || 0)}</div></div>
+            <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">ESIC Payable</div><div class="mod-hero-kpi-val">${fmtINR(sum?.esic?.total_contribution || 0)}</div></div>
+            <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">WB P.Tax</div><div class="mod-hero-kpi-val">${fmtINR(sum?.ptax?.total_ptax || 0)}</div></div>
+            <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Net Bank Payout</div><div class="mod-hero-kpi-val">${fmtINR(sum?.bank?.total_payable || 0)}</div></div>
+          </div>
+        </section>
         <div class="card">
           <div class="toolbar">
             <div class="tab-bar">
@@ -1212,8 +1235,28 @@ window.HRMS_V2 = (() => {
     const origin = window.location.origin;
     const lanIp = netInfo.primary_ip || '127.0.0.1';
 
+    const opsCompanyName = window.state.store?.company?.name || window.state.store?.meta?.company_name || 'Active Company';
     return `
       <div class="view">
+        <section class="mod-hero mod-hero-blue">
+          <div class="mod-hero-top">
+            <div>
+              <div class="mod-hero-eyebrow">
+                <span class="mod-hero-pill">Biometric &amp; Ops Hub · v2.14</span>
+                <span class="mod-hero-pill">${esc(opsCompanyName)}</span>
+                <span class="mod-hero-pill">${esc(monthLabel(ym))}</span>
+              </div>
+              <h2 class="mod-hero-title">Biometric, Loans &amp; Bank UTR Ops</h2>
+              <p class="mod-hero-sub">Import biometric attendance sheets, monitor live check-ins, manage staff loans &amp; arrears, and match bank UTR payment receipts.</p>
+            </div>
+          </div>
+          <div class="mod-hero-kpis">
+            <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Biometric Devices</div><div class="mod-hero-kpi-val">${devices.length}</div></div>
+            <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Checked In Today</div><div class="mod-hero-kpi-val">${board.staff_checked_in || 0}</div></div>
+            <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Arrears &amp; Loans</div><div class="mod-hero-kpi-val">${arrears.length}</div></div>
+            <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Active Period</div><div class="mod-hero-kpi-val">${esc(monthLabel(ym))}</div></div>
+          </div>
+        </section>
         <div class="card">
           <div class="toolbar">
             <div class="tab-bar">
@@ -1692,6 +1735,7 @@ window.HRMS_V2 = (() => {
 
   async function loadViewData(view) {
     const ym = window.state.selectedMonth;
+    window.UI_LOADER?.start();
     try {
       if (view === 'compliance') {
         if (ym) {
@@ -1727,7 +1771,9 @@ window.HRMS_V2 = (() => {
       } else if (view === 'reports') {
         await loadReportsCatalogAndPreview();
       }
-    } catch (_) {}
+    } catch (_) {} finally {
+      window.UI_LOADER?.done();
+    }
   }
 
   function bindExtraEvents() {
@@ -2630,7 +2676,7 @@ window.HRMS_V2 = (() => {
   // ==========================================================================
   // COMPANY CREATION, LOGO UPLOAD, BRANCH MANAGER & UNIFIED DATA TRANSFER (v2.7)
   // ==========================================================================
-  const DEFAULT_APP_ICON = '/favicon.png?v=39';
+  const DEFAULT_APP_ICON = '/favicon.png?v=41';
 
   async function handleUnifiedBundleFile(file, previewContainerId, opts = {}) {
     const box = document.getElementById(previewContainerId);
@@ -2774,8 +2820,8 @@ window.HRMS_V2 = (() => {
       if (authTitle && d.setup_completed && d.company_name) authTitle.textContent = d.company_name;
       if (authSub) {
         authSub.textContent = d.setup_completed
-          ? (d.tagline || 'Simple HR v2.12 · Portable ACID · 2026 India Compliance')
-          : 'Simple HR v2.13 · Sign in to set up your company';
+          ? (d.tagline || 'Simple HR v2.14 · Portable ACID · 2026 India Compliance')
+          : 'Simple HR v2.14 · Sign in to set up your company';
       }
     } catch (_) {}
   }
@@ -2783,6 +2829,8 @@ window.HRMS_V2 = (() => {
   async function switchActiveCompany(companyId) {
     if (!companyId) return;
     if (companyId === window.state?.store?.meta?.active_company_id) return;
+    window.UI_LOADER?.start();
+    try {
     const r = await apiFetch(`/api/companies/${encodeURIComponent(companyId)}/activate`, { method: 'POST', body: '{}' });
     if (!r.ok || !r.data.ok) {
       showToast(r.data.error || 'Could not switch company');
@@ -2801,6 +2849,9 @@ window.HRMS_V2 = (() => {
     v2State.selectedOrgCompanyId = companyId;
     showToast(`Switched to ${r.data.company.name} — workspace loaded`);
     await window.HRMS_LOAD_STORE();
+    } finally {
+      window.UI_LOADER?.done();
+    }
   }
 
   const GLOBAL_MONTH_NAMES = [
@@ -2886,7 +2937,7 @@ window.HRMS_V2 = (() => {
     const railSub = document.getElementById('rail-company-sub');
     if (railLogo) railLogo.src = logoSrc;
     if (railTitle) railTitle.textContent = cmpName;
-    if (railSub) railSub.textContent = active ? `Simple HR v2.13 · ${(active.branches || []).length} Branch${(active.branches || []).length === 1 ? '' : 'es'}` : 'v2.13 · Portable SSD';
+    if (railSub) railSub.textContent = active ? `Simple HR v2.14 · ${(active.branches || []).length} Branch${(active.branches || []).length === 1 ? '' : 'es'}` : 'v2.13 · Portable SSD';
     const authLogo = document.getElementById('auth-logo-img');
     const authTitle = document.getElementById('auth-title');
     if (authLogo) authLogo.src = logoSrc;
@@ -2922,7 +2973,7 @@ window.HRMS_V2 = (() => {
         <div class="auth-brand" style="margin-bottom:14px">
           <div class="brand-mark brand-mark-icon"><img id="onb-logo-preview" src="${DEFAULT_APP_ICON}" alt="Company Logo" class="brand-mark-img" style="width:48px;height:48px" /></div>
           <div>
-            <span class="badge badge-info" style="margin-bottom:4px">First-Time Setup · Simple HR v2.12</span>
+            <span class="badge badge-info" style="margin-bottom:4px">First-Time Setup · Simple HR v2.14</span>
             <h1 id="onboard-title" style="margin:0;font-size:20px;font-weight:800">Create Your Company Profile</h1>
             <div style="font-size:12.5px;color:var(--muted)">Set up your company name, optional logo, and first branch — or import a Full Data Bundle (<code>.zip</code>) from another device.</div>
           </div>
@@ -3740,6 +3791,7 @@ window.HRMS_V2 = (() => {
       return;
     }
     v2State.repExporting = format;
+    window.UI_LOADER?.start();
     window.render();
     try {
       const f = v2State.repFilters;
@@ -3794,6 +3846,7 @@ window.HRMS_V2 = (() => {
       showToast('Export failed: ' + (e.message || 'Network error'));
     } finally {
       v2State.repExporting = '';
+      window.UI_LOADER?.done();
       window.render();
     }
   }
@@ -3817,10 +3870,9 @@ window.HRMS_V2 = (() => {
   function renderReportsView() {
     const cat = v2State.repCatalog;
     if (!cat) {
-      return `<div class="card" style="padding:32px;text-align:center">
-        <div style="font-size:15px;font-weight:700;margin-bottom:6px">Loading Reports Studio…</div>
-        <div class="muted" style="font-size:13px">Preparing all 8 enterprise report builders and column presets.</div>
-      </div>`;
+      return window.UI_LOADER?.renderSkeleton
+        ? window.UI_LOADER.renderSkeleton('Preparing Reports Studio…', 'Loading all 8 customizable report templates and live company data.')
+        : '<div class="card" style="padding:28px;text-align:center">Preparing Reports Studio…</div>';
     }
     const reports = cat.reports || [];
     const rep = getActiveReportDef();
@@ -3849,7 +3901,7 @@ window.HRMS_V2 = (() => {
           <div class="rep-hero-top">
             <div>
               <div class="rep-hero-eyebrow">
-                <span class="rep-eyebrow-pill">Reports Studio · v2.13</span>
+                <span class="rep-eyebrow-pill">Reports Studio · v2.14</span>
                 <span class="rep-eyebrow-company">${esc(cat.company_name || 'Active Company')}</span>
                 ${prev?.period_label ? `<span class="rep-eyebrow-period">${esc(prev.period_label)}</span>` : ''}
                 ${rep?.id !== 'employee_master' ? `<span class="rep-period-badge">${f.periodMode === 'active_month' ? 'Synced to Sidebar' : `${(prev?.months_included || []).length} mo matched`}</span>` : ''}
