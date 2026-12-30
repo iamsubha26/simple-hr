@@ -346,8 +346,8 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=37') && html.includes('modules_extra.js?v=37') && html.includes('app.js?v=37'));
-    return 'All 3 assets aligned on ?v=37';
+    assert.ok(html.includes('styles.css?v=38') && html.includes('modules_extra.js?v=38') && html.includes('app.js?v=38'));
+    return 'All 3 assets aligned on ?v=38';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
@@ -529,21 +529,75 @@ function listJsFiles(dir, out = []) {
     return 'Per-company workspace isolation, instant switching, inactive-company branch CRUD & global sidebar switcher verified';
   });
 
-  await check('qc', 'Simple HR v2.11 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
+  await check('qc', 'Simple HR v2.12 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'favicon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'icon-192.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=37') && html.includes('icon-192.png?v=37') && html.includes('manifest.json?v=37') && html.includes('v2.11'));
+    assert.ok(html.includes('favicon.png?v=38') && html.includes('icon-192.png?v=38') && html.includes('manifest.json?v=38') && html.includes('v2.12'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
     assert.ok(lic.includes('MIT License') && lic.includes('Subhabrata Maity'));
     assert.ok(gi.includes('data/') && gi.includes('vendor/'));
-    assert.ok(rd.includes('Simple HR') && rd.includes('v2.11') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
-    return 'v2.11 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
+    assert.ok(rd.includes('Simple HR') && rd.includes('v2.12') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
+    return 'v2.12 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
+  });
+
+  await check('qc', 'v2.12 Reports Studio (8 reports, custom column picker/ordering, Excel .xlsx / PDF / CSV / JSON exports & UI)', async () => {
+    const repEngine = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'report_engine.js'));
+    const store = db.readRawStore();
+    const catRes = await invokeServer({ path: '/api/reports/catalog', headers: { Cookie: adminCookie } });
+    assert.equal(catRes.status, 200);
+    assert.equal(catRes.json.ok, true);
+    assert.equal(catRes.json.reports.length, 8, 'Expected 8 enterprise report types');
+
+    for (const r of catRes.json.reports) {
+      const ds = repEngine.buildReportDataset(store, { report_id: r.id, filters: { month: catRes.json.latest_month } });
+      assert.equal(ds.ok, true, `Report ${r.id} failed to build`);
+      assert.ok(Array.isArray(ds.columns) && ds.columns.length >= 4, `Report ${r.id} missing columns`);
+    }
+
+    const customCols = ['in_hand_bank', 'name', 'branch', 'code'];
+    const prevRes = await invokeServer({
+      method: 'POST',
+      path: '/api/reports/preview',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie, 'X-CSRF-Token': adminCsrf },
+      body: { report_id: 'payroll_register', columns: customCols, filters: { month: catRes.json.latest_month } }
+    });
+    assert.equal(prevRes.status, 200);
+    assert.deepEqual(prevRes.json.columns.map((c) => c.key), customCols, 'Custom column order was not preserved');
+
+    for (const fmt of ['xlsx', 'pdf', 'csv', 'json']) {
+      const expRes = await invokeServer({
+        method: 'POST',
+        path: '/api/reports/export',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie, 'X-CSRF-Token': adminCsrf },
+        body: { report_id: 'payroll_register', format: fmt, columns: customCols, filters: { month: catRes.json.latest_month }, include_totals: true }
+      });
+      assert.equal(expRes.status, 200, `Export ${fmt} returned HTTP ${expRes.status}`);
+      assert.ok(expRes.body.length > 50, `Export ${fmt} returned empty body`);
+      if (fmt === 'xlsx') assert.equal(expRes.body.slice(0, 2).toString('ascii'), 'PK', 'XLSX missing PK zip header');
+      if (fmt === 'pdf') assert.equal(expRes.body.slice(0, 8).toString('ascii'), '%PDF-1.4', 'PDF missing %PDF-1.4 header');
+      if (fmt === 'csv') {
+        assert.equal(expRes.body[0], 0xef, 'CSV missing UTF-8 BOM');
+        assert.ok(expRes.text.includes('In-Hand Bank') && expRes.text.includes('Employee Name'), 'CSV missing custom column headers');
+      }
+      if (fmt === 'json') {
+        assert.equal(expRes.json.report_id, 'payroll_register');
+        assert.deepEqual(expRes.json.columns.map((c) => c.key), customCols);
+      }
+    }
+
+    const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
+    const modJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'modules_extra.js'), 'utf8');
+    const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
+    assert.ok(html.includes('data-view="reports"'), 'index.html missing Reports Studio nav item');
+    assert.ok(modJs.includes('function renderReportsView') && modJs.includes('data-rep-toggle') && modJs.includes('data-rep-move'));
+    assert.ok(css.includes('.rep-hero') && css.includes('.rep-gallery') && css.includes('.rep-col-pill'));
+    return 'All 8 reports, custom column order/subset, XLSX/PDF/CSV/JSON exports & Reports Studio UI verified';
   });
 
   await check('qc', 'v2.11 4-Tab Customize Rules Hub UI, % inputs, P.Tax tester & visual CTC split bar present', () => {

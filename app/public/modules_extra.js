@@ -45,7 +45,26 @@ window.HRMS_V2 = (() => {
     reconcilePreview: null,
     fnfPreview: null,
     tdsEmpId: null,
-    tdsPreview: null
+    tdsPreview: null,
+    repCatalog: null,
+    repCanUnmask: false,
+    repSelectedId: 'payroll_register',
+    repColumns: {},
+    repFilters: {
+      month: '',
+      fy: 'ALL',
+      branch: 'ALL',
+      department: 'ALL',
+      status: 'ALL',
+      search: '',
+      sortBy: '',
+      sortDir: 'asc',
+      includeTotals: true,
+      unmaskPii: false
+    },
+    repPreview: null,
+    repLoading: false,
+    repExporting: ''
   };
 
   async function apiFetch(url, opts = {}) {
@@ -193,6 +212,7 @@ window.HRMS_V2 = (() => {
       { label: '4-Step Guided Payroll Wizard', sub: 'Step-by-step verify, lock & export', act: () => openPayrollWizard() },
       { label: 'Employees Directory', sub: 'Filters, Bulk Edit, Bulk Upload & Employee 360°', act: () => jumpView('employees') },
       { label: 'Employee Bulk Upload, Export & On-Device AI Fixer', sub: 'Sample Excel .xlsx, bulk import/update & local 127.0.0.1 AI data protection', act: () => openEmployeeBulkHub() },
+      { label: 'Reports Studio & Custom Export Center', sub: '8 enterprise reports, custom columns, Excel / PDF / CSV / JSON', act: () => jumpView('reports') },
       { label: 'Biometric Excel Auto-Arrange Importer', sub: 'Auto-detect .xlsx/.xls/.csv/.dat & arrange attendance', act: () => { v2State.opsTab = 'biometric'; jumpView('operations'); } },
       { label: 'Live On-Time Attendance & Biometric Devices', sub: 'Secure token/HMAC push setup & real-time punctuality board', act: () => { v2State.opsTab = 'biometric_live'; jumpView('operations'); } },
       { label: 'Employee Biometric PIN Mapper', sub: 'Search, filter, sort & bulk-map terminal UserIDs with duplicate protection', act: () => openPinMapperDrawer() },
@@ -249,7 +269,7 @@ window.HRMS_V2 = (() => {
 
   function jumpView(v) {
     window.state.view = v;
-    if (v === 'operations' || v === 'compliance' || v === 'qa') {
+    if (v === 'operations' || v === 'compliance' || v === 'qa' || v === 'reports') {
       loadViewData(v).then(() => window.render());
     } else {
       window.render();
@@ -1701,12 +1721,15 @@ window.HRMS_V2 = (() => {
           const u = await apiFetch('/api/users');
           if (u.data.ok) v2State.users = u.data.users || [];
         }
+      } else if (view === 'reports') {
+        await loadReportsCatalogAndPreview();
       }
     } catch (_) {}
   }
 
   function bindExtraEvents() {
     bindCompanyEvents();
+    bindReportsEvents();
     document.querySelectorAll('[data-comp-tab]').forEach((b) => {
       b.onclick = () => { v2State.compTab = b.dataset.compTab; window.render(); };
     });
@@ -2604,7 +2627,7 @@ window.HRMS_V2 = (() => {
   // ==========================================================================
   // COMPANY CREATION, LOGO UPLOAD, BRANCH MANAGER & UNIFIED DATA TRANSFER (v2.7)
   // ==========================================================================
-  const DEFAULT_APP_ICON = '/favicon.png?v=37';
+  const DEFAULT_APP_ICON = '/favicon.png?v=38';
 
   async function handleUnifiedBundleFile(file, previewContainerId, opts = {}) {
     const box = document.getElementById(previewContainerId);
@@ -2748,8 +2771,8 @@ window.HRMS_V2 = (() => {
       if (authTitle && d.setup_completed && d.company_name) authTitle.textContent = d.company_name;
       if (authSub) {
         authSub.textContent = d.setup_completed
-          ? (d.tagline || 'Simple HR v2.11 · Portable ACID · 2026 India Compliance')
-          : 'Simple HR v2.11 · Sign in to set up your company';
+          ? (d.tagline || 'Simple HR v2.12 · Portable ACID · 2026 India Compliance')
+          : 'Simple HR v2.12 · Sign in to set up your company';
       }
     } catch (_) {}
   }
@@ -2769,6 +2792,8 @@ window.HRMS_V2 = (() => {
     v2State.checklist = null;
     v2State.bioDevices = [];
     v2State.liveBoard = null;
+    v2State.repCatalog = null;
+    v2State.repPreview = null;
     v2State.selectedOrgCompanyId = companyId;
     showToast(`Switched to ${r.data.company.name} — workspace loaded`);
     await window.HRMS_LOAD_STORE();
@@ -2785,7 +2810,7 @@ window.HRMS_V2 = (() => {
     const railSub = document.getElementById('rail-company-sub');
     if (railLogo) railLogo.src = logoSrc;
     if (railTitle) railTitle.textContent = cmpName;
-    if (railSub) railSub.textContent = active ? `Simple HR v2.11 · ${(active.branches || []).length} Branch${(active.branches || []).length === 1 ? '' : 'es'}` : 'v2.11 · Portable SSD';
+    if (railSub) railSub.textContent = active ? `Simple HR v2.12 · ${(active.branches || []).length} Branch${(active.branches || []).length === 1 ? '' : 'es'}` : 'v2.12 · Portable SSD';
     const authLogo = document.getElementById('auth-logo-img');
     const authTitle = document.getElementById('auth-title');
     if (authLogo) authLogo.src = logoSrc;
@@ -2821,7 +2846,7 @@ window.HRMS_V2 = (() => {
         <div class="auth-brand" style="margin-bottom:14px">
           <div class="brand-mark brand-mark-icon"><img id="onb-logo-preview" src="${DEFAULT_APP_ICON}" alt="Company Logo" class="brand-mark-img" style="width:48px;height:48px" /></div>
           <div>
-            <span class="badge badge-info" style="margin-bottom:4px">First-Time Setup · Simple HR v2.11</span>
+            <span class="badge badge-info" style="margin-bottom:4px">First-Time Setup · Simple HR v2.12</span>
             <h1 id="onboard-title" style="margin:0;font-size:20px;font-weight:800">Create Your Company Profile</h1>
             <div style="font-size:12.5px;color:var(--muted)">Set up your company name, optional logo, and first branch — or import a Full Data Bundle (<code>.zip</code>) from another device.</div>
           </div>
@@ -3509,6 +3534,616 @@ window.HRMS_V2 = (() => {
     });
   }
 
+  // =========================================================================
+  // v2.12 REPORTS STUDIO — 8 Reports, Custom Column Picker, Excel/PDF/CSV/JSON
+  // =========================================================================
+  const REP_STORAGE_KEY = 'simplehr_rep_cols_v1';
+  const REP_ICONS = {
+    payroll_register: '₹',
+    bank_payout: '🏦',
+    employee_master: '👥',
+    statutory_register: '⚖️',
+    attendance_monthly: '📅',
+    leave_register: '🌿',
+    increments_yoy: '📈',
+    branch_cost_summary: '🏢'
+  };
+
+  function loadSavedRepColumns() {
+    try {
+      const raw = localStorage.getItem(REP_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  function persistRepColumns(reportId, cols) {
+    v2State.repColumns[reportId] = [...cols];
+    try {
+      const all = loadSavedRepColumns();
+      all[reportId] = [...cols];
+      localStorage.setItem(REP_STORAGE_KEY, JSON.stringify(all));
+    } catch (_) {}
+  }
+
+  function getActiveReportDef() {
+    const reports = v2State.repCatalog?.reports || [];
+    return reports.find((r) => r.id === v2State.repSelectedId) || reports[0] || null;
+  }
+
+  function getSelectedColumnsFor(rep) {
+    if (!rep) return [];
+    const validKeys = new Set(rep.columns.map((c) => c.key));
+    const saved = v2State.repColumns[rep.id];
+    if (Array.isArray(saved) && saved.length) {
+      const cleaned = saved.filter((k) => validKeys.has(k));
+      if (cleaned.length) return cleaned;
+    }
+    const defaults = rep.columns.filter((c) => c.default).map((c) => c.key);
+    return defaults.length ? defaults : rep.columns.slice(0, 6).map((c) => c.key);
+  }
+
+  async function loadReportsCatalogAndPreview() {
+    v2State.repLoading = true;
+    const savedMap = loadSavedRepColumns();
+    v2State.repColumns = { ...savedMap, ...v2State.repColumns };
+    const r = await apiFetch('/api/reports/catalog');
+    if (r.ok && r.data.ok) {
+      v2State.repCatalog = r.data;
+      v2State.repCanUnmask = Boolean(r.data.can_unmask_pii);
+      if (!v2State.repFilters.month || (r.data.months?.length && !r.data.months.includes(v2State.repFilters.month))) {
+        v2State.repFilters.month = window.state?.selectedMonth && r.data.months?.includes(window.state.selectedMonth)
+          ? window.state.selectedMonth
+          : (r.data.latest_month || '');
+      }
+      if (v2State.repFilters.fy === 'ALL' && r.data.latest_fy) {
+        v2State.repFilters.fy = r.data.latest_fy;
+      }
+      const rep = getActiveReportDef();
+      if (rep && !v2State.repColumns[rep.id]) {
+        v2State.repColumns[rep.id] = getSelectedColumnsFor(rep);
+      }
+    }
+    await fetchReportPreview(false);
+  }
+
+  async function fetchReportPreview(rerender = true) {
+    const rep = getActiveReportDef();
+    if (!rep) {
+      v2State.repLoading = false;
+      if (rerender) window.render();
+      return;
+    }
+    v2State.repLoading = true;
+    if (rerender) window.render();
+    const cols = getSelectedColumnsFor(rep);
+    const f = v2State.repFilters;
+    const payload = {
+      report_id: rep.id,
+      columns: cols,
+      filters: {
+        month: f.month,
+        fy: f.fy,
+        branch: f.branch,
+        department: f.department,
+        status: f.status,
+        search: f.search
+      },
+      sort_by: f.sortBy,
+      sort_dir: f.sortDir,
+      unmask_pii: f.unmaskPii,
+      limit: 120
+    };
+    const r = await apiFetch('/api/reports/preview', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    v2State.repLoading = false;
+    if (r.ok && r.data.ok) {
+      v2State.repPreview = r.data;
+    } else {
+      showToast(r.data?.error || 'Could not load report preview');
+    }
+    if (rerender) window.render();
+  }
+
+  async function downloadCustomReport(format) {
+    const rep = getActiveReportDef();
+    if (!rep) return;
+    const cols = getSelectedColumnsFor(rep);
+    if (!cols.length) {
+      showToast('Select at least 1 column to export');
+      return;
+    }
+    v2State.repExporting = format;
+    window.render();
+    try {
+      const f = v2State.repFilters;
+      const res = await fetch('/api/reports/export', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': v2State.csrfToken || ''
+        },
+        body: JSON.stringify({
+          report_id: rep.id,
+          format,
+          columns: cols,
+          filters: {
+            month: f.month,
+            fy: f.fy,
+            branch: f.branch,
+            department: f.department,
+            status: f.status,
+            search: f.search
+          },
+          sort_by: f.sortBy,
+          sort_dir: f.sortDir,
+          include_totals: f.includeTotals,
+          unmask_pii: f.unmaskPii
+        })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: 'Export failed' }));
+        showToast(err.error || 'Export failed');
+      } else {
+        const blob = await res.blob();
+        const cd = res.headers.get('Content-Disposition') || '';
+        const m = cd.match(/filename="([^"]+)"/);
+        const filename = m ? m[1] : `SimpleHR_${rep.id}.${format}`;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        showToast(`Downloaded ${filename} (${cols.length} columns)`);
+      }
+    } catch (e) {
+      showToast('Export failed: ' + (e.message || 'Network error'));
+    } finally {
+      v2State.repExporting = '';
+      window.render();
+    }
+  }
+
+  function formatRepCell(val, col) {
+    if (val === null || val === undefined || val === '') return '<span class="muted">—</span>';
+    if (col.type === 'money') return fmtINR(Number(val) || 0);
+    if (col.type === 'number') {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return esc(String(val));
+      return Number.isInteger(n) ? n.toLocaleString('en-IN') : n.toFixed(1);
+    }
+    if (col.type === 'badge' || col.key === 'status' || col.key === 'payment_status' || col.key === 'pf_enabled' || col.key === 'esi_enabled') {
+      const s = String(val);
+      const cls = /active|paid|yes|valid|approved/i.test(s) ? 'rep-pill-ok' : /pending|notice|check/i.test(s) ? 'rep-pill-warn' : 'rep-pill-muted';
+      return `<span class="rep-pill ${cls}">${esc(s)}</span>`;
+    }
+    return esc(String(val));
+  }
+
+  function renderReportsView() {
+    const cat = v2State.repCatalog;
+    if (!cat) {
+      return `<div class="card" style="padding:32px;text-align:center">
+        <div style="font-size:15px;font-weight:700;margin-bottom:6px">Loading Reports Studio…</div>
+        <div class="muted" style="font-size:13px">Preparing all 8 enterprise report builders and column presets.</div>
+      </div>`;
+    }
+    const reports = cat.reports || [];
+    const rep = getActiveReportDef();
+    const selCols = getSelectedColumnsFor(rep);
+    const selSet = new Set(selCols);
+    const f = v2State.repFilters;
+    const prev = v2State.repPreview;
+    const accent = rep?.color || 'emerald';
+
+    const groups = [];
+    const groupMap = new Map();
+    for (const c of (rep?.columns || [])) {
+      const g = c.group || 'General';
+      if (!groupMap.has(g)) {
+        groupMap.set(g, []);
+        groups.push(g);
+      }
+      groupMap.get(g).push(c);
+    }
+    const colByKey = new Map((rep?.columns || []).map((c) => [c.key, c]));
+    const expBusy = v2State.repExporting;
+
+    return `
+      <div class="rep-shell">
+        <div class="rep-hero rep-accent-${esc(accent)}">
+          <div class="rep-hero-top">
+            <div>
+              <div class="rep-hero-eyebrow">
+                <span class="rep-eyebrow-pill">Reports Studio · v2.12</span>
+                <span class="rep-eyebrow-company">${esc(cat.company_name || 'Active Company')}</span>
+                ${prev?.period_label ? `<span class="rep-eyebrow-period">${esc(prev.period_label)}</span>` : ''}
+              </div>
+              <h2 class="rep-hero-title">Custom Reports &amp; Instant Export Center</h2>
+              <p class="rep-hero-sub">Pick any report below, toggle &amp; reorder the exact columns you want, preview live numbers, and download in Excel, PDF, CSV, or JSON.</p>
+            </div>
+            <div class="rep-hero-exports">
+              <button class="rep-exp-btn rep-exp-xlsx" data-rep-export="xlsx" ${expBusy ? 'disabled' : ''}>${expBusy === 'xlsx' ? 'Exporting…' : '⬇ Excel (.xlsx)'}</button>
+              <button class="rep-exp-btn rep-exp-pdf" data-rep-export="pdf" ${expBusy ? 'disabled' : ''}>${expBusy === 'pdf' ? 'Building PDF…' : '⬇ PDF Report'}</button>
+              <button class="rep-exp-btn rep-exp-csv" data-rep-export="csv" ${expBusy ? 'disabled' : ''}>${expBusy === 'csv' ? 'Exporting…' : '⬇ CSV'}</button>
+              <button class="rep-exp-btn rep-exp-json" data-rep-export="json" ${expBusy ? 'disabled' : ''}>${expBusy === 'json' ? 'Exporting…' : '⬇ JSON'}</button>
+            </div>
+          </div>
+          <div class="rep-steps-strip">
+            <div class="rep-step"><span class="rep-step-num">1</span><span>Choose Report Type (8 ready templates)</span></div>
+            <div class="rep-step"><span class="rep-step-num">2</span><span>Pick &amp; Reorder Columns + Filter Data</span></div>
+            <div class="rep-step"><span class="rep-step-num">3</span><span>Verify Live Preview &amp; Export in 1 Click</span></div>
+          </div>
+        </div>
+
+        <div class="rep-section-head">
+          <div>
+            <div class="rep-section-title">1. Choose a Report</div>
+            <div class="rep-section-sub">Click any card to switch reports — your custom column picks are remembered automatically for each report.</div>
+          </div>
+          <span class="badge badge-info">${reports.length} Enterprise Templates</span>
+        </div>
+        <div class="rep-gallery">
+          ${reports.map((r) => {
+            const active = r.id === rep?.id;
+            const pickedCount = getSelectedColumnsFor(r).length;
+            return `
+              <button type="button" class="rep-card rep-card-${esc(r.color || 'emerald')} ${active ? 'active' : ''}" data-rep-select="${esc(r.id)}">
+                <div class="rep-card-top">
+                  <span class="rep-card-icon">${REP_ICONS[r.id] || '📊'}</span>
+                  <span class="rep-card-cat">${esc(r.category)}</span>
+                  ${active ? '<span class="rep-card-active-dot">Active</span>' : ''}
+                </div>
+                <div class="rep-card-title">${esc(r.title)}</div>
+                <div class="rep-card-desc">${esc(r.description)}</div>
+                <div class="rep-card-meta">
+                  <span>${pickedCount}/${r.columns.length} cols selected</span>
+                  ${r.has_pii ? '<span class="rep-pii-tag">PII Protected</span>' : ''}
+                </div>
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="rep-builder-card">
+          <div class="rep-builder-head">
+            <div>
+              <div class="rep-section-title">2. Filter &amp; Customize Columns — ${esc(rep?.title || '')}</div>
+              <div class="rep-section-sub">Only the checked columns below will be included in your Preview, Excel, PDF, CSV, and JSON downloads.</div>
+            </div>
+            <div class="rep-col-presets">
+              <span class="rep-col-counter"><strong>${selCols.length}</strong> / ${rep?.columns?.length || 0} columns selected</span>
+              <button type="button" class="btn btn-sm" id="rep-preset-rec">Recommended</button>
+              <button type="button" class="btn btn-sm" id="rep-preset-all">Select All</button>
+              <button type="button" class="btn btn-sm" id="rep-preset-key">Key 6 Only</button>
+            </div>
+          </div>
+
+          <div class="rep-filters-bar">
+            ${rep?.uses_month ? `
+              <label class="rep-filter-field">
+                <span>Payroll Month</span>
+                <select id="rep-f-month">
+                  ${(cat.months || []).length ? cat.months.map((m) => `<option value="${esc(m)}" ${m === f.month ? 'selected' : ''}>${esc(m)}</option>`).join('') : '<option value="">No runs yet</option>'}
+                </select>
+              </label>
+            ` : ''}
+            ${rep?.uses_fy ? `
+              <label class="rep-filter-field">
+                <span>Financial Year</span>
+                <select id="rep-f-fy">
+                  <option value="ALL" ${f.fy === 'ALL' ? 'selected' : ''}>All Financial Years</option>
+                  ${(cat.fys || []).map((fy) => `<option value="${esc(fy)}" ${fy === f.fy ? 'selected' : ''}>${esc(fy)}</option>`).join('')}
+                </select>
+              </label>
+            ` : ''}
+            <label class="rep-filter-field">
+              <span>Branch</span>
+              <select id="rep-f-branch">
+                <option value="ALL" ${f.branch === 'ALL' ? 'selected' : ''}>All Branches</option>
+                ${(cat.branches || []).map((b) => `<option value="${esc(b)}" ${b === f.branch ? 'selected' : ''}>${esc(b)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="rep-filter-field">
+              <span>Department</span>
+              <select id="rep-f-dept">
+                <option value="ALL" ${f.department === 'ALL' ? 'selected' : ''}>All Departments</option>
+                ${(cat.departments || []).map((d) => `<option value="${esc(d)}" ${d === f.department ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+              </select>
+            </label>
+            ${rep?.id === 'employee_master' ? `
+              <label class="rep-filter-field">
+                <span>Staff Status</span>
+                <select id="rep-f-status">
+                  <option value="ALL" ${f.status === 'ALL' ? 'selected' : ''}>All Statuses</option>
+                  <option value="active" ${f.status === 'active' ? 'selected' : ''}>Active Only</option>
+                  <option value="notice" ${f.status === 'notice' ? 'selected' : ''}>On Notice</option>
+                  <option value="exited" ${f.status === 'exited' ? 'selected' : ''}>Exited</option>
+                </select>
+              </label>
+            ` : (rep?.id === 'payroll_register' || rep?.id === 'bank_payout') ? `
+              <label class="rep-filter-field">
+                <span>Pay Status</span>
+                <select id="rep-f-status">
+                  <option value="ALL" ${f.status === 'ALL' ? 'selected' : ''}>All Pay Statuses</option>
+                  <option value="paid" ${f.status === 'paid' ? 'selected' : ''}>Paid Only</option>
+                  <option value="pending" ${f.status === 'pending' ? 'selected' : ''}>Pending Only</option>
+                  <option value="hold" ${f.status === 'hold' ? 'selected' : ''}>On Hold</option>
+                </select>
+              </label>
+            ` : ''}
+            <label class="rep-filter-field">
+              <span>Sort By</span>
+              <select id="rep-f-sort">
+                <option value="" ${!f.sortBy ? 'selected' : ''}>Default Order</option>
+                ${selCols.map((k) => {
+                  const c = colByKey.get(k);
+                  return c ? `<option value="${esc(c.key)}" ${f.sortBy === c.key ? 'selected' : ''}>${esc(c.label)}</option>` : '';
+                }).join('')}
+              </select>
+            </label>
+            <label class="rep-filter-field rep-filter-sm">
+              <span>Direction</span>
+              <select id="rep-f-dir">
+                <option value="asc" ${f.sortDir === 'asc' ? 'selected' : ''}>A → Z / Low→High</option>
+                <option value="desc" ${f.sortDir === 'desc' ? 'selected' : ''}>Z → A / High→Low</option>
+              </select>
+            </label>
+            <label class="rep-filter-field rep-filter-search">
+              <span>Quick Search</span>
+              <input type="text" id="rep-f-search" value="${esc(f.search || '')}" placeholder="Filter by name, ID, branch, bank…" />
+            </label>
+          </div>
+
+          <div class="rep-options-row">
+            <label class="rep-toggle-check">
+              <input type="checkbox" id="rep-opt-totals" ${f.includeTotals ? 'checked' : ''} />
+              <span>Include Totals Summary Row in Preview, Excel, PDF &amp; CSV</span>
+            </label>
+            ${rep?.has_pii ? `
+              <label class="rep-toggle-check ${v2State.repCanUnmask ? '' : 'rep-disabled-opt'}">
+                <input type="checkbox" id="rep-opt-pii" ${f.unmaskPii && v2State.repCanUnmask ? 'checked' : ''} ${v2State.repCanUnmask ? '' : 'disabled'} />
+                <span>${v2State.repCanUnmask ? 'Show Unmasked Bank Account / PAN / Aadhaar (Admin)' : 'PII Masked Automatically (Admin role required to unmask)'}</span>
+              </label>
+            ` : ''}
+            <button type="button" class="btn btn-sm" id="rep-btn-reset-filters" style="margin-left:auto">Reset Filters</button>
+          </div>
+
+          <div class="rep-order-box">
+            <div class="rep-order-label">Selected Column Order (left → right in your downloaded file):</div>
+            <div class="rep-selected-chips">
+              ${selCols.map((k, idx) => {
+                const c = colByKey.get(k);
+                if (!c) return '';
+                return `
+                  <span class="rep-chip">
+                    <span class="rep-chip-idx">${idx + 1}</span>
+                    <span class="rep-chip-name">${esc(c.label)}</span>
+                    <button type="button" class="rep-chip-btn" data-rep-move="${esc(k)}" data-dir="-1" title="Move Left" ${idx === 0 ? 'disabled' : ''}>←</button>
+                    <button type="button" class="rep-chip-btn" data-rep-move="${esc(k)}" data-dir="1" title="Move Right" ${idx === selCols.length - 1 ? 'disabled' : ''}>→</button>
+                    <button type="button" class="rep-chip-btn rep-chip-rm" data-rep-toggle="${esc(k)}" title="Remove Column" ${selCols.length <= 1 ? 'disabled' : ''}>×</button>
+                  </span>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="rep-col-groups">
+            ${groups.map((g) => {
+              const gCols = groupMap.get(g) || [];
+              const gSelected = gCols.filter((c) => selSet.has(c.key)).length;
+              return `
+                <div class="rep-col-group">
+                  <div class="rep-col-group-head">
+                    <span class="rep-col-group-name">${esc(g)}</span>
+                    <span class="rep-col-group-count">${gSelected}/${gCols.length}</span>
+                  </div>
+                  <div class="rep-col-pills">
+                    ${gCols.map((c) => {
+                      const on = selSet.has(c.key);
+                      return `
+                        <button type="button" class="rep-col-pill ${on ? 'selected' : ''}" data-rep-toggle="${esc(c.key)}">
+                          <span class="rep-col-check">${on ? '✓' : '+'}</span>
+                          <span>${esc(c.label)}</span>
+                          ${c.pii ? '<span class="rep-col-pii">PII</span>' : ''}
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <div class="rep-preview-card">
+          <div class="rep-preview-head">
+            <div>
+              <div class="rep-section-title">3. Live Report Preview</div>
+              <div class="rep-section-sub">
+                ${prev ? `Showing <strong>${prev.preview_count}</strong> of <strong>${prev.row_count}</strong> matching row${prev.row_count === 1 ? '' : 's'} · <strong>${(prev.columns || []).length}</strong> custom columns · Exports always include 100% of matching rows.` : 'Loading live data…'}
+              </div>
+            </div>
+            <div class="rep-preview-actions">
+              <button type="button" class="rep-exp-btn rep-exp-xlsx" data-rep-export="xlsx" ${expBusy ? 'disabled' : ''}>⬇ Excel (.xlsx)</button>
+              <button type="button" class="rep-exp-btn rep-exp-pdf" data-rep-export="pdf" ${expBusy ? 'disabled' : ''}>⬇ PDF</button>
+              <button type="button" class="rep-exp-btn rep-exp-csv" data-rep-export="csv" ${expBusy ? 'disabled' : ''}>⬇ CSV</button>
+              <button type="button" class="rep-exp-btn rep-exp-json" data-rep-export="json" ${expBusy ? 'disabled' : ''}>⬇ JSON</button>
+            </div>
+          </div>
+
+          ${(prev?.kpis || []).length ? `
+            <div class="rep-kpi-grid">
+              ${prev.kpis.map((k, i) => `
+                <div class="rep-kpi-card rep-kpi-tone-${i % 4}">
+                  <div class="rep-kpi-label">${esc(k.label)}</div>
+                  <div class="rep-kpi-val">${k.type === 'money' ? fmtINR(k.value) : Number(k.value || 0).toLocaleString('en-IN')}</div>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+
+          <div class="rep-table-wrap ${v2State.repLoading ? 'rep-loading' : ''}">
+            ${!prev || !(prev.rows || []).length ? `
+              <div class="rep-empty">
+                <div class="rep-empty-icon">📭</div>
+                <div class="rep-empty-title">No matching rows for the selected filters</div>
+                <div class="rep-empty-sub">Try choosing a different month, branch, department, or clearing the search box.</div>
+              </div>
+            ` : `
+              <table class="rep-table">
+                <thead>
+                  <tr>
+                    ${prev.columns.map((c) => `<th class="${c.type === 'money' || c.type === 'number' ? 'num' : ''}">${esc(c.label)}</th>`).join('')}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${prev.rows.map((row) => `
+                    <tr>
+                      ${prev.columns.map((c) => `<td class="${c.type === 'money' || c.type === 'number' ? 'num' : ''}">${formatRepCell(row[c.key], c)}</td>`).join('')}
+                    </tr>
+                  `).join('')}
+                </tbody>
+                ${f.includeTotals && Object.keys(prev.totals || {}).length ? `
+                  <tfoot>
+                    <tr class="rep-totals-row">
+                      ${prev.columns.map((c, idx) => {
+                        if (idx === 0) return `<td>TOTAL (${prev.row_count} rows)</td>`;
+                        if (prev.totals[c.key] !== undefined) return `<td class="num">${formatRepCell(prev.totals[c.key], c)}</td>`;
+                        return '<td></td>';
+                      }).join('')}
+                    </tr>
+                  </tfoot>
+                ` : ''}
+              </table>
+            `}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  let repSearchTimer = null;
+  function bindReportsEvents() {
+    if (window.state?.view !== 'reports') return;
+    const rep = getActiveReportDef();
+
+    document.querySelectorAll('[data-rep-select]').forEach((btn) => {
+      btn.onclick = () => {
+        const id = btn.dataset.repSelect;
+        if (id === v2State.repSelectedId) return;
+        v2State.repSelectedId = id;
+        v2State.repFilters.sortBy = '';
+        fetchReportPreview(true);
+      };
+    });
+
+    document.querySelectorAll('[data-rep-toggle]').forEach((btn) => {
+      btn.onclick = () => {
+        if (!rep) return;
+        const key = btn.dataset.repToggle;
+        const cols = getSelectedColumnsFor(rep);
+        const idx = cols.indexOf(key);
+        if (idx >= 0) {
+          if (cols.length <= 1) {
+            showToast('Keep at least 1 column selected');
+            return;
+          }
+          cols.splice(idx, 1);
+        } else {
+          cols.push(key);
+        }
+        persistRepColumns(rep.id, cols);
+        fetchReportPreview(true);
+      };
+    });
+
+    document.querySelectorAll('[data-rep-move]').forEach((btn) => {
+      btn.onclick = () => {
+        if (!rep) return;
+        const key = btn.dataset.repMove;
+        const dir = Number(btn.dataset.dir) || 0;
+        const cols = getSelectedColumnsFor(rep);
+        const idx = cols.indexOf(key);
+        const target = idx + dir;
+        if (idx < 0 || target < 0 || target >= cols.length) return;
+        const [item] = cols.splice(idx, 1);
+        cols.splice(target, 0, item);
+        persistRepColumns(rep.id, cols);
+        fetchReportPreview(true);
+      };
+    });
+
+    const pRec = document.getElementById('rep-preset-rec');
+    if (pRec) pRec.onclick = () => {
+      if (!rep) return;
+      const defs = rep.columns.filter((c) => c.default).map((c) => c.key);
+      persistRepColumns(rep.id, defs.length ? defs : rep.columns.slice(0, 6).map((c) => c.key));
+      fetchReportPreview(true);
+    };
+    const pAll = document.getElementById('rep-preset-all');
+    if (pAll) pAll.onclick = () => {
+      if (!rep) return;
+      persistRepColumns(rep.id, rep.columns.map((c) => c.key));
+      fetchReportPreview(true);
+    };
+    const pKey = document.getElementById('rep-preset-key');
+    if (pKey) pKey.onclick = () => {
+      if (!rep) return;
+      persistRepColumns(rep.id, rep.columns.slice(0, 6).map((c) => c.key));
+      fetchReportPreview(true);
+    };
+
+    const bindSel = (id, key) => {
+      const el = document.getElementById(id);
+      if (el) el.onchange = () => { v2State.repFilters[key] = el.value; fetchReportPreview(true); };
+    };
+    bindSel('rep-f-month', 'month');
+    bindSel('rep-f-fy', 'fy');
+    bindSel('rep-f-branch', 'branch');
+    bindSel('rep-f-dept', 'department');
+    bindSel('rep-f-status', 'status');
+    bindSel('rep-f-sort', 'sortBy');
+    bindSel('rep-f-dir', 'sortDir');
+
+    const srch = document.getElementById('rep-f-search');
+    if (srch) srch.oninput = () => {
+      v2State.repFilters.search = srch.value;
+      clearTimeout(repSearchTimer);
+      repSearchTimer = setTimeout(() => fetchReportPreview(true), 240);
+    };
+
+    const optTot = document.getElementById('rep-opt-totals');
+    if (optTot) optTot.onchange = () => { v2State.repFilters.includeTotals = optTot.checked; window.render(); };
+    const optPii = document.getElementById('rep-opt-pii');
+    if (optPii) optPii.onchange = () => { v2State.repFilters.unmaskPii = optPii.checked; fetchReportPreview(true); };
+
+    const rst = document.getElementById('rep-btn-reset-filters');
+    if (rst) rst.onclick = () => {
+      v2State.repFilters.branch = 'ALL';
+      v2State.repFilters.department = 'ALL';
+      v2State.repFilters.status = 'ALL';
+      v2State.repFilters.search = '';
+      v2State.repFilters.sortBy = '';
+      v2State.repFilters.sortDir = 'asc';
+      v2State.repFilters.unmaskPii = false;
+      fetchReportPreview(true);
+    };
+
+    document.querySelectorAll('[data-rep-export]').forEach((btn) => {
+      btn.onclick = () => downloadCustomReport(btn.dataset.repExport);
+    });
+  }
+
   return {
     state: v2State,
     apiFetch,
@@ -3533,6 +4168,7 @@ window.HRMS_V2 = (() => {
     renderComplianceView,
     renderOperationsView,
     renderGovernanceView,
+    renderReportsView,
     loadViewData,
     bindExtraEvents
   };

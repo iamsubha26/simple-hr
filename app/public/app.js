@@ -4371,6 +4371,7 @@ function render() {
     employees: 'Employees Directory',
     increments: 'FY Increments & Year-on-Year (YoY) Report',
     attendance: 'Attendance, Shifts & Leave Balances',
+    reports: 'Reports Studio & Custom Export Center',
     compliance: '2026 Indian Compliance & Exports Hub',
     operations: 'Biometric, Arrears/Loans & Bank UTR Ops',
     company: 'Company Profile & Branches',
@@ -4392,6 +4393,7 @@ function render() {
   else if (state.view === 'employees') root.innerHTML = renderEmployees();
   else if (state.view === 'increments') root.innerHTML = renderIncrements();
   else if (state.view === 'attendance') root.innerHTML = renderAttendance();
+  else if (state.view === 'reports' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderReportsView();
   else if (state.view === 'compliance' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderComplianceView();
   else if (state.view === 'operations' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderOperationsView();
   else if (state.view === 'company' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderCompanyView();
@@ -5082,7 +5084,7 @@ document.querySelectorAll('.nav-btn').forEach((b) => {
   b.addEventListener('click', async () => {
     state.view = b.dataset.view;
     state.search = '';
-    if (window.HRMS_V2 && (state.view === 'compliance' || state.view === 'qa' || state.view === 'operations')) {
+    if (window.HRMS_V2 && (state.view === 'compliance' || state.view === 'qa' || state.view === 'operations' || state.view === 'reports')) {
       await window.HRMS_V2.loadViewData(state.view);
     }
     render();
@@ -5120,7 +5122,7 @@ async function loadAuthenticatedStore() {
     window.HRMS_V2.applyCompanyBranding?.(state.store);
     window.HRMS_V2.checkFirstTimeCompanySetup?.(state.store);
   }
-  if (window.HRMS_V2 && (state.view === 'compliance' || state.view === 'qa' || state.view === 'operations')) {
+  if (window.HRMS_V2 && (state.view === 'compliance' || state.view === 'qa' || state.view === 'operations' || state.view === 'reports')) {
     await window.HRMS_V2.loadViewData(state.view);
   }
   render();

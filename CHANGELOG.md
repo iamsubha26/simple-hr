@@ -2,6 +2,30 @@
 
 All notable releases of **Simple HR** (by **Subhabrata Maity**) are documented here. Every release passes `node tests/full_enterprise_audit.js` at **100 / 100 PASS (0 P0/P1 defects)**.
 
+## [v2.12] — 2026-12-30
+
+### Highlights
+- **Reports Studio & Custom Export Center (`Reports Studio`):**
+  - **8 Enterprise Report Templates:** Monthly Payroll Register, Bank Salary Transfer Sheet, Employee Master Directory, PF / ESIC / P.Tax Statutory Register, Monthly Attendance Summary, Leave Register & CL Balances, FY Increments & Appraisal Report, and Branch & Department Cost Analytics.
+  - **Interactive Column Customization:** Toggle any column on/off grouped by category, reorder selected columns (`←` / `→` / `×`), apply 1-click presets (`Recommended`, `Select All`, `Key 6 Only`), and auto-save per-report column preferences in browser storage.
+  - **4 Zero-Dependency Export Formats:** Native multi-sheet **Excel (`.xlsx`)** (Data + `Report_Summary` sheet), Native multi-page tabular **PDF (`.pdf`)** (auto Landscape/Portrait, color banner, totals row, page numbers), Excel-ready UTF-8 BOM **CSV (`.csv`)**, and structured **JSON (`.json`)**.
+  - **Live Preview, Smart Filters & RBAC PII Protection:** Instant preview table with 4 KPI cards, optional Totals footer, Month/FY/Branch/Department/Status/Search/Sort filters, and automatic Bank/PAN/Aadhaar masking with admin-only unmask toggle.
+
+## [v2.11] — 2026-12-30
+
+### Highlights
+- **Colorful 3-Tab Attendance & Leave Command Hub:** Reorganized Attendance & Leaves into 3 sleek tabs (`Daily Attendance`, `Leave Requests & CL Balances`, `Monthly Summary`), quick flag pills, live search/filters, and Light+Dark mode polish.
+
+## [v2.10] — 2026-12-30
+
+### Highlights
+- **4-Zone Executive Monthly Payroll Command Center:** Clean hero summary, step-by-step action toolbar, interactive payroll ledger with quick filters, and one-click payslip/export controls.
+
+## [v2.9] — 2026-12-30
+
+### Highlights
+- **4-Tab Beginner-Friendly Customize Rules & Policies Hub:** Streamlined PF/ESIC/P.Tax, Attendance/Leave, Payroll Cycles, and Company Policy configuration into 4 clear guided tabs.
+
 ## [v2.8] — 2026-12-30
 
 ### Highlights

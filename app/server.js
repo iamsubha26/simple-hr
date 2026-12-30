@@ -67,6 +67,14 @@ const {
 } = require('./lib/data_transfer_engine');
 
 const { generatePayslipPDF, generateForm130PDF, generateFnfPDF } = require('./payslip_pdf');
+const {
+  getReportCatalog,
+  buildReportDataset,
+  exportReportXlsx,
+  exportReportCsv,
+  exportReportPdf,
+  exportReportJson
+} = require('./lib/report_engine');
 
 const HOST = process.env.HRMS_HOST || '127.0.0.1';
 const PORT = Number(process.env.HRMS_PORT || 4321);
@@ -157,7 +165,7 @@ const server = http.createServer(async (req, res) => {
       const epfoRule = getEpfoRuleForMonth(new Date().toISOString().slice(0, 7));
       return sendJson(res, 200, {
         ok: true,
-        version: '2.11.0',
+        version: '2.12.0',
         platform: process.platform,
         arch: process.arch,
         node_version: process.version,
@@ -1301,6 +1309,109 @@ const server = http.createServer(async (req, res) => {
         auditReason: `In-app bulk edit applied to ${resEdit.modified_count} employee(s)`
       });
       return sendJson(res, 200, resEdit);
+    }
+
+    // 10c. Reports Studio v2.12 — Catalog, Live Preview & Custom Column Export (XLSX / PDF / CSV / JSON)
+    if (req.method === 'GET' && pathname === '/api/reports/catalog') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const store = ensureCompaniesModel(readRawStore());
+      const catalog = getReportCatalog(store);
+      return sendJson(res, 200, {
+        ok: true,
+        can_unmask_pii: hasPermission(sess.user.role, 'reveal_pii'),
+        ...catalog
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/reports/preview') {
+      const sess = requireAuth(req, res, 'view_all', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = ensureCompaniesModel(readRawStore());
+      const canUnmask = hasPermission(sess.user.role, 'reveal_pii');
+      const unmask = Boolean(body.unmask_pii) && canUnmask;
+      const ds = buildReportDataset(store, {
+        report_id: body.report_id,
+        columns: Array.isArray(body.columns) ? body.columns : undefined,
+        filters: body.filters || {},
+        sort_by: body.sort_by || '',
+        sort_dir: body.sort_dir || 'asc',
+        unmask_pii: unmask
+      });
+      if (!ds.ok) return sendJson(res, 400, ds);
+      const maxPreview = Math.min(Math.max(Number(body.limit) || 100, 10), 250);
+      return sendJson(res, 200, {
+        ok: true,
+        report: ds.report,
+        company_name: ds.company_name,
+        period_label: ds.period_label,
+        ym: ds.ym,
+        columns: ds.columns,
+        rows: ds.rows.slice(0, maxPreview),
+        preview_count: Math.min(ds.rows.length, maxPreview),
+        row_count: ds.row_count,
+        totals: ds.totals,
+        kpis: ds.kpis,
+        generated_at: ds.generated_at,
+        pii_unmasked: unmask
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/reports/export') {
+      const sess = requireAuth(req, res, 'view_all', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const format = String(body.format || 'xlsx').toLowerCase();
+      if (!['xlsx', 'pdf', 'csv', 'json'].includes(format)) {
+        return sendJson(res, 400, { ok: false, error: 'Unsupported format. Use xlsx, pdf, csv, or json.' });
+      }
+      const store = ensureCompaniesModel(readRawStore());
+      const canUnmask = hasPermission(sess.user.role, 'reveal_pii');
+      const unmask = Boolean(body.unmask_pii) && canUnmask;
+      const ds = buildReportDataset(store, {
+        report_id: body.report_id,
+        columns: Array.isArray(body.columns) ? body.columns : undefined,
+        filters: body.filters || {},
+        sort_by: body.sort_by || '',
+        sort_dir: body.sort_dir || 'asc',
+        unmask_pii: unmask
+      });
+      if (!ds.ok) return sendJson(res, 400, ds);
+      const includeTotals = body.include_totals !== false;
+      const safeComp = String(ds.company_name || 'Company').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 28) || 'Company';
+      const safePeriod = String(ds.ym || ds.period_label || new Date().toISOString().slice(0, 10)).replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 20);
+      const baseName = `SimpleHR_${ds.report.id}_${safeComp}_${safePeriod}`;
+      let buf;
+      let mime;
+      let ext = format;
+      if (format === 'xlsx') {
+        buf = exportReportXlsx(ds, { includeTotals });
+        mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      } else if (format === 'pdf') {
+        buf = exportReportPdf(ds, { includeTotals });
+        mime = 'application/pdf';
+      } else if (format === 'csv') {
+        buf = exportReportCsv(ds, { includeTotals });
+        mime = 'text/csv; charset=utf-8';
+      } else {
+        buf = exportReportJson(ds);
+        mime = 'application/json; charset=utf-8';
+      }
+      appendAudit({
+        actor: sess.user.username,
+        role: sess.user.role,
+        action: `report_exported_${format}`,
+        entity_type: 'report',
+        entity_id: ds.report.id,
+        details: `${ds.report.title} (${format.toUpperCase()}, ${ds.columns.length} cols, ${ds.row_count} rows)`
+      });
+      applySecurityHeaders(res, mime, {
+        'Content-Disposition': `attachment; filename="${baseName}.${ext}"`,
+        'Content-Length': String(buf.length)
+      });
+      res.writeHead(200);
+      return res.end(buf);
     }
 
     // 11. Bank Payout UTR Reconciliation Matcher
