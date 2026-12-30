@@ -73,13 +73,14 @@ if (!fs.existsSync(STORE_PATH)) {
   const initialStore = {
     meta: {
       company_name: 'Simple HR',
-      version: '2.6.0',
+      version: '2.8.0',
       currency: 'INR',
       setup_completed: false,
       active_company_id: null,
       created_at: new Date().toISOString()
     },
     companies: [],
+    company_workspaces: {},
     policies: { pf_basic_ratio: 0.5, shift_start: '10:00', grace_minutes: 15, branches: [] },
     employees: [],
     payroll_months: {},
@@ -208,6 +209,8 @@ function readRawStore() {
 
 function ensureStoreDefaults(store) {
   store.meta = store.meta || {};
+  store.companies = Array.isArray(store.companies) ? store.companies : [];
+  store.company_workspaces = (store.company_workspaces && typeof store.company_workspaces === 'object') ? store.company_workspaces : {};
   store.policies = store.policies || {};
   store.employees = Array.isArray(store.employees) ? store.employees : [];
   store.payroll_months = store.payroll_months || {};
@@ -247,6 +250,22 @@ function getStoreForClient(session, { unmaskPii = false } = {}) {
   const empRef = session?.user?.employee_ref;
 
   const clone = JSON.parse(JSON.stringify(store));
+
+  // Compute lightweight per-company stats before stripping inactive company workspaces
+  const companyStats = {};
+  for (const c of (clone.companies || [])) {
+    const isAct = clone.meta?.active_company_id === c.id;
+    const src = isAct ? clone : (clone.company_workspaces?.[c.id] || {});
+    companyStats[c.id] = {
+      employees_count: Array.isArray(src.employees) ? src.employees.length : 0,
+      branches_count: Array.isArray(c.branches) ? c.branches.filter((b) => b.active !== false).length : 0,
+      payroll_months_count: src.payroll_months && typeof src.payroll_months === 'object' ? Object.keys(src.payroll_months).length : 0
+    };
+  }
+  clone.meta = clone.meta || {};
+  clone.meta.company_stats = companyStats;
+  delete clone.company_workspaces;
+
   if (isEss && empRef) {
     clone.employees = clone.employees.filter((e) => e.id === empRef);
     for (const ym of Object.keys(clone.payroll_months)) {
@@ -293,6 +312,35 @@ function saveStoreACID(incomingStore, actor = 'system', role = 'system', { bypas
   // Encrypt PII fields while preserving existing encrypted values when UI submits masked strings
   const existingEmpMap = new Map(existing.employees.map((e) => [e.id, e]));
   next.employees = next.employees.map((e) => encryptEmployeePII(e, existingEmpMap.get(e.id)));
+
+  // Preserve inactive company workspaces when browser submits /api/save (which strips company_workspaces)
+  const validCompanyIds = new Set((next.companies || []).map((c) => c.id));
+  const mergedWorkspaces = {};
+  for (const [cid, ws] of Object.entries(existing.company_workspaces || {})) {
+    if (validCompanyIds.has(cid)) mergedWorkspaces[cid] = ws;
+  }
+  for (const [cid, ws] of Object.entries(next.company_workspaces || {})) {
+    if (validCompanyIds.has(cid) && ws && typeof ws === 'object') mergedWorkspaces[cid] = ws;
+  }
+  const activeId = next.meta?.active_company_id;
+  if (activeId && validCompanyIds.has(activeId)) {
+    mergedWorkspaces[activeId] = {
+      employees: JSON.parse(JSON.stringify(next.employees || [])),
+      payroll_months: JSON.parse(JSON.stringify(next.payroll_months || {})),
+      increments: JSON.parse(JSON.stringify(next.increments || [])),
+      leaves: JSON.parse(JSON.stringify(next.leaves || [])),
+      arrears_loans: JSON.parse(JSON.stringify(next.arrears_loans || [])),
+      fnf_settlements: JSON.parse(JSON.stringify(next.fnf_settlements || [])),
+      tax_declarations: JSON.parse(JSON.stringify(next.tax_declarations || {})),
+      biometric_devices: JSON.parse(JSON.stringify(next.biometric_devices || [])),
+      biometric_pending_devices: JSON.parse(JSON.stringify(next.biometric_pending_devices || [])),
+      biometric_imports: JSON.parse(JSON.stringify(next.biometric_imports || [])),
+      biometric_live_punches: JSON.parse(JSON.stringify(next.biometric_live_punches || [])),
+      policies: JSON.parse(JSON.stringify(next.policies || {}))
+    };
+  }
+  next.company_workspaces = mergedWorkspaces;
+  if (next.meta && next.meta.company_stats) delete next.meta.company_stats;
 
   next.meta = next.meta || {};
   next.meta.last_saved_at = new Date().toISOString();

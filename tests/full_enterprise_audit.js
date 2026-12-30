@@ -346,8 +346,8 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=33') && html.includes('modules_extra.js?v=33') && html.includes('app.js?v=33'));
-    return 'All 3 assets aligned on ?v=33';
+    assert.ok(html.includes('styles.css?v=34') && html.includes('modules_extra.js?v=34') && html.includes('app.js?v=34'));
+    return 'All 3 assets aligned on ?v=34';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
@@ -453,21 +453,97 @@ function listJsFiles(dir, out = []) {
     return 'First-time company gate, SVG XSS guard, logo upload & branch CRUD passed';
   });
 
-  await check('qc', 'Simple HR v2.7 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
+  await check('qc', 'Multi-Company Global Switcher, Per-Company Workspace Isolation & Inactive-Company Branch CRUD verified', () => {
+    const ce = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'company_engine.js'));
+    const store = {
+      meta: {},
+      policies: { branches: [] },
+      employees: [],
+      payroll_months: {},
+      increments: [],
+      leaves: [],
+      arrears_loans: [],
+      biometric_devices: [],
+      biometric_imports: [],
+      biometric_live_punches: [],
+      company_workspaces: {}
+    };
+    ce.ensureCompaniesModel(store);
+    // Create Company A with 1 employee and 1 payroll month
+    const cmpA = ce.createCompany(store, { name: 'Alpha Corp', primary_branch_name: 'Kolkata HQ', primary_branch_code: 'KOL' });
+    store.employees.push({ id: 'emp-a1', code: 'A001', name: 'Asha', branch: 'Kolkata HQ', status: 'active', base_gross: 25000 });
+    store.payroll_months['2026-12'] = { status: 'draft', target_days: 27, records: [{ employee_id: 'emp-a1', branch: 'Kolkata HQ', in_hand_bank: 23000 }] };
+
+    // Create Company B -> automatically activates B with fresh isolated 0-employee, 0-month workspace
+    const cmpB = ce.createCompany(store, { name: 'Beta Industries', primary_branch_name: 'Mumbai Hub', primary_branch_code: 'MUM' });
+    assert.strictEqual(store.meta.active_company_id, cmpB.id);
+    assert.strictEqual(store.employees.length, 0, 'Company B leaked Company A employees!');
+    assert.strictEqual(Object.keys(store.payroll_months).length, 0, 'Company B leaked Company A payroll months!');
+    assert.strictEqual(store.policies.branches.length, 1);
+    assert.strictEqual(store.policies.branches[0].name, 'Mumbai Hub');
+
+    // Add an employee & branch in Company B
+    ce.addBranch(store, cmpB.id, { name: 'Pune Plant', code: 'PUN' });
+    store.employees.push({ id: 'emp-b1', code: 'B001', name: 'Bikram', branch: 'Pune Plant', status: 'active', base_gross: 30000 });
+    assert.strictEqual(store.policies.branches.length, 2);
+
+    // Switch back to Company A -> 100% of A data restored, B data isolated
+    ce.activateCompany(store, cmpA.id);
+    assert.strictEqual(store.meta.active_company_id, cmpA.id);
+    assert.strictEqual(store.employees.length, 1);
+    assert.strictEqual(store.employees[0].name, 'Asha');
+    assert.strictEqual(Object.keys(store.payroll_months).length, 1);
+    assert.strictEqual(store.policies.branches.length, 1);
+    assert.strictEqual(store.policies.branches[0].name, 'Kolkata HQ');
+
+    // Add, edit & delete branch on INACTIVE Company B without affecting active Company A
+    const brB3 = ce.addBranch(store, cmpB.id, { name: 'Nagpur Depot', code: 'NGP' });
+    assert.strictEqual(store.policies.branches.length, 1, 'Inactive branch add leaked into active company!');
+    ce.updateBranch(store, cmpB.id, brB3.id, { name: 'Nagpur Hub' });
+    const stats = ce.getAllCompanyStats(store);
+    assert.strictEqual(stats[cmpA.id].employees_count, 1);
+    assert.strictEqual(stats[cmpA.id].branches_count, 1);
+    assert.strictEqual(stats[cmpB.id].employees_count, 1);
+    assert.strictEqual(stats[cmpB.id].branches_count, 3);
+    ce.deleteBranch(store, cmpB.id, brB3.id);
+
+    // Switch to B and confirm B's employee & 2 branches remain intact
+    ce.activateCompany(store, cmpB.id);
+    assert.strictEqual(store.employees.length, 1);
+    assert.strictEqual(store.employees[0].name, 'Bikram');
+    assert.strictEqual(store.policies.branches.length, 2);
+
+    // Delete B -> falls back to A cleanly with A's data intact
+    ce.deleteCompany(store, cmpB.id);
+    assert.strictEqual(store.meta.active_company_id, cmpA.id);
+    assert.strictEqual(store.employees.length, 1);
+    assert.strictEqual(store.employees[0].name, 'Asha');
+
+    // UI verification: Global Switcher, Master-Detail Org Hub, no hardcoded branch lists in app.js
+    const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
+    const appJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'app.js'), 'utf8');
+    const modJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'modules_extra.js'), 'utf8');
+    assert.ok(html.includes('id="global-company-switcher"') && html.includes('id="btn-global-new-company"'));
+    assert.ok(!appJs.includes("['Tamluk', 'Contai', 'Kolkata']"), 'Hardcoded branch array still present in app.js');
+    assert.ok(modJs.includes('org-master-detail') && modJs.includes('async function switchActiveCompany'));
+    return 'Per-company workspace isolation, instant switching, inactive-company branch CRUD & global sidebar switcher verified';
+  });
+
+  await check('qc', 'Simple HR v2.8 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'favicon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'icon-192.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=33') && html.includes('icon-192.png?v=33') && html.includes('manifest.json?v=33') && html.includes('v2.7'));
+    assert.ok(html.includes('favicon.png?v=34') && html.includes('icon-192.png?v=34') && html.includes('manifest.json?v=34') && html.includes('v2.8'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
     assert.ok(lic.includes('MIT License') && lic.includes('Subhabrata Maity'));
     assert.ok(gi.includes('data/') && gi.includes('vendor/'));
-    assert.ok(rd.includes('Simple HR') && rd.includes('v2.7') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
-    return 'v2.7 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
+    assert.ok(rd.includes('Simple HR') && rd.includes('v2.8') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
+    return 'v2.8 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
   });
 
   await check('qc', 'Simple HR branding & copyright (Subhabrata Maity) present in UI, metadata & COPYRIGHT.md', () => {

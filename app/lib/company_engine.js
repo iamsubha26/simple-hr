@@ -1,13 +1,32 @@
 'use strict';
 
 // ============================================================================
-// Simple HR v2.6 — Company, Branch & Logo Management Engine
+// Simple HR v2.8 — Multi-Company Workspace, Branch & Logo Management Engine
 // Zero external dependencies · 100% Portable inside single data/ folder
 // ============================================================================
 
 const crypto = require('node:crypto');
 
 const MAX_LOGO_DATA_URL_LEN = 750000; // ~550 KB binary image cap for fast ACID JSON saves
+
+const WORKSPACE_KEYS = [
+  'employees',
+  'payroll_months',
+  'increments',
+  'leaves',
+  'arrears_loans',
+  'fnf_settlements',
+  'tax_declarations',
+  'biometric_devices',
+  'biometric_pending_devices',
+  'biometric_imports',
+  'biometric_live_punches',
+  'policies'
+];
+
+function deepClone(val) {
+  return val === undefined ? undefined : JSON.parse(JSON.stringify(val));
+}
 
 function slugId(prefix, seed) {
   const base = String(seed || '')
@@ -67,11 +86,114 @@ function normalizeBranch(raw, fallbackIdx = 0) {
   };
 }
 
+function buildActiveBranchesList(company) {
+  const raw = Array.isArray(company?.branches) && company.branches.length > 0
+    ? company.branches
+    : [normalizeBranch({ id: 'HQ', name: 'Head Office', code: 'HQ', is_hq: true }, 0)];
+  return raw.filter((b) => b.active !== false).map((b) => ({
+    id: b.id,
+    name: b.name,
+    code: b.code,
+    city: b.city || '',
+    state: b.state || company?.state || 'West Bengal',
+    address: b.address || '',
+    phone: b.phone || '',
+    sales_time: b.sales_time || '09:45',
+    service_time: b.service_time || '10:00',
+    extra_work_cap: Number(b.extra_work_cap ?? 2),
+    cap_enabled: b.cap_enabled !== false,
+    is_hq: Boolean(b.is_hq),
+    active: b.active !== false
+  }));
+}
+
+function createEmptyWorkspace(company, templatePolicies = {}) {
+  const basePol = templatePolicies && typeof templatePolicies === 'object'
+    ? deepClone(templatePolicies)
+    : { pf_basic_ratio: 0.5, shift_start: '10:00', grace_minutes: 15 };
+  basePol.branches = buildActiveBranchesList(company);
+  return {
+    employees: [],
+    payroll_months: {},
+    increments: [],
+    leaves: [],
+    arrears_loans: [],
+    fnf_settlements: [],
+    tax_declarations: {},
+    biometric_devices: [],
+    biometric_pending_devices: [],
+    biometric_imports: [],
+    biometric_live_punches: [],
+    policies: basePol
+  };
+}
+
+function saveActiveWorkspace(store) {
+  if (!store || typeof store !== 'object') return;
+  const activeId = store.meta?.active_company_id;
+  if (!activeId) return;
+  if (!store.company_workspaces || typeof store.company_workspaces !== 'object') {
+    store.company_workspaces = {};
+  }
+  const snap = {};
+  for (const key of WORKSPACE_KEYS) {
+    if (key === 'payroll_months' || key === 'tax_declarations' || key === 'policies') {
+      snap[key] = deepClone(store[key] && typeof store[key] === 'object' ? store[key] : {});
+    } else {
+      snap[key] = deepClone(Array.isArray(store[key]) ? store[key] : []);
+    }
+  }
+  store.company_workspaces[activeId] = snap;
+}
+
+function loadCompanyWorkspace(store, companyId) {
+  if (!store || typeof store !== 'object') return;
+  const cmp = (store.companies || []).find((c) => c.id === companyId);
+  if (!cmp) return;
+  if (!store.company_workspaces || typeof store.company_workspaces !== 'object') {
+    store.company_workspaces = {};
+  }
+  if (!store.company_workspaces[companyId] || typeof store.company_workspaces[companyId] !== 'object') {
+    store.company_workspaces[companyId] = createEmptyWorkspace(cmp, store.policies);
+  }
+  const ws = store.company_workspaces[companyId];
+  for (const key of WORKSPACE_KEYS) {
+    if (key === 'payroll_months' || key === 'tax_declarations' || key === 'policies') {
+      store[key] = deepClone(ws[key] && typeof ws[key] === 'object' ? ws[key] : {});
+    } else {
+      store[key] = deepClone(Array.isArray(ws[key]) ? ws[key] : []);
+    }
+  }
+  if (!store.policies || typeof store.policies !== 'object') store.policies = {};
+  store.policies.branches = buildActiveBranchesList(cmp);
+}
+
+function getCompanyStats(store, companyId) {
+  const cmp = (store?.companies || []).find((c) => c.id === companyId);
+  if (!cmp) return { employees_count: 0, branches_count: 0, payroll_months_count: 0 };
+  const isActive = store?.meta?.active_company_id === companyId;
+  const src = isActive ? store : (store?.company_workspaces?.[companyId] || {});
+  return {
+    employees_count: Array.isArray(src.employees) ? src.employees.length : 0,
+    branches_count: Array.isArray(cmp.branches) ? cmp.branches.filter((b) => b.active !== false).length : 0,
+    payroll_months_count: src.payroll_months && typeof src.payroll_months === 'object' ? Object.keys(src.payroll_months).length : 0
+  };
+}
+
+function getAllCompanyStats(store) {
+  const out = {};
+  for (const c of (store?.companies || [])) {
+    out[c.id] = getCompanyStats(store, c.id);
+  }
+  return out;
+}
+
 function ensureCompaniesModel(store) {
   if (!store || typeof store !== 'object') return store;
   if (!store.meta || typeof store.meta !== 'object') store.meta = {};
   if (!store.policies || typeof store.policies !== 'object') store.policies = {};
   if (!Array.isArray(store.companies)) store.companies = [];
+  if (!store.company_workspaces || typeof store.company_workspaces !== 'object') store.company_workspaces = {};
 
   const hasLegacyData =
     (Array.isArray(store.employees) && store.employees.length > 0) ||
@@ -134,6 +256,9 @@ function ensureCompaniesModel(store) {
   }
   if (store.meta.setup_completed === undefined) store.meta.setup_completed = true;
   syncActiveCompanyToLegacy(store);
+  if (!store.company_workspaces[active.id]) {
+    saveActiveWorkspace(store);
+  }
   return store;
 }
 
@@ -169,21 +294,7 @@ function syncActiveCompanyToLegacy(store) {
   store.meta.company_pt_reg_no = active.pt_reg_no || '';
   store.meta.currency = active.currency || 'INR';
   if (!store.policies || typeof store.policies !== 'object') store.policies = {};
-  store.policies.branches = active.branches.filter((b) => b.active !== false).map((b) => ({
-    id: b.id,
-    name: b.name,
-    code: b.code,
-    city: b.city || '',
-    state: b.state || active.state || 'West Bengal',
-    address: b.address || '',
-    phone: b.phone || '',
-    sales_time: b.sales_time || '09:45',
-    service_time: b.service_time || '10:00',
-    extra_work_cap: Number(b.extra_work_cap ?? 2),
-    cap_enabled: b.cap_enabled !== false,
-    is_hq: Boolean(b.is_hq),
-    active: b.active !== false
-  }));
+  store.policies.branches = buildActiveBranchesList(active);
 }
 
 function createCompany(store, payload = {}) {
@@ -191,6 +302,11 @@ function createCompany(store, payload = {}) {
   const name = cleanStr(payload.name, 120);
   if (!name) throw new Error('Company name is required');
   const logo = validateLogoDataUrl(payload.logo_data_url || '');
+
+  // Preserve current active company's workspace before creating and switching to the new company
+  if (store.meta.active_company_id && store.companies.length > 0) {
+    saveActiveWorkspace(store);
+  }
 
   let branches = [];
   if (Array.isArray(payload.branches) && payload.branches.length > 0) {
@@ -249,9 +365,12 @@ function createCompany(store, payload = {}) {
   };
 
   store.companies.push(company);
+  store.company_workspaces[company.id] = createEmptyWorkspace(company, store.policies);
   store.meta.active_company_id = company.id;
   store.meta.setup_completed = true;
+  loadCompanyWorkspace(store, company.id);
   syncActiveCompanyToLegacy(store);
+  saveActiveWorkspace(store);
   return company;
 }
 
@@ -288,7 +407,10 @@ function updateCompany(store, companyId, payload = {}) {
   }
   cmp.updated_at = new Date().toISOString();
   store.meta.setup_completed = true;
-  if (store.meta.active_company_id === cmp.id) syncActiveCompanyToLegacy(store);
+  if (store.meta.active_company_id === cmp.id) {
+    syncActiveCompanyToLegacy(store);
+    saveActiveWorkspace(store);
+  }
   return cmp;
 }
 
@@ -296,9 +418,16 @@ function activateCompany(store, companyId) {
   ensureCompaniesModel(store);
   const cmp = store.companies.find((c) => c.id === companyId);
   if (!cmp) throw new Error('Company not found');
-  store.meta.active_company_id = cmp.id;
+
+  if (store.meta.active_company_id !== cmp.id) {
+    // Save outgoing company's complete workspace, then hydrate incoming company's workspace
+    saveActiveWorkspace(store);
+    store.meta.active_company_id = cmp.id;
+    loadCompanyWorkspace(store, cmp.id);
+  }
   store.meta.setup_completed = true;
   syncActiveCompanyToLegacy(store);
+  saveActiveWorkspace(store);
   return cmp;
 }
 
@@ -309,12 +438,32 @@ function deleteCompany(store, companyId) {
   }
   const idx = store.companies.findIndex((c) => c.id === companyId);
   if (idx === -1) throw new Error('Company not found');
+  const wasActive = store.meta.active_company_id === companyId;
   const [removed] = store.companies.splice(idx, 1);
-  if (store.meta.active_company_id === companyId) {
-    store.meta.active_company_id = store.companies[0].id;
+  if (store.company_workspaces && store.company_workspaces[companyId]) {
+    delete store.company_workspaces[companyId];
+  }
+  if (wasActive) {
+    const nextId = store.companies[0].id;
+    store.meta.active_company_id = nextId;
+    loadCompanyWorkspace(store, nextId);
   }
   syncActiveCompanyToLegacy(store);
+  saveActiveWorkspace(store);
   return removed;
+}
+
+function syncInactiveCompanyBranches(store, cmp) {
+  if (!store.company_workspaces || typeof store.company_workspaces !== 'object') {
+    store.company_workspaces = {};
+  }
+  if (!store.company_workspaces[cmp.id]) {
+    store.company_workspaces[cmp.id] = createEmptyWorkspace(cmp, store.policies);
+  }
+  const ws = store.company_workspaces[cmp.id];
+  if (!ws.policies || typeof ws.policies !== 'object') ws.policies = {};
+  ws.policies.branches = buildActiveBranchesList(cmp);
+  return ws;
 }
 
 function addBranch(store, companyId, payload = {}) {
@@ -344,7 +493,12 @@ function addBranch(store, companyId, payload = {}) {
 
   cmp.branches.push(branch);
   cmp.updated_at = new Date().toISOString();
-  if (store.meta.active_company_id === cmp.id) syncActiveCompanyToLegacy(store);
+  if (store.meta.active_company_id === cmp.id) {
+    syncActiveCompanyToLegacy(store);
+    saveActiveWorkspace(store);
+  } else {
+    syncInactiveCompanyBranches(store, cmp);
+  }
   return branch;
 }
 
@@ -378,15 +532,25 @@ function updateBranch(store, companyId, branchId, payload = {}) {
   }
   cmp.branches[idx] = updated;
 
-  // Keep employee branch references synchronized when renaming an active company's branch
-  if (store.meta.active_company_id === cmp.id && newName !== oldName && Array.isArray(store.employees)) {
-    store.employees.forEach((e) => {
-      if (e.branch === oldName) e.branch = newName;
-    });
+  const isActive = store.meta.active_company_id === cmp.id;
+  if (isActive) {
+    if (newName !== oldName && Array.isArray(store.employees)) {
+      store.employees.forEach((e) => {
+        if (e.branch === oldName) e.branch = newName;
+      });
+    }
+    syncActiveCompanyToLegacy(store);
+    saveActiveWorkspace(store);
+  } else {
+    const ws = syncInactiveCompanyBranches(store, cmp);
+    if (newName !== oldName && Array.isArray(ws.employees)) {
+      ws.employees.forEach((e) => {
+        if (e.branch === oldName) e.branch = newName;
+      });
+    }
   }
 
   cmp.updated_at = new Date().toISOString();
-  if (store.meta.active_company_id === cmp.id) syncActiveCompanyToLegacy(store);
   return updated;
 }
 
@@ -401,22 +565,36 @@ function deleteBranch(store, companyId, branchId) {
   if (idx === -1) throw new Error('Branch not found');
 
   const target = cmp.branches[idx];
-  const empCount = (store.employees || []).filter((e) => e.branch === target.name).length;
-  if (store.meta.active_company_id === cmp.id && empCount > 0) {
+  const isActive = store.meta.active_company_id === cmp.id;
+  const targetEmps = isActive
+    ? (store.employees || [])
+    : (store.company_workspaces?.[cmp.id]?.employees || []);
+  const empCount = targetEmps.filter((e) => e.branch === target.name).length;
+  if (empCount > 0) {
     throw new Error(`Cannot delete "${target.name}" because ${empCount} employee(s) are assigned to it. Reassign them first.`);
   }
 
   cmp.branches.splice(idx, 1);
   if (target.is_hq && cmp.branches.length > 0) cmp.branches[0].is_hq = true;
   cmp.updated_at = new Date().toISOString();
-  if (store.meta.active_company_id === cmp.id) syncActiveCompanyToLegacy(store);
+  if (isActive) {
+    syncActiveCompanyToLegacy(store);
+    saveActiveWorkspace(store);
+  } else {
+    syncInactiveCompanyBranches(store, cmp);
+  }
   return target;
 }
 
 module.exports = {
+  WORKSPACE_KEYS,
   ensureCompaniesModel,
   getActiveCompany,
   syncActiveCompanyToLegacy,
+  saveActiveWorkspace,
+  loadCompanyWorkspace,
+  getCompanyStats,
+  getAllCompanyStats,
   validateLogoDataUrl,
   createCompany,
   updateCompany,

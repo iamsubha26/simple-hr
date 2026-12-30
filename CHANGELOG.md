@@ -2,6 +2,18 @@
 
 All notable releases of **Simple HR** (by **Subhabrata Maity**) are documented here. Every release passes `node tests/full_enterprise_audit.js` at **100 / 100 PASS (0 P0/P1 defects)**.
 
+## [v2.8] — 2026-12-30
+
+### Highlights
+- **Global Company Switcher Everywhere:** Persistent sidebar dropdown (`Active Company`) + quick `+` button + `Cmd+K` command palette let you switch companies from any screen in 1 click.
+- **100% Isolated Per-Company Workspaces:** Switching companies automatically swaps every module's data — Employees, Monthly Payroll, Increments, Attendance & Leaves, Branches, Biometric Devices/Punches, Arrears/Loans, FnF, Tax Declarations, Policies, and Company Logo/Branding — with zero cross-company data leakage.
+- **Clean, Organized 3-Tab Organization Hub (`Company & Branches`):**
+  1. **Companies & Branches (Master-Detail):** Left panel lists all companies with live per-company stats (`staff · branches · months`) and instant `Switch` button; right panel lets you add, edit, or delete branches for **any selected company (active or inactive)** cleanly.
+  2. **Company Profile & Logo:** Focused Identity/Contact & Statutory Registrations form with Logo upload/removal.
+  3. **Data Export & Import:** Dedicated 1-file SHA-256 verified full-setup migration panel (exports/imports all company workspaces together).
+- **Dynamic Branches & Empty-Workspace Polish:** Removed all hardcoded branch arrays across Dashboard, Payroll, Attendance, and Employee forms, and added clean zero-month empty states for newly created companies.
+- **Enterprise QA/QC Certification:** **100 / 100 PASS** including automated end-to-end Multi-Company Workspace Isolation, Switching, and Inactive-Company Branch CRUD verification.
+
 ## [v2.7] — 2026-12-30
 
 ### Highlights

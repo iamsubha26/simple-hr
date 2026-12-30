@@ -58,7 +58,7 @@ const {
 
 const { detectLocalAiProviders, fixEmployeeRowsWithLocalAi } = require('./lib/local_ai_fixer');
 const {
-  ensureCompaniesModel, getActiveCompany, createCompany, updateCompany,
+  ensureCompaniesModel, getActiveCompany, getAllCompanyStats, createCompany, updateCompany,
   activateCompany, deleteCompany, addBranch, updateBranch, deleteBranch
 } = require('./lib/company_engine');
 
@@ -157,7 +157,7 @@ const server = http.createServer(async (req, res) => {
       const epfoRule = getEpfoRuleForMonth(new Date().toISOString().slice(0, 7));
       return sendJson(res, 200, {
         ok: true,
-        version: '2.7.0',
+        version: '2.8.0',
         platform: process.platform,
         arch: process.arch,
         node_version: process.version,
@@ -268,7 +268,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, store, alerts, official_wb_ptax: OFFICIAL_WB_PTAX_SLABS });
     }
 
-    // 3b. Company, Logo & Branch Management APIs (v2.6)
+    // 3b. Multi-Company Workspace, Logo & Branch Management APIs (v2.8)
     if (req.method === 'GET' && pathname === '/api/companies') {
       const sess = requireAuth(req, res);
       if (!sess) return;
@@ -278,7 +278,8 @@ const server = http.createServer(async (req, res) => {
         setup_completed: Boolean(store.meta?.setup_completed && (store.companies || []).length > 0),
         active_company_id: store.meta?.active_company_id || null,
         active_company: getActiveCompany(store),
-        companies: store.companies || []
+        companies: store.companies || [],
+        company_stats: getAllCompanyStats(store)
       });
     }
 
@@ -290,8 +291,12 @@ const server = http.createServer(async (req, res) => {
       const store = ensureCompaniesModel(readRawStore());
       try {
         const company = createCompany(store, body);
-        saveStoreACID(store, { actor: sess.user.username, action: 'COMPANY_CREATED', entity: company.id, details: `Created company ${company.name} with ${company.branches.length} branch(es)` });
-        return sendJson(res, 200, { ok: true, company, active_company_id: store.meta.active_company_id, companies: store.companies, setup_completed: true });
+        saveStoreACID(store, sess.user.username, sess.user.role, {
+          bypassLockCheck: true,
+          auditAction: 'company_created',
+          auditReason: `Created company ${company.name} with ${company.branches.length} branch(es)`
+        });
+        return sendJson(res, 200, { ok: true, company, active_company_id: store.meta.active_company_id, companies: store.companies, company_stats: getAllCompanyStats(store), setup_completed: true });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err.message });
       }
@@ -305,8 +310,12 @@ const server = http.createServer(async (req, res) => {
       const store = ensureCompaniesModel(readRawStore());
       try {
         const company = activateCompany(store, cid);
-        saveStoreACID(store, { actor: sess.user.username, action: 'COMPANY_ACTIVATED', entity: company.id, details: `Switched active company to ${company.name}` });
-        return sendJson(res, 200, { ok: true, company, active_company_id: store.meta.active_company_id, companies: store.companies });
+        saveStoreACID(store, sess.user.username, sess.user.role, {
+          bypassLockCheck: true,
+          auditAction: 'company_activated',
+          auditReason: `Switched active company workspace to ${company.name}`
+        });
+        return sendJson(res, 200, { ok: true, company, active_company_id: store.meta.active_company_id, companies: store.companies, company_stats: getAllCompanyStats(store) });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err.message });
       }
@@ -321,8 +330,12 @@ const server = http.createServer(async (req, res) => {
       const store = ensureCompaniesModel(readRawStore());
       try {
         const branch = addBranch(store, cid, body);
-        saveStoreACID(store, { actor: sess.user.username, action: 'BRANCH_ADDED', entity: `${cid}:${branch.id}`, details: `Added branch ${branch.name}` });
-        return sendJson(res, 200, { ok: true, branch, companies: store.companies, active_company: getActiveCompany(store) });
+        saveStoreACID(store, sess.user.username, sess.user.role, {
+          bypassLockCheck: true,
+          auditAction: 'branch_added',
+          auditReason: `Added branch ${branch.name} to company ${cid}`
+        });
+        return sendJson(res, 200, { ok: true, branch, companies: store.companies, active_company: getActiveCompany(store), company_stats: getAllCompanyStats(store) });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err.message });
       }
@@ -340,12 +353,20 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'PUT') {
           const body = await readBody(req);
           const branch = updateBranch(store, cid, bid, body);
-          saveStoreACID(store, { actor: sess.user.username, action: 'BRANCH_UPDATED', entity: `${cid}:${branch.id}`, details: `Updated branch ${branch.name}` });
-          return sendJson(res, 200, { ok: true, branch, companies: store.companies, active_company: getActiveCompany(store) });
+          saveStoreACID(store, sess.user.username, sess.user.role, {
+            bypassLockCheck: true,
+            auditAction: 'branch_updated',
+            auditReason: `Updated branch ${branch.name} in company ${cid}`
+          });
+          return sendJson(res, 200, { ok: true, branch, companies: store.companies, active_company: getActiveCompany(store), company_stats: getAllCompanyStats(store) });
         }
         const removed = deleteBranch(store, cid, bid);
-        saveStoreACID(store, { actor: sess.user.username, action: 'BRANCH_DELETED', entity: `${cid}:${removed.id}`, details: `Deleted branch ${removed.name}` });
-        return sendJson(res, 200, { ok: true, removed, companies: store.companies, active_company: getActiveCompany(store) });
+        saveStoreACID(store, sess.user.username, sess.user.role, {
+          bypassLockCheck: true,
+          auditAction: 'branch_deleted',
+          auditReason: `Deleted branch ${removed.name} from company ${cid}`
+        });
+        return sendJson(res, 200, { ok: true, removed, companies: store.companies, active_company: getActiveCompany(store), company_stats: getAllCompanyStats(store) });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err.message });
       }
@@ -362,12 +383,20 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'PUT') {
           const body = await readBody(req);
           const company = updateCompany(store, cid, body);
-          saveStoreACID(store, { actor: sess.user.username, action: 'COMPANY_UPDATED', entity: company.id, details: `Updated company ${company.name}` });
-          return sendJson(res, 200, { ok: true, company, companies: store.companies, active_company: getActiveCompany(store) });
+          saveStoreACID(store, sess.user.username, sess.user.role, {
+            bypassLockCheck: true,
+            auditAction: 'company_updated',
+            auditReason: `Updated company ${company.name}`
+          });
+          return sendJson(res, 200, { ok: true, company, companies: store.companies, active_company: getActiveCompany(store), company_stats: getAllCompanyStats(store) });
         }
         const removed = deleteCompany(store, cid);
-        saveStoreACID(store, { actor: sess.user.username, action: 'COMPANY_DELETED', entity: removed.id, details: `Deleted company ${removed.name}` });
-        return sendJson(res, 200, { ok: true, removed, companies: store.companies, active_company: getActiveCompany(store) });
+        saveStoreACID(store, sess.user.username, sess.user.role, {
+          bypassLockCheck: true,
+          auditAction: 'company_deleted',
+          auditReason: `Deleted company ${removed.name}`
+        });
+        return sendJson(res, 200, { ok: true, removed, companies: store.companies, active_company: getActiveCompany(store), company_stats: getAllCompanyStats(store) });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err.message });
       }

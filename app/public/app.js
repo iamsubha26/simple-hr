@@ -159,6 +159,13 @@ function getBranchRule(branchName) {
   };
 }
 
+function getActiveBranches() {
+  const fromPol = (state.store?.policies?.branches || []).map((b) => b.name).filter(Boolean);
+  const fromEmp = (state.store?.employees || []).map((e) => e.branch).filter(Boolean);
+  const list = [...new Set([...fromPol, ...fromEmp])];
+  return list.length ? list : ['Head Office'];
+}
+
 function getSalaryMode(rec, emp) {
   return rec?.salary_mode || emp?.salary_mode || state.store.policies.default_salary_mode || 'gross';
 }
@@ -530,6 +537,21 @@ function renderDashboard() {
     ? state.selectedMonth
     : months[months.length - 1];
   const mobj = state.store.payroll_months[latestYm];
+  if (!mobj) {
+    return `
+      <div class="view">
+        <div class="empty-state-card">
+          <h3>Welcome to ${esc(state.store?.meta?.company_name || 'Your New Workspace')}</h3>
+          <p>This company workspace is clean and isolated (${(state.store.employees || []).length} employee(s) · ${getActiveBranches().length} branch(es) · 0 payroll months). Add staff or start your first monthly payroll run.</p>
+          <div class="empty-state-actions">
+            <button class="btn btn-primary" id="btn-empty-add-emp">+ Add First Employee</button>
+            <button class="btn" id="btn-new-month">+ Start First Payroll Month</button>
+            <button class="btn" id="btn-empty-go-company">Manage Branches &amp; Profile</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
   const recs = mobj.records;
   const totalBank = recs.reduce((s, r) => s + Number(r.in_hand_bank || 0), 0);
   const totalComp = recs.reduce((s, r) => s + Number(r.total_company_cost || 0), 0);
@@ -537,7 +559,7 @@ function renderDashboard() {
   const holds = recs.filter((r) => r.payment_status === 'hold').length;
 
   const branchTotals = {};
-  for (const b of ['Tamluk', 'Contai', 'Kolkata']) {
+  for (const b of getActiveBranches()) {
     branchTotals[b] = recs.filter((r) => r.branch === b).reduce((s, r) => s + Number(r.in_hand_bank || 0), 0);
   }
   const maxBranch = Math.max(1, ...Object.values(branchTotals));
@@ -610,13 +632,13 @@ function renderDashboard() {
         <div class="card kpi-card">
           <div class="kpi-label">History Loaded</div>
           <div class="kpi-value" data-count="${months.length}">0</div>
-          <div class="kpi-note">Full Jan–Nov 2026 Excel archive</div>
+          <div class="kpi-note">Payroll months in this workspace</div>
         </div>
       </section>
 
       <section class="grid-2" style="margin-top:16px">
         <div class="card">
-          <h2>11-Month Bank Payout Trend (2026)</h2>
+          <h2>Monthly Bank Payout Trend</h2>
           <p class="sub">Hover any point to inspect that month's total net payout.</p>
           <svg viewBox="0 0 ${w} ${h}" class="chart-box" role="img" aria-label="11-Month Payroll Payout Trend">
             <path d="${areaPath}" fill="rgba(15, 81, 50, 0.10)"></path>
@@ -632,8 +654,8 @@ function renderDashboard() {
 
         <div class="card">
           <h2>Branch Payout Breakdown (${monthLabel(latestYm)})</h2>
-          <p class="sub">Real-time split across your three operating branches.</p>
-          ${['Tamluk', 'Contai', 'Kolkata'].map((b) => {
+          <p class="sub">Real-time split across your operating branches.</p>
+          ${getActiveBranches().map((b) => {
             const pct = Math.round((branchTotals[b] / maxBranch) * 100);
             const cnt = recs.filter((r) => r.branch === b).length;
             return `
@@ -663,6 +685,20 @@ function renderPayroll() {
   const months = Object.keys(state.store.payroll_months).sort();
   const ym = state.selectedMonth && state.store.payroll_months[state.selectedMonth] ? state.selectedMonth : months[months.length - 1];
   const mobj = state.store.payroll_months[ym];
+  if (!mobj) {
+    return `
+      <div class="view">
+        <div class="empty-state-card">
+          <h3>No Payroll Months Yet</h3>
+          <p>Start your first monthly payroll run for <strong>${esc(state.store?.meta?.company_name || 'this company')}</strong> (${(state.store.employees || []).length} staff ready).</p>
+          <div class="empty-state-actions">
+            <button class="btn btn-primary" id="btn-new-month-2">+ Start First Payroll Month</button>
+            <button class="btn" id="btn-empty-add-emp">+ Add Employee</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
   const empMap = getEmpMap();
 
   const tokens = String(state.search || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -793,7 +829,7 @@ function renderPayroll() {
               <label for="pay-branch">Branch</label>
               <select id="pay-branch">
                 <option value="ALL">All Branches</option>
-                ${['Tamluk', 'Contai', 'Kolkata'].map((b) => `<option value="${b}" ${state.branchFilter === b ? 'selected' : ''}>${b}</option>`).join('')}
+                ${getActiveBranches().map((b) => `<option value="${esc(b)}" ${state.branchFilter === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}
               </select>
             </div>
             <div class="filter-item">
@@ -2648,7 +2684,7 @@ function renderAttendance() {
           </div>
           <div class="toolbar-group">
             ${attActiveFilters > 0 && s.tab !== 'rules' ? `<button class="btn btn-sm" id="btn-att-reset">Reset Filters (${attActiveFilters})</button>` : ''}
-            ${s.tab === 'sheet' ? `
+            ${s.tab === 'sheet' && mobj ? `
               <button class="btn btn-sm" id="btn-att-mark-all" title="Set Present = Target Working Days for filtered staff">Mark All Full (${mobj.target_days}d)</button>
               <button class="btn btn-sm" id="btn-att-sync-payroll">Sync to Payroll</button>
               <button class="btn btn-sm" id="btn-att-export">Export CSV</button>
@@ -2657,7 +2693,16 @@ function renderAttendance() {
           </div>
         </div>
 
-        ${s.tab === 'sheet' ? `
+        ${s.tab === 'sheet' && !mobj ? `
+          <div class="empty-state-card" style="margin:14px 0 4px">
+            <h3>No Attendance Sheet Yet</h3>
+            <p>Start your first payroll month to record monthly attendance for <strong>${esc(state.store?.meta?.company_name || 'this company')}</strong>.</p>
+            <div class="empty-state-actions">
+              <button class="btn btn-primary" id="btn-new-month-2">+ Start First Payroll Month</button>
+              <button class="btn" id="btn-empty-add-emp">+ Add Employee</button>
+            </div>
+          </div>
+        ` : s.tab === 'sheet' ? `
           <div class="filter-tray">
             <div class="filter-grid filter-grid-6">
               <div class="filter-item">
@@ -2674,7 +2719,7 @@ function renderAttendance() {
                 <label for="att-branch">Branch</label>
                 <select id="att-branch">
                   <option value="ALL">All Branches</option>
-                  ${['Tamluk', 'Contai', 'Kolkata'].map((b) => `<option value="${b}" ${s.branch === b ? 'selected' : ''}>${b}</option>`).join('')}
+                  ${getActiveBranches().map((b) => `<option value="${esc(b)}" ${s.branch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}
                 </select>
               </div>
               <div class="filter-item">
@@ -2729,7 +2774,7 @@ function renderAttendance() {
                 <label for="att-branch">Branch</label>
                 <select id="att-branch">
                   <option value="ALL">All Branches</option>
-                  ${['Tamluk', 'Contai', 'Kolkata'].map((b) => `<option value="${b}" ${s.branch === b ? 'selected' : ''}>${b}</option>`).join('')}
+                  ${getActiveBranches().map((b) => `<option value="${esc(b)}" ${s.branch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}
                 </select>
               </div>
               <div class="filter-item">
@@ -3233,7 +3278,7 @@ function openEmployeeDrawer(empId = null) {
   const e = isNew ? {
     id: `emp-${String(state.store.employees.length + 1).padStart(3, '0')}`,
     code: `NEW-${state.store.employees.length + 1}`,
-    name: '', branch: 'Tamluk', department: 'Sales', doj: new Date().toISOString().slice(0, 10),
+    name: '', branch: getActiveBranches()[0] || 'Head Office', department: 'Sales', doj: new Date().toISOString().slice(0, 10),
     dol: '',
     status: 'active', salary_mode: defMode, base_gross: 20000, balance_cl: 12,
     pf_enabled: false, esi_enabled: false, ptax_enabled: true,
@@ -3248,7 +3293,7 @@ function openEmployeeDrawer(empId = null) {
       <div class="field"><label>Full Name *</label><input required name="name" value="${esc(e.name)}" /></div>
       <div class="field"><label>Employee Code *</label><input required name="code" value="${esc(e.code)}" /></div>
       <div class="field"><label>Branch</label>
-        <select name="branch">${['Tamluk', 'Contai', 'Kolkata'].map((b) => `<option ${e.branch === b ? 'selected' : ''}>${b}</option>`).join('')}</select>
+        <select name="branch">${getActiveBranches().map((b) => `<option value="${esc(b)}" ${e.branch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>
       </div>
       <div class="field"><label>Department</label>
         <select name="department">${['Sales', 'Service', 'Back Office'].map((d) => `<option ${e.department === d ? 'selected' : ''}>${d}</option>`).join('')}</select>
@@ -3594,10 +3639,17 @@ async function downloadPayslipPDF(empId) {
 }
 
 function createNewMonth() {
-  const months = Object.keys(state.store.payroll_months).sort();
+  const months = Object.keys(state.store.payroll_months || {}).sort();
   const last = months[months.length - 1];
-  let [y, m] = last.split('-').map(Number);
-  m += 1; if (m > 12) { m = 1; y += 1; }
+  let y, m;
+  if (!last) {
+    const now = new Date();
+    y = now.getFullYear();
+    m = now.getMonth() + 1;
+  } else {
+    [y, m] = last.split('-').map(Number);
+    m += 1; if (m > 12) { m = 1; y += 1; }
+  }
   const nextYm = `${y}-${String(m).padStart(2, '0')}`;
   if (state.store.payroll_months[nextYm]) {
     state.selectedMonth = nextYm;
@@ -3690,6 +3742,8 @@ function bindEvents() {
   bind('btn-go-payroll', 'onclick', () => { state.view = 'payroll'; render(); });
   bind('btn-new-month', 'onclick', createNewMonth);
   bind('btn-new-month-2', 'onclick', createNewMonth);
+  bind('btn-empty-add-emp', 'onclick', () => openEmployeeDrawer(null));
+  bind('btn-empty-go-company', 'onclick', () => { state.view = 'company'; render(); });
 
   bind('pay-month', 'onchange', (e) => { state.selectedMonth = e.target.value; render(); });
   bind('btn-pay-reset', 'onclick', () => {
@@ -4212,6 +4266,16 @@ window.openEmployeeDrawer = openEmployeeDrawer;
 window.openPayslip = openPayslip;
 window.downloadPayslipPDF = downloadPayslipPDF;
 window.scheduleAutosave = scheduleAutosave;
+window.resetCompanyTransientState = () => {
+  state.selectedMonth = '';
+  state.branchFilter = 'ALL';
+  state.deptFilter = 'ALL';
+  state.search = '';
+  state.selectedEmpIds = [];
+  if (state.empFilter) { state.empFilter.branch = 'ALL'; state.empFilter.dept = 'ALL'; state.empFilter.search = ''; }
+  if (state.incState) { state.incState.branch = 'ALL'; state.incState.dept = 'ALL'; state.incState.search = ''; }
+  if (state.attState) { state.attState.branch = 'ALL'; state.attState.dept = 'ALL'; state.attState.search = ''; }
+};
 
 document.querySelectorAll('.nav-btn').forEach((b) => {
   b.addEventListener('click', async () => {
