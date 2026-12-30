@@ -222,14 +222,15 @@
 
     // Wire panel interactions (strictly CSP-safe, zero inline handlers)
     panel.querySelectorAll('[data-ai-tab]').forEach((b) => {
-      b.onclick = () => { uiState.activeTab = b.dataset.aiTab; renderPanel(); };
+      b.onclick = (e) => { e.stopPropagation(); uiState.activeTab = b.dataset.aiTab; renderPanel(); };
     });
     const rescanBtn = panel.querySelector('#btn-ai-rescan');
-    if (rescanBtn) rescanBtn.onclick = () => runScan({ triggerPopups: false, recordLearning: true });
+    if (rescanBtn) rescanBtn.onclick = (e) => { e.stopPropagation(); runScan({ triggerPopups: false, recordLearning: true }); };
 
     const readAllBtn = panel.querySelector('#btn-ai-read-all');
     if (readAllBtn) {
-      readAllBtn.onclick = async () => {
+      readAllBtn.onclick = async (e) => {
+        e.stopPropagation();
         const ids = (res.findings || []).map((f) => f.id);
         await sendFeedback({ action: 'read_all', ids });
         await runScan({ triggerPopups: false, recordLearning: false });
@@ -238,7 +239,8 @@
 
     const restoreBtn = panel.querySelector('#btn-ai-restore-dismissed');
     if (restoreBtn) {
-      restoreBtn.onclick = async () => {
+      restoreBtn.onclick = async (e) => {
+        e.stopPropagation();
         await sendFeedback({ action: 'restore_all' });
         uiState.poppedIds.clear();
         await runScan({ triggerPopups: false, recordLearning: false });
@@ -253,7 +255,8 @@
     });
 
     panel.querySelectorAll('[data-ai-act]').forEach((b) => {
-      b.onclick = async () => {
+      b.onclick = async (e) => {
+        e.stopPropagation();
         await sendFeedback({ id: b.dataset.aiId, code: b.dataset.aiCode, action: b.dataset.aiAct });
         await runScan({ triggerPopups: false, recordLearning: false });
       };
@@ -327,8 +330,14 @@
           runScan({ triggerPopups: false, recordLearning: false });
         }
       };
+      const panelEl = document.getElementById('ai-sentinel-panel');
+      if (panelEl) {
+        panelEl.addEventListener('click', (e) => e.stopPropagation());
+      }
       document.addEventListener('click', (e) => {
-        if (uiState.panelOpen && wrap && !wrap.contains(e.target)) closePanel();
+        if (!uiState.panelOpen || !wrap) return;
+        const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+        if (!wrap.contains(e.target) && !path.includes(wrap)) closePanel();
       });
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && uiState.panelOpen) closePanel();
