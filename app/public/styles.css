@@ -4917,3 +4917,139 @@ tfoot td {
 
 
 
+
+/* ============================================================================
+   Unified Cloud Sync (Direct Google Drive OAuth + Zero-Config Sync Folder)
+   ============================================================================ */
+.cs-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+}
+.cs-hero-card {
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.08), rgba(16, 185, 129, 0.06));
+  border: 1px solid rgba(37, 99, 235, 0.22);
+}
+.cs-provider-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cs-vault-form,
+.cs-google-cred-form,
+.cs-folder-form,
+.cs-inline-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cs-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.cs-connected-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.10);
+  border: 1px solid rgba(16, 185, 129, 0.30);
+}
+.cs-remote-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.09);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.cs-remote-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.cs-conflict-note {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: var(--text);
+  font-size: 12px;
+}
+.cs-detected-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cs-detected-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.cs-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cs-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+}
+.cs-setup-guide {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(37, 99, 235, 0.06);
+  border: 1px dashed rgba(37, 99, 235, 0.30);
+  font-size: 12.5px;
+}
+.cs-steps {
+  margin: 8px 0 0 18px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  line-height: 1.5;
+}
+.cs-redirect-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.05);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  word-break: break-all;
+}
+.cs-google-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+html[data-theme="dark"] .cs-hero-card {
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.16), rgba(16, 185, 129, 0.10));
+  border-color: rgba(96, 165, 250, 0.32);
+}
+html[data-theme="dark"] .cs-redirect-row {
+  background: rgba(255, 255, 255, 0.04);
+}
+html[data-theme="dark"] .cs-setup-guide {
+  background: rgba(59, 130, 246, 0.10);
+  border-color: rgba(96, 165, 250, 0.32);
+}

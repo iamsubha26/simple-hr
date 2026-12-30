@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+const cs = require('../app/lib/cloud_sync_engine');
 'use strict';
 
 // ============================================================================
@@ -127,6 +128,90 @@ test('security: session cap, expiry pruning, user revocation & PII encryption', 
   assert.ok(enc.startsWith('enc:'));
   assert.equal(sec.decryptPII(enc), 'ABCDE1234F');
   assert.equal(sec.maskPII(enc, 4), 'XXXXXX234F');
+});
+
+
+// 8. cloud_sync_engine.js — AES-256-GCM Vault, Conflict Detection, Sync Folder & PKCE OAuth
+test('cloud_sync: AES-256-GCM pack/inspect/unpack roundtrip, wrong passphrase & tamper rejection', () => {
+  const pass = 'Vault#StrongPass2026!';
+  const packed = cs.packEncryptedSnapshot({
+    passphrase: pass,
+    deviceId: 'dev-unit-a',
+    deviceName: 'MacBook Unit A',
+    syncRevision: 3,
+    actor: 'unit_test'
+  });
+  assert.ok(Buffer.isBuffer(packed.buffer) && packed.buffer.length > 100);
+  const meta = cs.inspectEncryptedSnapshot(packed.buffer);
+  assert.equal(meta.format, cs.SYNC_ENVELOPE_FORMAT);
+  assert.equal(meta.device_id, 'dev-unit-a');
+  assert.equal(meta.sync_revision, 3);
+  assert.ok(meta.bundle_sha256 && meta.bundle_sha256.length === 64);
+
+  const unpacked = cs.unpackEncryptedSnapshot(packed.buffer, pass);
+  assert.ok(Buffer.isBuffer(unpacked.bundleBuffer) && unpacked.bundleBuffer.length > 0);
+  assert.equal(unpacked.meta.bundle_sha256, meta.bundle_sha256);
+
+  // Wrong passphrase must fail cleanly
+  assert.throws(() => cs.unpackEncryptedSnapshot(packed.buffer, 'WrongPassphrase999!'), /passphrase|decrypt|auth/i);
+
+  // Tampered ciphertext must fail GCM authentication
+  const tampered = JSON.parse(packed.buffer.toString('utf8'));
+  const ctBuf = Buffer.from(tampered.ciphertext_b64, 'base64');
+  ctBuf[0] = ctBuf[0] ^ 0xff;
+  tampered.ciphertext_b64 = ctBuf.toString('base64');
+  assert.throws(() => cs.unpackEncryptedSnapshot(Buffer.from(JSON.stringify(tampered), 'utf8'), pass), /decrypt|auth|tamper|corrupt/i);
+});
+
+test('cloud_sync: sync folder push/inspect/conflict detection & PKCE OAuth URL generation', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'simplehr-cs-'));
+  const dataDirA = path.join(tmpRoot, 'dataA');
+  const dataDirB = path.join(tmpRoot, 'dataB');
+  const syncDir = path.join(tmpRoot, 'sync_folder');
+  fs.mkdirSync(dataDirA, { recursive: true });
+  fs.mkdirSync(dataDirB, { recursive: true });
+  fs.mkdirSync(syncDir, { recursive: true });
+  const seedStore = JSON.stringify({ company: { name: 'Unit Sync Co' }, companies: [{ id: 'c1', name: 'Unit Sync Co' }], employees: [], payroll_months: {} });
+  fs.writeFileSync(path.join(dataDirA, 'hrms_store.json'), seedStore, 'utf8');
+  fs.writeFileSync(path.join(dataDirB, 'hrms_store.json'), seedStore, 'utf8');
+  try {
+    const pass = 'SyncFolder#Pass2026';
+    cs.updateSyncSettings({ device_name: 'Office Mac', passphrase: pass, folder_sync: { folder_sync: { folder_path: syncDir } } }, { dataDir: dataDirA });
+    const pushA = cs.pushToSyncFolder({ folderPath: syncDir, actor: 'unit_a', dataDir: dataDirA });
+    assert.equal(pushA.ok, true);
+    assert.equal(fs.existsSync(path.join(syncDir, cs.SYNC_VAULT_FILENAME)), true);
+
+    const inspected = cs.inspectSyncFolder(syncDir, { dataDir: dataDirA });
+    assert.equal(inspected.exists, true);
+    assert.equal(inspected.remote.device_name, 'Office Mac');
+
+    // Device B (different device_id, never synced) pushing without force must detect conflict
+    cs.updateSyncSettings({ device_name: 'Windows Laptop', passphrase: pass, folder_path: syncDir }, { dataDir: dataDirB });
+    const pushB = cs.pushToSyncFolder({ folderPath: syncDir, actor: 'unit_b', dataDir: dataDirB });
+    assert.equal(pushB.ok, false);
+    assert.equal(pushB.conflict, true);
+
+    // PKCE + Google OAuth URL generation (no network call)
+    const pkce = cs.generatePkcePair();
+    assert.ok(pkce.verifier.length >= 43 && pkce.challenge.length >= 43 && pkce.verifier !== pkce.challenge);
+    cs.updateSyncSettings({ google_drive: { client_id: '123456-test-client-id', client_secret: 'GOCSPX-test-secret' } }, { dataDir: dataDirA });
+    const auth = cs.startGoogleOAuth({ host: '127.0.0.1', port: 4321, dataDir: dataDirA });
+    assert.equal(auth.ok, true);
+    const parsedAuth = new URL(auth.auth_url);
+    assert.equal(parsedAuth.pathname, '/o/oauth2/v2/auth');
+    assert.equal(parsedAuth.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(parsedAuth.searchParams.get('scope'), cs.GOOGLE_OAUTH_SCOPE);
+    assert.ok(auth.redirect_uri.endsWith('/api/cloud-sync/google/callback'));
+
+    // Sanitized config must never leak secrets
+    const san = cs.getSanitizedConfig({ dataDir: dataDirA });
+    assert.equal(san.has_saved_passphrase, true);
+    assert.equal(san.google_drive.has_client_secret, true);
+    const sanStr = JSON.stringify(san);
+    assert.ok(!sanStr.includes(pass) && !sanStr.includes('GOCSPX-test-secret'), 'Sanitized config must never expose passphrase or client_secret');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
 
 console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);

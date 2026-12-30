@@ -67,6 +67,14 @@ const {
   exportUnifiedBundle, inspectUnifiedBundle, importUnifiedBundle
 } = require('./lib/data_transfer_engine');
 
+const {
+  getSanitizedConfig, updateSyncSettings, detectCloudSyncFolders,
+  inspectSyncFolder, pushToSyncFolder, pullFromSyncFolder,
+  startGoogleOAuth, completeGoogleOAuth, inspectGoogleDriveRemote,
+  pushToGoogleDrive, pullFromGoogleDrive, disconnectGoogleDrive,
+  notifyLocalDataChanged
+} = require('./lib/cloud_sync_engine');
+
 const { generatePayslipPDF, generateForm130PDF, generateFnfPDF } = require('./payslip_pdf');
 const {
   getReportCatalog,
@@ -525,6 +533,7 @@ const server = http.createServer(async (req, res) => {
         auditReason: payload.reason || ''
       });
       if (!saved.ok) return sendJson(res, 409, saved);
+      notifyLocalDataChanged(sess.user.username);
       return sendJson(res, 200, {
         ok: true,
         last_saved_at: saved.last_saved_at,
@@ -1514,6 +1523,171 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const out = restoreBackupSnapshot(body.filename, sess.user.username, sess.user.role);
       return sendJson(res, out.ok ? 200 : 400, out);
+    }
+
+    // 12b. Unified Cloud Sync (Direct Google Drive OAuth 2.0 PKCE + Encrypted Sync Folder)
+    if (req.method === 'GET' && pathname === '/api/cloud-sync/status') {
+      const sess = requireAuth(req, res, 'manage_backups');
+      if (!sess) return;
+      const redirectHost = HOST === '0.0.0.0' ? '127.0.0.1' : HOST;
+      return sendJson(res, 200, {
+        ok: true,
+        config: getSanitizedConfig(),
+        detected_folders: detectCloudSyncFolders(),
+        redirect_uri: `http://${redirectHost}:${PORT}/api/cloud-sync/google/callback`
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/cloud-sync/settings') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      try {
+        const config = updateSyncSettings(body || {});
+        appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'cloud_sync_settings_updated', entity_type: 'cloud_sync' });
+        return sendJson(res, 200, { ok: true, config });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'GET' && pathname === '/api/cloud-sync/folder/inspect') {
+      const sess = requireAuth(req, res, 'manage_backups');
+      if (!sess) return;
+      try {
+        const fp = url.searchParams.get('folder_path') || '';
+        return sendJson(res, 200, inspectSyncFolder(fp));
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/cloud-sync/folder/push') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      try {
+        const out = pushToSyncFolder({
+          folderPath: body.folder_path,
+          passphrase: body.passphrase,
+          actor: sess.user.username,
+          force: Boolean(body.force)
+        });
+        return sendJson(res, out.conflict ? 409 : 200, out);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/cloud-sync/folder/pull') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      try {
+        const out = pullFromSyncFolder({
+          folderPath: body.folder_path,
+          passphrase: body.passphrase,
+          actor: sess.user.username,
+          force: Boolean(body.force)
+        });
+        if (out.conflict) return sendJson(res, 409, out);
+        const activeUser = findUser(sess.user.username) || sess.user;
+        const { session, cookieHeader } = createSession(activeUser);
+        return sendJson(res, 200, { ...out, csrfToken: session.csrfToken }, { 'Set-Cookie': cookieHeader });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/cloud-sync/google/auth-url') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      try {
+        const out = startGoogleOAuth({ host: HOST, port: PORT });
+        return sendJson(res, 200, out);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'GET' && pathname === '/api/cloud-sync/google/callback') {
+      const code = url.searchParams.get('code') || '';
+      const state = url.searchParams.get('state') || '';
+      const oauthErr = url.searchParams.get('error') || '';
+      const result = await completeGoogleOAuth({ code, state, error: oauthErr });
+      const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const title = result.ok ? 'Google Drive Connected' : 'Google Sign-In Failed';
+      const msg = result.ok
+        ? `Connected to ${esc(result.account_email || 'your Google Account')}. You can return to Simple HR now.`
+        : esc(result.error || 'Authentication failed.');
+      const payloadJson = JSON.stringify({ type: 'simplehr_google_oauth', ok: Boolean(result.ok), email: result.account_email || '', error: result.error || '' }).replace(/</g, '\\u003c');
+      const html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>${title} — Simple HR</title>`
+        + `<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px}`
+        + `.card{background:#1e293b;border:1px solid #334155;border-radius:14px;max-width:460px;padding:28px;text-align:center;box-shadow:0 20px 45px rgba(0,0,0,.35)}`
+        + `h1{margin:0 0 10px;font-size:20px}p{color:#cbd5e1;font-size:14px;line-height:1.5;margin:0 0 20px}`
+        + `a{display:inline-block;padding:10px 18px;border-radius:8px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600;font-size:14px}</style></head>`
+        + `<body><div class="card"><h1>${title}</h1><p>${msg}</p><a href="/">Return to Simple HR</a></div>`
+        + `<script>try{if(window.opener){window.opener.postMessage(${payloadJson},window.location.origin);setTimeout(function(){window.close();},1200);}}catch(e){console.warn(e);}</script></body></html>`;
+      res.writeHead(result.ok ? 200 : 400, applySecurityHeaders({
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store'
+      }));
+      return res.end(html);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/cloud-sync/google/inspect') {
+      const sess = requireAuth(req, res, 'manage_backups');
+      if (!sess) return;
+      try {
+        const out = await inspectGoogleDriveRemote();
+        return sendJson(res, 200, out);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/cloud-sync/google/push') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      try {
+        const out = await pushToGoogleDrive({
+          passphrase: body.passphrase,
+          actor: sess.user.username,
+          force: Boolean(body.force)
+        });
+        return sendJson(res, out.conflict ? 409 : 200, out);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/cloud-sync/google/pull') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      try {
+        const out = await pullFromGoogleDrive({
+          passphrase: body.passphrase,
+          actor: sess.user.username,
+          force: Boolean(body.force)
+        });
+        if (out.conflict) return sendJson(res, 409, out);
+        const activeUser = findUser(sess.user.username) || sess.user;
+        const { session, cookieHeader } = createSession(activeUser);
+        return sendJson(res, 200, { ...out, csrfToken: session.csrfToken }, { 'Set-Cookie': cookieHeader });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/cloud-sync/google/disconnect') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const config = disconnectGoogleDrive({ clearCredentials: Boolean(body.clear_credentials) });
+      appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'google_drive_disconnected', entity_type: 'cloud_sync' });
+      return sendJson(res, 200, { ok: true, config });
     }
 
     // 13. Guard against path traversal & unknown /api/* routes

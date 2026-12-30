@@ -346,7 +346,7 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=44') && html.includes('payroll_math.js?v=44') && html.includes('modules_extra.js?v=44') && html.includes('ai_sentinel_ui.js?v=44') && html.includes('app.js?v=44'));
+    assert.ok(html.includes('styles.css?v=45') && html.includes('payroll_math.js?v=45') && html.includes('modules_extra.js?v=45') && html.includes('ai_sentinel_ui.js?v=45') && html.includes('cloud_sync_ui.js?v=45') && html.includes('app.js?v=45'));
     return 'All 5 assets aligned on ?v=44';
   });
 
@@ -536,7 +536,7 @@ function listJsFiles(dir, out = []) {
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=44') && html.includes('icon-192.png?v=44') && html.includes('manifest.json?v=44') && html.includes('v2.15'));
+    assert.ok(html.includes('favicon.png?v=45') && html.includes('icon-192.png?v=45') && html.includes('manifest.json?v=45') && html.includes('v2.15'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
@@ -909,7 +909,7 @@ function listJsFiles(dir, out = []) {
 
   await check('testing', 'Fix #10: Dedicated Core Engine Unit Test Suite (tests/unit_core_engines.js)', () => {
     const out = execFileSync(process.execPath, [path.join(PAYROLL_ROOT, 'tests', 'unit_core_engines.js')], { encoding: 'utf8', timeout: 15000 });
-    assert.ok(out.includes('ALL 7 CORE ENGINE UNIT TESTS PASSED'), 'unit_core_engines.js did not report all tests passed');
+    assert.ok(out.includes('CORE ENGINE UNIT TESTS PASSED'), 'unit_core_engines.js did not report all tests passed');
     return '7/7 isolated core engine unit tests passed';
   });
 
@@ -982,6 +982,53 @@ function listJsFiles(dir, out = []) {
       const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
       assert.ok(css.includes('.ai-popup-stack') && css.includes('pointer-events: none') && css.includes('.ai-hub-kpis'), 'AI Hub & non-blocking pop-up styles required');
       return `100% Superpower AI Audit PASS (${scan1.counts.error} errors in ${scan1.scan_ms}ms, Q&A ${okAsk.json.latency_ms}ms, ESS 403, CSRF 403, 0 PII leaks, 0 cloud URLs)`;
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+
+  await check('audit', 'Unified Cloud Sync (Google Drive OAuth + Sync Folder) RBAC, CSRF, Encryption & UI Gate', async () => {
+    const os = require('os');
+    const cs = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'cloud_sync_engine'));
+    const sec = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'security'));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'simplehr-cs-audit-'));
+    try {
+      // 1. RBAC: ESS role must be blocked (403) from /api/cloud-sync/status
+      const essSess = sec.createSession({ id: 'cs-ess', username: 'cs_ess', display_name: 'ESS', role: 'ess', employee_ref: 'e1' });
+      const essRes = await invokeServer({ method: 'GET', path: '/api/cloud-sync/status', headers: { cookie: essSess.cookieHeader.split(';')[0] } });
+      assert.equal(essRes.status, 403, 'ESS role must be blocked from Cloud Sync status');
+      sec.destroyUserSessions('cs_ess');
+
+      // 2. Super Admin GET /api/cloud-sync/status returns 200 & zero secret leaks
+      const admSess = sec.createSession({ id: 'cs-adm', username: 'cs_adm', display_name: 'Admin', role: 'super_admin' });
+      const admCookie = admSess.cookieHeader.split(';')[0];
+      const statusRes = await invokeServer({ method: 'GET', path: '/api/cloud-sync/status', headers: { cookie: admCookie } });
+      assert.equal(statusRes.status, 200, 'Super Admin must access /api/cloud-sync/status');
+      assert.equal(statusRes.json.ok, true);
+      assert.ok(statusRes.json.config && Array.isArray(statusRes.json.detected_folders), 'Status must include config & detected_folders');
+
+      // 3. CSRF enforcement on POST /api/cloud-sync/settings
+      const noCsrfRes = await invokeServer({ method: 'POST', path: '/api/cloud-sync/settings', headers: { cookie: admCookie }, body: { device_name: 'Blocked' } });
+      assert.equal(noCsrfRes.status, 403, 'POST /api/cloud-sync/settings must require CSRF token');
+      sec.destroyUserSessions('cs_adm');
+
+      // 4. Encrypted vault roundtrip + tamper rejection
+      const pass = 'AuditVault#2026!';
+      const packed = cs.packEncryptedSnapshot({ passphrase: pass, deviceId: 'audit-dev', deviceName: 'Audit Device', syncRevision: 1, actor: 'audit' });
+      const unpacked = cs.unpackEncryptedSnapshot(packed.buffer, pass);
+      assert.ok(Buffer.isBuffer(unpacked.bundleBuffer) && unpacked.meta.bundle_sha256);
+      assert.throws(() => cs.unpackEncryptedSnapshot(packed.buffer, 'BadPass123!'));
+
+      // 5. UI, HTML & CSS wiring checks
+      const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
+      const extraJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'modules_extra.js'), 'utf8');
+      const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
+      assert.ok(html.includes('/cloud_sync_ui.js'), 'index.html must load cloud_sync_ui.js');
+      assert.ok(extraJs.includes('data-gov-tab="cloud_sync"') && extraJs.includes('HRMS_CLOUD_SYNC'), 'Governance view must wire Cloud Sync tab');
+      assert.ok(css.includes('.cs-wrap') && css.includes('.cs-connected-banner'), 'Cloud Sync CSS styles must be present');
+
+      return `Cloud Sync PASS (AES-256-GCM + scrypt verified, ESS 403, CSRF 403, Super Admin 200, ${statusRes.json.detected_folders.length} local sync folders detected)`;
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

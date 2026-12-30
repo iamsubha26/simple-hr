@@ -18,7 +18,7 @@ window.HRMS_V2 = (() => {
     alerts: [],
     compTab: 'exports', // exports | tds | fnf | gl
     opsTab: 'biometric', // biometric | biometric_live | arrears | reconcile
-    govTab: 'audit', // audit | backups | users | isolation
+    govTab: 'audit', // audit | backups | cloud_sync | users | isolation
     cmpTab: 'org', // org | profile | transfer
     selectedOrgCompanyId: null,
     exportSummary: null,
@@ -225,6 +225,7 @@ window.HRMS_V2 = (() => {
       { label: 'Biometric & Operations Hub', sub: 'Excel Auto-Arrange, Live Biometric, Arrears/Loans, Bank UTR Matcher', act: () => jumpView('operations') },
       { label: 'Company, Branches & Unified Data Transfer', sub: 'Company profile, logo, branches & 1-file full data Export/Import', act: () => jumpView('company') },
       { label: 'Security, Audit & Backups', sub: 'Append-only Audit Log, RBAC Users & pg_dump Backups', act: () => jumpView('qa') },
+      { label: 'Cloud Sync (Google Drive & Sync Folder)', sub: 'Direct Google Drive OAuth sync or zero-config encrypted sync folder', act: () => { v2State.govTab = 'cloud_sync'; jumpView('qa'); } },
       { label: 'Toggle Dark / Light Theme', sub: 'Switch Fintech color mode', act: () => document.getElementById('btn-theme-toggle')?.click() }
     ];
     for (const v of views) {
@@ -1638,6 +1639,7 @@ window.HRMS_V2 = (() => {
             <div class="tab-bar">
               <button class="tab-btn ${v2State.govTab === 'audit' ? 'active' : ''}" data-gov-tab="audit">Immutable Audit Log (${v2State.auditLogs.length})</button>
               <button class="tab-btn ${v2State.govTab === 'backups' ? 'active' : ''}" data-gov-tab="backups">Backups &amp; Restore (${v2State.backups.length})</button>
+              <button class="tab-btn ${v2State.govTab === 'cloud_sync' ? 'active' : ''}" data-gov-tab="cloud_sync">Cloud Sync (Google Drive)</button>
               <button class="tab-btn ${v2State.govTab === 'users' ? 'active' : ''}" data-gov-tab="users">5-Role RBAC Users</button>
               <button class="tab-btn ${v2State.govTab === 'isolation' ? 'active' : ''}" data-gov-tab="isolation">Zero Internal Drive Proof</button>
             </div>
@@ -1693,7 +1695,9 @@ window.HRMS_V2 = (() => {
               </table>
             </div>
           </div>
-        ` : v2State.govTab === 'users' ? `
+        ` : v2State.govTab === 'cloud_sync' ? (
+          window.HRMS_CLOUD_SYNC?.renderTab() || '<div class="card" style="margin-top:14px">Loading Cloud Sync…</div>'
+        ) : v2State.govTab === 'users' ? `
           <div class="card" style="margin-top:14px">
             <h2>Local 5-Role RBAC Accounts (scrypt Hashed)</h2>
             <p class="sub">Passwords are stored with salted <code>scrypt</code> hashes in <code>data/users_auth.json</code> (mode 0600).</p>
@@ -1768,16 +1772,15 @@ window.HRMS_V2 = (() => {
         }
         if (ai.data.ok) v2State.aiStatus = ai.data;
       } else if (view === 'qa') {
-        const [a, b] = await Promise.all([
+        const [a, b, u] = await Promise.all([
           apiFetch('/api/audit?limit=120'),
-          v2State.user?.role === 'super_admin' ? apiFetch('/api/backups') : Promise.resolve({ data: { ok: false } })
+          v2State.user?.role === 'super_admin' ? apiFetch('/api/backups') : Promise.resolve({ data: { ok: false } }),
+          v2State.user?.role === 'super_admin' ? apiFetch('/api/users') : Promise.resolve({ data: { ok: false } }),
+          v2State.user?.role === 'super_admin' ? window.HRMS_CLOUD_SYNC?.loadStatus(true) : Promise.resolve()
         ]);
         if (a.data.ok) v2State.auditLogs = a.data.logs || [];
         if (b.data.ok) v2State.backups = b.data.backups || [];
-        if (v2State.user?.role === 'super_admin') {
-          const u = await apiFetch('/api/users');
-          if (u.data.ok) v2State.users = u.data.users || [];
-        }
+        if (u.data.ok) v2State.users = u.data.users || [];
       } else if (view === 'reports') {
         await loadReportsCatalogAndPreview();
       }
@@ -1791,6 +1794,7 @@ window.HRMS_V2 = (() => {
   function bindExtraEvents() {
     bindCompanyEvents();
     bindReportsEvents();
+    window.HRMS_CLOUD_SYNC?.bindEvents();
     document.querySelectorAll('[data-comp-tab]').forEach((b) => {
       b.onclick = () => { v2State.compTab = b.dataset.compTab; window.render(); };
     });
@@ -1802,7 +1806,13 @@ window.HRMS_V2 = (() => {
       };
     });
     document.querySelectorAll('[data-gov-tab]').forEach((b) => {
-      b.onclick = () => { v2State.govTab = b.dataset.govTab; window.render(); };
+      b.onclick = async () => {
+        v2State.govTab = b.dataset.govTab;
+        if (v2State.govTab === 'cloud_sync' && v2State.user?.role === 'super_admin') {
+          await window.HRMS_CLOUD_SYNC?.loadStatus(true);
+        }
+        window.render();
+      };
     });
     const compM = document.getElementById('comp-month');
     if (compM) compM.onchange = async (e) => { await window.setGlobalActiveMonth?.(e.target.value); };
