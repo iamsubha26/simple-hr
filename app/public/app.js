@@ -499,6 +499,7 @@ async function setGlobalActiveMonth(ym, opts = {}) {
       await window.HRMS_V2.onGlobalPeriodChanged(state.selectedMonth);
     }
     if (!opts.silent) render();
+    window.AI_SENTINEL?.scan?.({ triggerPopups: true, recordLearning: false, month: state.selectedMonth });
     if (!opts.quiet) {
       const exists = Boolean(state.store?.payroll_months?.[state.selectedMonth]);
       showToast(`Active Period: ${monthLabel(state.selectedMonth)}${exists ? '' : ' (Not initialized yet)'}`);
@@ -5190,11 +5191,13 @@ async function loadAuthenticatedStore() {
     await window.HRMS_V2.loadViewData(state.view);
   }
   render();
+  window.AI_SENTINEL?.start?.();
   } finally {
     window.UI_LOADER?.done();
   }
 }
 window.HRMS_LOAD_STORE = loadAuthenticatedStore;
+window.HRMS_ACTIVE_MONTH = () => state.selectedMonth;
 
 // ---------- Accessible In-App Dialogs (replaces native confirm/prompt) & Delegated Drawer Close ----------
 (function installUiDialogsAndDelegation() {

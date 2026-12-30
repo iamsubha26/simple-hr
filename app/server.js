@@ -57,6 +57,7 @@ const {
 } = require('./lib/employee_bulk_engine');
 
 const { detectLocalAiProviders, fixEmployeeRowsWithLocalAi } = require('./lib/local_ai_fixer');
+const { runSentinelScan, recordSentinelFeedback, loadBrain, summarizeBrain } = require('./lib/ai_sentinel_engine');
 const {
   ensureCompaniesModel, getActiveCompany, getAllCompanyStats, createCompany, updateCompany,
   activateCompany, deleteCompany, addBranch, updateBranch, deleteBranch
@@ -829,6 +830,38 @@ const server = http.createServer(async (req, res) => {
       if (!sess) return;
       const status = await detectLocalAiProviders();
       return sendJson(res, 200, status);
+    }
+
+    // 10b-2. Lightweight On-Device AI Sentinel — Real-Time Error Scanner, Insights & Self-Learning Brain
+    if (req.method === 'GET' && pathname === '/api/ai/sentinel/scan') {
+      const sess = requireAuth(req, res);
+      if (!sess) return;
+      const store = readRawStore();
+      const activeMonth = url.searchParams.get('month') || '';
+      const recordLearning = url.searchParams.get('record') !== '0';
+      const result = runSentinelScan(store, { activeMonth, recordLearning });
+      return sendJson(res, 200, result);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/ai/sentinel/feedback') {
+      const sess = requireAuth(req, res, null, true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const fb = recordSentinelFeedback({
+        id: body.id || '',
+        code: body.code || '',
+        action: body.action || 'read',
+        reason: body.reason || '',
+        ids: Array.isArray(body.ids) ? body.ids : []
+      });
+      return sendJson(res, 200, fb);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/ai/sentinel/brain') {
+      const sess = requireAuth(req, res);
+      if (!sess) return;
+      const brain = loadBrain();
+      return sendJson(res, 200, { ok: true, brain_summary: summarizeBrain(brain), rule_stats: brain.rule_stats });
     }
 
     // 10c. Secure Biometric Device Registry, LAN Auto-Discovery, Pending Quarantine & Live On-Time Board

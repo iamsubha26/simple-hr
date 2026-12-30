@@ -7,11 +7,11 @@
   <meta name="copyright" content="Copyright © 2026 Subhabrata Maity. All rights reserved." />
   <meta name="description" content="Simple HR — Open-source, zero-config HRMS &amp; Payroll software for Windows 11, macOS, and Linux. 2026 Indian statutory compliance (EPFO ECR, ESIC, P.Tax, TDS), Reverse CTC, Secureye/EBKN M61 biometric attendance, and single portable data folder." />
   <meta name="theme-color" content="#1e3a8a" />
-  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=42" />
-  <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png?v=42" />
-  <link rel="manifest" href="/manifest.json?v=42" />
+  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=43" />
+  <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png?v=43" />
+  <link rel="manifest" href="/manifest.json?v=43" />
   <title>Simple HR v2.15 — Payroll &amp; HRMS Command Desk</title>
-  <link rel="stylesheet" href="/styles.css?v=42" />
+  <link rel="stylesheet" href="/styles.css?v=43" />
 </head>
 <body>
   <!-- Global Top-Edge Slim Progress Loader -->
@@ -21,7 +21,7 @@
   <div id="auth-gate" class="auth-gate" style="display:none" role="dialog" aria-modal="true" aria-labelledby="auth-title">
     <div class="auth-card">
       <div class="auth-brand">
-        <div class="brand-mark brand-mark-icon"><img id="auth-logo-img" src="/favicon.png?v=42" alt="Simple HR" class="brand-mark-img" /></div>
+        <div class="brand-mark brand-mark-icon"><img id="auth-logo-img" src="/favicon.png?v=43" alt="Simple HR" class="brand-mark-img" /></div>
         <div>
           <h1 id="auth-title" style="margin:0;font-size:18px;font-weight:800">Simple HR</h1>
           <div id="auth-company-sub" style="font-size:12px;color:var(--muted)">Portable ACID · 2026 India Compliance · Cross-Platform</div>
@@ -134,6 +134,14 @@
           </button>
         </div>
         <div class="topbar-right">
+          <div class="ai-sentinel-wrap" id="ai-sentinel-wrap">
+            <button type="button" class="btn btn-sm ai-bell-btn" id="ai-sentinel-bell-btn" aria-haspopup="true" aria-expanded="false" title="On-Device AI Sentinel &amp; Live Notifications">
+              <span id="ai-sentinel-pulse" class="ai-bell-pulse pulse-ok" aria-hidden="true"></span>
+              <span>AI Sentinel</span>
+              <span id="ai-sentinel-badge" class="ai-bell-badge ai-badge-ok" style="display:none">0</span>
+            </button>
+            <div id="ai-sentinel-panel" class="ai-sentinel-panel" role="region" aria-label="AI Sentinel Notifications"></div>
+          </div>
           <button class="btn btn-sm" id="btn-theme-toggle" title="Toggle Dark / Light Fintech Theme">☾ Dark</button>
           <span id="autosave-pill" class="badge badge-pass"><span class="pulse-dot"></span>All changes saved</span>
           <details class="sys-status-menu">
@@ -187,11 +195,15 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <!-- Non-Blocking Floating AI Sentinel Pop-Up Stack -->
+  <div id="ai-sentinel-popups" class="ai-popup-stack" aria-live="polite" aria-label="AI Sentinel Alerts"></div>
+
   <!-- Dedicated A4 Print Container (shown only during window.print()) -->
   <div id="print-payslip-root" aria-hidden="true"></div>
 
-  <script src="/payroll_math.js?v=42"></script>
-  <script src="/modules_extra.js?v=42"></script>
-  <script src="/app.js?v=42"></script>
+  <script src="/payroll_math.js?v=43"></script>
+  <script src="/modules_extra.js?v=43"></script>
+  <script src="/ai_sentinel_ui.js?v=43"></script>
+  <script src="/app.js?v=43"></script>
 </body>
 </html>

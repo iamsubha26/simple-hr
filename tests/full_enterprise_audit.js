@@ -346,8 +346,8 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=42') && html.includes('payroll_math.js?v=42') && html.includes('modules_extra.js?v=42') && html.includes('app.js?v=42'));
-    return 'All 4 assets aligned on ?v=42';
+    assert.ok(html.includes('styles.css?v=43') && html.includes('payroll_math.js?v=43') && html.includes('modules_extra.js?v=43') && html.includes('ai_sentinel_ui.js?v=43') && html.includes('app.js?v=43'));
+    return 'All 5 assets aligned on ?v=43';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
@@ -536,7 +536,7 @@ function listJsFiles(dir, out = []) {
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=42') && html.includes('icon-192.png?v=42') && html.includes('manifest.json?v=42') && html.includes('v2.15'));
+    assert.ok(html.includes('favicon.png?v=43') && html.includes('icon-192.png?v=43') && html.includes('manifest.json?v=43') && html.includes('v2.15'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
@@ -911,6 +911,51 @@ function listJsFiles(dir, out = []) {
     const out = execFileSync(process.execPath, [path.join(PAYROLL_ROOT, 'tests', 'unit_core_engines.js')], { encoding: 'utf8', timeout: 15000 });
     assert.ok(out.includes('ALL 7 CORE ENGINE UNIT TESTS PASSED'), 'unit_core_engines.js did not report all tests passed');
     return '7/7 isolated core engine unit tests passed';
+  });
+
+  await check('testing', 'On-Device AI Sentinel Engine, Self-Learning Brain, Header Notification Center & Non-Blocking Pop-Ups', () => {
+    const os = require('node:os');
+    const sentinel = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'ai_sentinel_engine'));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'simplehr-ai-'));
+    try {
+      const brainFile = path.join(tmpDir, 'brain.json');
+      const syntheticStore = {
+        meta: { active_company_id: 'cmp-1', schema_version: 3 },
+        employees: [
+          { id: 'e1', code: 'E001', name: 'Asha', status: 'active', pf_enabled: true, esi_enabled: false, ptax_enabled: true, bank_account: '1234567890', ifsc: 'SBIN0001234' },
+          { id: 'e2', code: 'E002', name: 'Bikram', status: 'active', pf_enabled: true, esi_enabled: false, ptax_enabled: true, bank_account: '1234567890', ifsc: 'SBIN0001234' }
+        ],
+        payroll_months: {
+          '2026-12': {
+            month: '2026-12', status: 'draft', calendar_days: 31, target_days: 27,
+            records: [
+              { employee_id: 'e1', base_gross: 20000, gross_on_attendance: 20000, pf_deduction: 0, esi_deduction: 0, ptax_deduction: 0, net_pay: -500, in_hand_bank: -500 }
+            ]
+          }
+        }
+      };
+      const scan1 = sentinel.runSentinelScan(syntheticStore, { activeMonth: '2026-12', recordLearning: true, brainPath: brainFile });
+      assert.equal(scan1.ok, true);
+      assert.ok(scan1.counts.error >= 2, 'AI Sentinel must catch negative pay, math drift & duplicate bank');
+      assert.ok(scan1.insights.length >= 1, 'AI Sentinel must produce real-time insights');
+      assert.ok(scan1.scan_ms < 500, `AI scan should be ultra-fast (<500ms), got ${scan1.scan_ms}ms`);
+
+      const firstErr = scan1.findings.find((f) => f.severity === 'error');
+      const fb = sentinel.recordSentinelFeedback({ id: firstErr.id, code: firstErr.code, action: 'dismiss' }, brainFile);
+      assert.equal(fb.ok, true);
+      assert.equal(fb.brain_summary.feedback_count, 1, 'AI brain must learn from user feedback');
+
+      const scan2 = sentinel.runSentinelScan(syntheticStore, { activeMonth: '2026-12', recordLearning: false, brainPath: brainFile });
+      assert.ok(!scan2.findings.some((f) => f.id === firstErr.id), 'Dismissed finding must stay suppressed');
+
+      const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
+      assert.ok(html.includes('id="ai-sentinel-bell-btn"') && html.includes('id="ai-sentinel-popups"'), 'Header bell & non-blocking pop-up container required');
+      const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
+      assert.ok(css.includes('.ai-popup-stack') && css.includes('pointer-events: none'), 'Pop-up stack must be non-blocking');
+      return `Detected ${scan1.counts.error} errors in ${scan1.scan_ms}ms, self-learning feedback & non-blocking UI verified`;
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   // Compute Weighted Release Score
