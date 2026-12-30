@@ -309,7 +309,9 @@ window.HRMS_V2 = (() => {
           v2State.bulkModel = online.models[0];
         }
       }
-    } catch (_) {}
+    } catch (aiErr) {
+      console.warn('[SimpleHR] Local AI status check failed:', aiErr.message);
+    }
   }
 
   async function openEmployeeBulkHub() {
@@ -917,7 +919,9 @@ window.HRMS_V2 = (() => {
     try {
       const r = await apiFetch(`/api/payroll/checklist/${ym}`);
       if (r.data.ok) chk = r.data;
-    } catch (_) {}
+    } catch (chkErr) {
+      console.warn('[SimpleHR] Payroll checklist fetch warning:', chkErr.message);
+    }
 
     const st = mobj.status || 'draft';
     const nextAction = st === 'draft' ? 'reviewed' : (st === 'reviewed' ? 'approved' : (st === 'approved' ? 'locked' : (st === 'locked' ? 'paid' : null)));
@@ -986,7 +990,13 @@ window.HRMS_V2 = (() => {
     const reopenBtn = document.getElementById('btn-wiz-reopen');
     if (reopenBtn) {
       reopenBtn.onclick = async () => {
-        const reason = prompt('Mandatory audit reason to reopen this LOCKED/PAID month:');
+        const reason = await window.uiPrompt('Mandatory audit reason to reopen this LOCKED/PAID month:', {
+          title: 'Reopen Locked Payroll Month',
+          placeholder: 'Enter audit reason (min 3 chars)',
+          confirmText: 'Reopen Month',
+          danger: true,
+          minLength: 3
+        });
         if (!reason) return;
         const res = await apiFetch(`/api/payroll/transition/${ym}`, { method: 'POST', body: { status: 'draft', reason } });
         if (!res.data.ok) return showToast(res.data.error);
@@ -1771,7 +1781,9 @@ window.HRMS_V2 = (() => {
       } else if (view === 'reports') {
         await loadReportsCatalogAndPreview();
       }
-    } catch (_) {} finally {
+    } catch (loadErr) {
+      console.warn('[SimpleHR] View data load warning:', loadErr.message);
+    } finally {
       window.UI_LOADER?.done();
     }
   }
@@ -1916,7 +1928,12 @@ window.HRMS_V2 = (() => {
     document.querySelectorAll('[data-approve-pending]').forEach((btn) => {
       btn.onclick = async () => {
         const sn = btn.dataset.approvePending;
-        const name = prompt(`Enter permanent name for device ${sn}:`, `Secureye ${sn}`);
+        const name = await window.uiPrompt(`Enter permanent name for device ${sn}:`, {
+          title: 'Approve Biometric Device',
+          defaultValue: `Secureye ${sn}`,
+          confirmText: 'Approve Device',
+          minLength: 2
+        });
         if (!name) return;
         const r = await apiFetch(`/api/biometric/pending/${encodeURIComponent(sn)}/approve`, { method: 'POST', body: { name } });
         if (!r.data.ok) return showToast(r.data.error || 'Approve failed');
@@ -2049,7 +2066,7 @@ window.HRMS_V2 = (() => {
 
     document.querySelectorAll('[data-rotate-biodev]').forEach((btn) => {
       btn.onclick = async () => {
-        if (!confirm('Rotate secret key for this device? Old key will stop working immediately.')) return;
+        if (!(await window.uiConfirm('Rotate secret key for this device? Old key will stop working immediately.', { title: 'Rotate Device Key', confirmText: 'Rotate Key', danger: true }))) return;
         const r = await apiFetch(`/api/biometric/devices/${encodeURIComponent(btn.dataset.rotateBiodev)}/rotate-token`, { method: 'POST', body: {} });
         if (!r.data.ok) return showToast(r.data.error);
         v2State.newDeviceToken = { device_id: r.data.device.id, plain_token: r.data.plain_token };
@@ -2061,7 +2078,7 @@ window.HRMS_V2 = (() => {
 
     document.querySelectorAll('[data-del-biodev]').forEach((btn) => {
       btn.onclick = async () => {
-        if (!confirm(`Revoke biometric device ${btn.dataset.delBiodev}?`)) return;
+        if (!(await window.uiConfirm(`Revoke biometric device ${btn.dataset.delBiodev}?`, { title: 'Revoke Biometric Device', confirmText: 'Revoke', danger: true }))) return;
         const r = await apiFetch(`/api/biometric/devices/${encodeURIComponent(btn.dataset.delBiodev)}`, { method: 'DELETE' });
         if (!r.data.ok) return showToast(r.data.error);
         showToast('Device revoked');
@@ -2170,7 +2187,7 @@ window.HRMS_V2 = (() => {
     }
     document.querySelectorAll('[data-restore-snap]').forEach((b) => {
       b.onclick = async () => {
-        if (!confirm(`Restore snapshot ${b.dataset.restoreSnap}? A safety snapshot will be taken first.`)) return;
+        if (!(await window.uiConfirm(`Restore snapshot ${b.dataset.restoreSnap}? A safety snapshot will be taken first.`, { title: 'Restore Backup Snapshot', confirmText: 'Restore Snapshot', danger: true }))) return;
         const r = await apiFetch('/api/backups/restore', { method: 'POST', body: { filename: b.dataset.restoreSnap } });
         if (r.data.ok) {
           showToast(`Restored ${b.dataset.restoreSnap}`);
@@ -2181,8 +2198,14 @@ window.HRMS_V2 = (() => {
     });
     document.querySelectorAll('[data-chg-pass]').forEach((b) => {
       b.onclick = async () => {
-        const np = prompt(`Enter new password (min 6 chars) for ${b.dataset.chgPass}:`);
-        if (!np || np.length < 6) return showToast('Password must be at least 6 characters');
+        const np = await window.uiPrompt(`Enter new password (min 6 chars) for ${b.dataset.chgPass}:`, {
+          title: 'Change User Password',
+          inputType: 'password',
+          placeholder: 'Minimum 6 characters',
+          confirmText: 'Update Password',
+          minLength: 6
+        });
+        if (!np || np.length < 6) return;
         const r = await apiFetch('/api/users/password', { method: 'POST', body: { username: b.dataset.chgPass, password: np } });
         if (r.data.ok) showToast(`Password updated for ${b.dataset.chgPass}`);
         else showToast(r.data.error);
@@ -2820,10 +2843,12 @@ window.HRMS_V2 = (() => {
       if (authTitle && d.setup_completed && d.company_name) authTitle.textContent = d.company_name;
       if (authSub) {
         authSub.textContent = d.setup_completed
-          ? (d.tagline || 'Simple HR v2.14 · Portable ACID · 2026 India Compliance')
-          : 'Simple HR v2.14 · Sign in to set up your company';
+          ? (d.tagline || 'Simple HR v2.15 · Portable ACID · 2026 India Compliance')
+          : 'Simple HR v2.15 · Sign in to set up your company';
       }
-    } catch (_) {}
+    } catch (brandErr) {
+      console.warn('[SimpleHR] Public branding fetch warning:', brandErr.message);
+    }
   }
 
   async function switchActiveCompany(companyId) {
@@ -3421,7 +3446,7 @@ window.HRMS_V2 = (() => {
         </div>
         <div class="field"><label>Address</label><input id="dcmp-address" placeholder="Registered Office Address" /></div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">
-          <button type="button" class="btn btn-sm" onclick="window.closeDrawer()">Cancel</button>
+          <button type="button" class="btn btn-sm" data-close-drawer="1">Cancel</button>
           <button type="submit" class="btn btn-primary btn-sm">Create Company</button>
         </div>
       </form>
@@ -3491,7 +3516,7 @@ window.HRMS_V2 = (() => {
           <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px"><input id="dbr-cap-en" type="checkbox" ${b.cap_enabled !== false ? 'checked' : ''} /> Enforce Extra Work Cap</label>
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">
-          <button type="button" class="btn btn-sm" onclick="window.closeDrawer()">Cancel</button>
+          <button type="button" class="btn btn-sm" data-close-drawer="1">Cancel</button>
           <button type="submit" class="btn btn-primary btn-sm">${isEdit ? 'Save Branch' : 'Add Branch'}</button>
         </div>
       </form>
@@ -3631,7 +3656,7 @@ window.HRMS_V2 = (() => {
     document.querySelectorAll('[data-br-del]').forEach((btn) => {
       btn.onclick = async () => {
         if (!selected) return;
-        if (!window.confirm(`Delete branch "${btn.dataset.brName}" from ${selected.name}?`)) return;
+        if (!(await window.uiConfirm(`Delete branch "${btn.dataset.brName}" from ${selected.name}?`, { title: 'Delete Branch', confirmText: 'Delete Branch', danger: true }))) return;
         const r = await apiFetch(`/api/companies/${encodeURIComponent(selected.id)}/branches/${encodeURIComponent(btn.dataset.brDel)}`, { method: 'DELETE' });
         if (!r.ok || !r.data.ok) { showToast(r.data.error || 'Could not delete branch'); return; }
         showToast(`Deleted branch ${btn.dataset.brName}`);
@@ -3649,7 +3674,7 @@ window.HRMS_V2 = (() => {
     document.querySelectorAll('[data-cmp-delete]').forEach((btn) => {
       btn.onclick = async (e) => {
         e.stopPropagation();
-        if (!window.confirm(`Delete company "${btn.dataset.cmpName}" and its isolated workspace?`)) return;
+        if (!(await window.uiConfirm(`Delete company "${btn.dataset.cmpName}" and its isolated workspace?`, { title: 'Delete Company Workspace', confirmText: 'Delete Company', danger: true }))) return;
         const delId = btn.dataset.cmpDelete;
         const r = await apiFetch(`/api/companies/${encodeURIComponent(delId)}`, { method: 'DELETE' });
         if (!r.ok || !r.data.ok) { showToast(r.data.error || 'Delete failed'); return; }
@@ -3683,7 +3708,9 @@ window.HRMS_V2 = (() => {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') return parsed;
       }
-    } catch (_) {}
+    } catch (colErr) {
+      console.warn('[SimpleHR] Unable to read saved report columns:', colErr.message);
+    }
     return {};
   }
 
@@ -3693,7 +3720,9 @@ window.HRMS_V2 = (() => {
       const all = loadSavedRepColumns();
       all[reportId] = [...cols];
       localStorage.setItem(REP_STORAGE_KEY, JSON.stringify(all));
-    } catch (_) {}
+    } catch (colErr) {
+      console.warn('[SimpleHR] Unable to persist report columns:', colErr.message);
+    }
   }
 
   function getActiveReportDef() {

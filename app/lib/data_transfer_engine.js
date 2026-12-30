@@ -42,7 +42,13 @@ function writeFileAtomic(targetPath, contentBuf, mode) {
   fs.writeFileSync(tmpPath, contentBuf, opts);
   fs.renameSync(tmpPath, targetPath);
   if (mode && process.platform !== 'win32') {
-    try { fs.chmodSync(targetPath, mode); } catch (_) {}
+    try {
+      fs.chmodSync(targetPath, mode);
+    } catch (chmodErr) {
+      if (chmodErr?.code !== 'EPERM' && chmodErr?.code !== 'ENOTSUP') {
+        console.warn('[SimpleHR:transfer] chmod failed:', chmodErr?.message || chmodErr);
+      }
+    }
   }
 }
 
@@ -263,7 +269,9 @@ function importUnifiedBundle(rawBuf, options = {}) {
     try {
       const snap = createBackupSnapshot('pre_unified_import');
       preImportBackup = snap?.filename || snap?.file || 'created';
-    } catch (_) {}
+    } catch (backupErr) {
+      console.warn('[SimpleHR:transfer] Pre-import backup snapshot warning:', backupErr?.message || backupErr);
+    }
   }
 
   storeObj.meta = storeObj.meta || {};
@@ -287,7 +295,9 @@ function importUnifiedBundle(rawBuf, options = {}) {
         entity: inspected.company_name,
         details: `Imported ${inspected.format}: ${inspected.companies_count} company, ${inspected.branches_count} branch(es), ${inspected.employees_count} employee(s), ${inspected.payroll_months_count} payroll month(s)`
       });
-    } catch (_) {}
+    } catch (auditErr) {
+      console.warn('[SimpleHR:transfer] Post-import audit warning:', auditErr?.message || auditErr);
+    }
   }
 
   const publicSummary = { ...inspected };

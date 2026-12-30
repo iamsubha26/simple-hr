@@ -161,7 +161,7 @@ function runPgSql(sql) {
   } catch (err) {
     return { ok: false, error: err.stderr ? err.stderr.toString() : err.message };
   } finally {
-    try { fs.unlinkSync(tmpSql); } catch (_) {}
+    try { fs.unlinkSync(tmpSql); } catch (unlinkErr) { if (unlinkErr.code !== 'ENOENT') console.warn('[DB] Failed to clean temp SQL file:', unlinkErr.message); }
   }
 }
 
@@ -174,9 +174,9 @@ function atomicWriteFile(targetPath, content) {
     // Windows fallback when antivirus/indexer briefly locks destination file
     if (IS_WIN && (err.code === 'EPERM' || err.code === 'EBUSY')) {
       fs.copyFileSync(tmpPath, targetPath);
-      try { fs.unlinkSync(tmpPath); } catch (_) {}
+      try { fs.unlinkSync(tmpPath); } catch (unlinkErr) { if (unlinkErr.code !== 'ENOENT') console.warn('[DB] Failed to clean Windows temp mirror:', unlinkErr.message); }
     } else {
-      try { fs.unlinkSync(tmpPath); } catch (_) {}
+      try { fs.unlinkSync(tmpPath); } catch (unlinkErr) { if (unlinkErr.code !== 'ENOENT') console.warn('[DB] Failed to clean failed temp mirror:', unlinkErr.message); }
       throw err;
     }
   }
@@ -207,7 +207,83 @@ function readRawStore() {
   }
 }
 
+// ---------- Explicit Schema Versioning & Idempotent Migrations ----------
+const CURRENT_SCHEMA_VERSION = 3;
+
+const SCHEMA_MIGRATIONS = [
+  {
+    version: 1,
+    name: 'core_collections_and_defaults',
+    up(store) {
+      store.meta = store.meta || {};
+      store.companies = Array.isArray(store.companies) ? store.companies : [];
+      store.company_workspaces = (store.company_workspaces && typeof store.company_workspaces === 'object') ? store.company_workspaces : {};
+      store.policies = store.policies || {};
+      store.employees = Array.isArray(store.employees) ? store.employees : [];
+      store.payroll_months = store.payroll_months || {};
+      store.increments = Array.isArray(store.increments) ? store.increments : [];
+      store.leaves = Array.isArray(store.leaves) ? store.leaves : [];
+      store.arrears_loans = Array.isArray(store.arrears_loans) ? store.arrears_loans : [];
+      store.fnf_settlements = Array.isArray(store.fnf_settlements) ? store.fnf_settlements : [];
+      store.tax_declarations = store.tax_declarations || {};
+      store.biometric_imports = Array.isArray(store.biometric_imports) ? store.biometric_imports : [];
+      store.biometric_devices = Array.isArray(store.biometric_devices) ? store.biometric_devices : [];
+      store.biometric_pending_devices = Array.isArray(store.biometric_pending_devices) ? store.biometric_pending_devices : [];
+      store.biometric_live_punches = Array.isArray(store.biometric_live_punches) ? store.biometric_live_punches : [];
+      store.qa_qc_gates = Array.isArray(store.qa_qc_gates) ? store.qa_qc_gates : [];
+    }
+  },
+  {
+    version: 2,
+    name: 'normalize_payroll_month_states',
+    up(store) {
+      for (const [ym, m] of Object.entries(store.payroll_months || {})) {
+        if (!PAYROLL_STATES.includes(m.status)) {
+          m.status = m.status === 'verified' ? 'approved' : 'draft';
+        }
+        m.month = m.month || ym;
+      }
+    }
+  },
+  {
+    version: 3,
+    name: 'unified_math_and_schema_audit',
+    up(store) {
+      store.meta = store.meta || {};
+      store.meta.math_engine = 'SimpleHRMath-v1';
+      store.policies = store.policies || {};
+      if (!store.policies.statutory_defaults) {
+        store.policies.statutory_defaults = { epf_rate: 0.12, epf_cap: 15000, esic_ee_rate: 0.0075, esic_er_rate: 0.0325, esic_cap: 21000 };
+      }
+    }
+  }
+];
+
+function migrateStoreSchema(store) {
+  if (!store || typeof store !== 'object') store = {};
+  store.meta = store.meta || {};
+  const currentVer = Number(store.meta.schema_version || 0);
+  if (!Array.isArray(store.meta.migration_history)) {
+    store.meta.migration_history = [];
+  }
+  if (currentVer < CURRENT_SCHEMA_VERSION) {
+    for (const mig of SCHEMA_MIGRATIONS) {
+      if (mig.version > currentVer) {
+        mig.up(store);
+        store.meta.schema_version = mig.version;
+        store.meta.migration_history.push({
+          version: mig.version,
+          name: mig.name,
+          applied_at: new Date().toISOString()
+        });
+      }
+    }
+  }
+  return store;
+}
+
 function ensureStoreDefaults(store) {
+  store = migrateStoreSchema(store);
   store.meta = store.meta || {};
   store.companies = Array.isArray(store.companies) ? store.companies : [];
   store.company_workspaces = (store.company_workspaces && typeof store.company_workspaces === 'object') ? store.company_workspaces : {};
@@ -399,7 +475,9 @@ function saveStoreACID(incomingStore, actor = 'system', role = 'system', { bypas
         fs.unlinkSync(path.join(BACKUP_DIR, oldest));
       }
     }
-  } catch (_) {}
+  } catch (backupErr) {
+    console.warn('[DB] Rolling autosave backup warning:', backupErr.message);
+  }
 
   // 4. Append immutable audit log entry
   appendAudit({
@@ -492,7 +570,9 @@ function appendAudit({ actor = 'system', role = 'system', action, entity_type, e
   };
   try {
     fs.appendFileSync(AUDIT_LOG_PATH, JSON.stringify(entry) + '\n', 'utf8');
-  } catch (_) {}
+  } catch (auditErr) {
+    console.warn('[DB] Failed to append audit log:', auditErr.message);
+  }
 
   const pg = checkPostgres();
   if (pg.connected) {
@@ -514,7 +594,9 @@ function readAuditLogs({ limit = 150, entity_type = '', entity_id = '' } = {}) {
       if (entity_type && row.entity_type !== entity_type) continue;
       if (entity_id && row.entity_id !== entity_id) continue;
       parsed.push(row);
-    } catch (_) {}
+    } catch (parseErr) {
+      console.warn('[DB] Skipped malformed audit log line:', parseErr.message);
+    }
   }
   return parsed;
 }
@@ -591,6 +673,9 @@ module.exports = {
   AUDIT_LOG_PATH,
   PAYROLL_STATES,
   VALID_TRANSITIONS,
+  CURRENT_SCHEMA_VERSION,
+  SCHEMA_MIGRATIONS,
+  migrateStoreSchema,
   checkPostgres,
   readRawStore,
   invalidateStoreCache,

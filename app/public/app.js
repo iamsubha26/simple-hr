@@ -183,30 +183,22 @@ function scheduleAutosave(reason) {
   }, 400);
 }
 
-// ---------- Exact Payroll Calculation Engine (Standard Gross + Reverse CTC Band) ----------
+// ---------- Unified Payroll Calculation Engine (delegates to shared /payroll_math.js) ----------
+function getSharedMath() {
+  if (!window.SimpleHRMath) throw new Error('SimpleHRMath module not loaded');
+  return window.SimpleHRMath;
+}
+
 function roundMoney(v) {
-  const mode = state.store.policies.rounding_mode || 'nearest_rupee';
-  const n = Number(v) || 0;
-  if (mode === 'ceil') return Math.ceil(n);
-  if (mode === 'floor') return Math.floor(n);
-  if (mode === 'exact_paise') return Math.round(n * 100) / 100;
-  return Math.round(n);
+  return getSharedMath().roundMoney(v, state.store?.policies?.rounding_mode || 'nearest_rupee');
 }
 
 function calcPTax(grossEarned) {
-  const slabs = state.store.policies.ptax_slabs || [];
-  for (const s of slabs) {
-    if (grossEarned >= Number(s.min) && grossEarned <= Number(s.max)) {
-      return Number(s.amount) || 0;
-    }
-  }
-  return 0;
+  return getSharedMath().calcPTax(grossEarned, state.store?.policies?.ptax_slabs);
 }
 
 function getBranchRule(branchName) {
-  return (state.store.policies.branches || []).find((b) => b.name === branchName) || {
-    extra_work_cap: 2, cap_enabled: true, sales_time: '09:40', service_time: '09:45'
-  };
+  return getSharedMath().getBranchRule(branchName, state.store?.policies);
 }
 
 function getActiveBranches() {
@@ -217,131 +209,19 @@ function getActiveBranches() {
 }
 
 function getSalaryMode(rec, emp) {
-  return rec?.salary_mode || emp?.salary_mode || state.store.policies.default_salary_mode || 'gross';
+  return getSharedMath().getSalaryMode(rec, emp, state.store?.policies);
 }
 
 function getStatutoryForGross(gross, emp, p) {
-  const basicRatio = Number(p.pf_basic_ratio ?? 0.5);
-  const pfBase = emp?.basic_fixed > 0 ? Number(emp.basic_fixed) : (gross * basicRatio);
-  const esiWages = emp?.esi_wages_fixed > 0 ? Math.min(Number(emp.esi_wages_fixed), gross) : gross;
-
-  const pf_emp = emp?.pf_enabled ? Math.round(pfBase * Number(p.pf_employee_rate ?? 0.12)) : 0;
-  const pf_com = emp?.pf_enabled ? Math.round(pfBase * Number(p.pf_employer_rate ?? 0.12)) : 0;
-  const esi_emp = emp?.esi_enabled ? Math.ceil(esiWages * Number(p.esi_employee_rate ?? 0.0075)) : 0;
-  const esi_com = emp?.esi_enabled ? Math.ceil(gross * Number(p.esi_employer_rate ?? 0.0325)) : 0;
-  const ptax = emp?.ptax_enabled ? calcPTax(gross) : 0;
-
-  return {
-    pf_emp,
-    pf_com,
-    esi_emp,
-    esi_com,
-    ptax,
-    total_ctc: gross + pf_com + esi_com,
-    net_pay: gross - pf_emp - esi_emp - ptax
-  };
+  return getSharedMath().getStatutoryForGross(gross, emp, p || state.store?.policies);
 }
 
-// Reverse-calculates Gross, PF (Emp+Org), ESI (Emp+Org), P.Tax & Net so Total CTC NEVER exceeds targetCtc band.
 function solveReverseCTC(targetCtc, emp, p) {
-  const cap = Math.max(0, roundMoney(targetCtc));
-  if (cap === 0) {
-    return { gross: 0, pf_emp: 0, pf_com: 0, esi_emp: 0, esi_com: 0, ptax: 0, net_pay: 0, total_ctc: 0 };
-  }
-  const basicRatio = Number(p.pf_basic_ratio ?? 0.5);
-  const pfComRate = emp?.pf_enabled && !(emp?.basic_fixed > 0) ? Number(p.pf_employer_rate ?? 0.12) * basicRatio : 0;
-  const fixedPfCom = emp?.pf_enabled && emp?.basic_fixed > 0 ? Math.round(Number(emp.basic_fixed) * Number(p.pf_employer_rate ?? 0.12)) : 0;
-  const esiComRate = emp?.esi_enabled ? Number(p.esi_employer_rate ?? 0.0325) : 0;
-
-  let gross = Math.max(0, Math.floor((cap - fixedPfCom) / (1 + pfComRate + esiComRate)));
-  let st = getStatutoryForGross(gross, emp, p);
-
-  let guard = 0;
-  while (guard < 60) {
-    const next = getStatutoryForGross(gross + 1, emp, p);
-    if (next.total_ctc <= cap) {
-      gross += 1;
-      st = next;
-    } else {
-      break;
-    }
-    guard += 1;
-  }
-  guard = 0;
-  while (st.total_ctc > cap && gross > 0 && guard < 60) {
-    gross -= 1;
-    st = getStatutoryForGross(gross, emp, p);
-    guard += 1;
-  }
-
-  return { gross, ...st };
+  return getSharedMath().solveReverseCTC(targetCtc, emp, p || state.store?.policies);
 }
 
 function recalcRecord(rec, mobj, emp, useCustomRules = true) {
-  const calDays = Number(mobj.calendar_days) || 30;
-  const targetDays = Number(mobj.target_days) || (calDays === 31 ? 27 : 26);
-  const brRule = getBranchRule(rec.branch);
-  const p = state.store.policies;
-  const mode = getSalaryMode(rec, emp);
-  rec.salary_mode = mode;
-
-  if (useCustomRules) {
-    let rawDelta = (Number(rec.present_from_system) || 0) + (Number(rec.cl_used) || 0) - targetDays;
-    if (brRule.cap_enabled && rawDelta > Number(brRule.extra_work_cap)) {
-      rawDelta = Number(brRule.extra_work_cap);
-    }
-    rec.attendance_delta = Math.round(rawDelta * 100) / 100;
-  }
-
-  rec.payable_days = Math.max(0, Math.round(((calDays + Number(rec.attendance_delta || 0)) - Number(rec.late_deduction_days || 0)) * 100) / 100);
-
-  if (mode === 'ctc_reverse') {
-    const fixedBand = Number(rec.base_gross) || 0;
-    const extraDays = Math.max(0, Math.round((rec.payable_days - calDays) * 100) / 100);
-    const basisDays = p.extra_day_basis === 'target_days' ? targetDays : calDays;
-
-    // Band CTC stays strictly capped at fixedBand for full target days; prorates down if fewer days
-    const bandTargetCtc = extraDays > 0
-      ? fixedBand
-      : roundMoney((fixedBand / calDays) * rec.payable_days);
-
-    const rev = solveReverseCTC(bandTargetCtc, emp, p);
-    const extraDayPay = extraDays > 0 ? roundMoney((fixedBand / basisDays) * extraDays) : 0;
-
-    rec.extra_days_count = extraDays;
-    rec.extra_day_pay = extraDayPay;
-    rec.gross_on_attendance = rev.gross;
-    rec.pf_deduction = rev.pf_emp;
-    rec.com_pf = rev.pf_com;
-    rec.esi_deduction = rev.esi_emp;
-    rec.com_esi = rev.esi_com;
-    rec.ptax_deduction = rev.ptax;
-    rec.net_pay = roundMoney(rev.net_pay);
-
-    const otherExtras = Number(rec.inc_25_26 || 0) + Number(rec.inc_26_27 || 0) + Number(rec.extra_h || 0) + Number(rec.extra_cl || 0);
-    rec.in_hand_bank = roundMoney(rec.net_pay + extraDayPay + otherExtras - Number(rec.advance_deduction || 0));
-    rec.total_company_cost = roundMoney(rev.total_ctc + extraDayPay + otherExtras);
-    return rec;
-  }
-
-  // Standard Gross (Excel Mode)
-  rec.extra_days_count = 0;
-  rec.extra_day_pay = 0;
-  const dailyRate = (Number(rec.base_gross) || 0) / calDays;
-  rec.gross_on_attendance = roundMoney(dailyRate * rec.payable_days);
-
-  const st = getStatutoryForGross(rec.gross_on_attendance, emp, p);
-  rec.esi_deduction = st.esi_emp;
-  rec.com_esi = st.esi_com;
-  rec.pf_deduction = st.pf_emp;
-  rec.com_pf = st.pf_com;
-  rec.ptax_deduction = st.ptax;
-  rec.net_pay = roundMoney(st.net_pay);
-
-  const otherExtras = Number(rec.inc_25_26 || 0) + Number(rec.inc_26_27 || 0) + Number(rec.extra_h || 0) + Number(rec.extra_cl || 0);
-  rec.in_hand_bank = roundMoney(rec.net_pay + otherExtras - Number(rec.advance_deduction || 0));
-  rec.total_company_cost = roundMoney(rec.gross_on_attendance + Number(rec.com_pf || 0) + Number(rec.com_esi || 0) + otherExtras);
-  return rec;
+  return getSharedMath().recalcRecord(rec, mobj, emp, state.store?.policies, useCustomRules);
 }
 
 function getEmpMap() {
@@ -592,7 +472,9 @@ function resolveStartupActiveMonth(store) {
   try {
     const saved = JSON.parse(localStorage.getItem('simplehr_active_period_v1') || '{}');
     if (saved[cmpId] && /^\d{4}-\d{2}$/.test(saved[cmpId])) return saved[cmpId];
-  } catch (_) {}
+  } catch (storageErr) {
+    console.warn('[SimpleHR] Unable to read active period from localStorage:', storageErr.message);
+  }
   const realNow = getCurrentRealYm();
   if (store?.payroll_months?.[realNow]) return realNow;
   if (months.length) return months[months.length - 1];
@@ -609,7 +491,9 @@ async function setGlobalActiveMonth(ym, opts = {}) {
       const saved = JSON.parse(localStorage.getItem('simplehr_active_period_v1') || '{}');
       saved[cmpId] = state.selectedMonth;
       localStorage.setItem('simplehr_active_period_v1', JSON.stringify(saved));
-    } catch (_) {}
+    } catch (storageErr) {
+      console.warn('[SimpleHR] Unable to persist active period to localStorage:', storageErr.message);
+    }
     window.HRMS_V2?.syncGlobalPeriodSwitcher?.(state.store);
     if (window.HRMS_V2?.onGlobalPeriodChanged) {
       await window.HRMS_V2.onGlobalPeriodChanged(state.selectedMonth);
@@ -5311,6 +5195,124 @@ async function loadAuthenticatedStore() {
   }
 }
 window.HRMS_LOAD_STORE = loadAuthenticatedStore;
+
+// ---------- Accessible In-App Dialogs (replaces native confirm/prompt) & Delegated Drawer Close ----------
+(function installUiDialogsAndDelegation() {
+  document.addEventListener('click', (e) => {
+    const closeBtn = e.target && e.target.closest ? e.target.closest('[data-close-drawer]') : null;
+    if (closeBtn && typeof window.closeDrawer === 'function') {
+      e.preventDefault();
+      window.closeDrawer();
+    }
+  });
+
+  function openUiModal({ title, message, mode = 'confirm', defaultValue = '', placeholder = '', inputType = 'text', confirmText = 'Confirm', cancelText = 'Cancel', danger = false, minLength = 0 }) {
+    return new Promise((resolve) => {
+      const prevFocus = document.activeElement;
+      const backdrop = document.createElement('div');
+      backdrop.className = 'ui-modal-backdrop';
+      backdrop.setAttribute('role', 'dialog');
+      backdrop.setAttribute('aria-modal', 'true');
+      backdrop.setAttribute('aria-label', title || 'Confirmation');
+
+      const card = document.createElement('div');
+      card.className = 'ui-modal-card';
+
+      const h = document.createElement('h3');
+      h.className = 'ui-modal-title';
+      h.textContent = title || (mode === 'prompt' ? 'Input Required' : 'Please Confirm');
+      card.appendChild(h);
+
+      const p = document.createElement('p');
+      p.className = 'ui-modal-msg';
+      p.textContent = String(message || '');
+      card.appendChild(p);
+
+      let input = null;
+      let errEl = null;
+      if (mode === 'prompt') {
+        input = document.createElement('input');
+        input.className = 'ui-modal-input';
+        input.type = inputType || 'text';
+        input.value = defaultValue || '';
+        input.placeholder = placeholder || '';
+        input.autocomplete = inputType === 'password' ? 'new-password' : 'off';
+        card.appendChild(input);
+
+        errEl = document.createElement('div');
+        errEl.className = 'ui-modal-err';
+        errEl.setAttribute('role', 'alert');
+        card.appendChild(errEl);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'ui-modal-actions';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn btn-sm';
+      cancelBtn.textContent = cancelText;
+
+      const okBtn = document.createElement('button');
+      okBtn.type = 'button';
+      okBtn.className = danger ? 'btn btn-sm btn-danger' : 'btn btn-primary btn-sm';
+      okBtn.textContent = confirmText;
+
+      actions.appendChild(cancelBtn);
+      actions.appendChild(okBtn);
+      card.appendChild(actions);
+      backdrop.appendChild(card);
+      document.body.appendChild(backdrop);
+
+      function cleanup(val) {
+        document.removeEventListener('keydown', onKey);
+        backdrop.remove();
+        if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
+        resolve(val);
+      }
+
+      function submit() {
+        if (mode === 'prompt') {
+          const val = input.value.trim();
+          if (minLength > 0 && val.length < minLength) {
+            errEl.textContent = `Please enter at least ${minLength} characters.`;
+            input.focus();
+            return;
+          }
+          cleanup(val);
+        } else {
+          cleanup(true);
+        }
+      }
+
+      function onKey(e) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          cleanup(mode === 'prompt' ? null : false);
+        } else if (e.key === 'Enter' && (mode === 'prompt' || document.activeElement === okBtn)) {
+          e.preventDefault();
+          submit();
+        }
+      }
+
+      cancelBtn.onclick = () => cleanup(mode === 'prompt' ? null : false);
+      okBtn.onclick = submit;
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) cleanup(mode === 'prompt' ? null : false);
+      });
+      document.addEventListener('keydown', onKey);
+
+      if (input) {
+        input.focus();
+        input.select();
+      } else {
+        okBtn.focus();
+      }
+    });
+  }
+
+  window.uiConfirm = (message, opts = {}) => openUiModal({ ...opts, message, mode: 'confirm' });
+  window.uiPrompt = (message, opts = {}) => openUiModal({ ...opts, message, mode: 'prompt' });
+})();
 
 async function bootstrap() {
   if (window.HRMS_V2) {

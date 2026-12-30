@@ -5,13 +5,11 @@
 // ESIC 6-Month Lock (₹21k / ₹25k PwD, Ceil rounding), WB P.Tax Form III, Income-tax Act 2025 (Sec 392 / Form 130 / 138),
 // Gratuity & Statutory Bonus, and Reverse CTC Band + Extra Day Pay.
 
-const OFFICIAL_WB_PTAX_SLABS = [
-  { min: 0, max: 10000, amount: 0 },
-  { min: 10001, max: 15000, amount: 110 },
-  { min: 15001, max: 25000, amount: 130 },
-  { min: 25001, max: 40000, amount: 150 },
-  { min: 40001, max: 99999999, amount: 200 }
-];
+const {
+  OFFICIAL_WB_PTAX_SLABS,
+  roundMoney,
+  calcPTax
+} = require('./payroll_math');
 
 function toPaise(val) {
   return Math.round((Number(val) || 0) * 100);
@@ -19,14 +17,6 @@ function toPaise(val) {
 
 function fromPaise(p) {
   return Math.round(p) / 100;
-}
-
-function roundMoney(val, mode = 'nearest_rupee') {
-  const n = Number(val) || 0;
-  if (mode === 'ceil') return Math.ceil(n);
-  if (mode === 'floor') return Math.floor(n);
-  if (mode === 'exact_paise') return Math.round(n * 100) / 100;
-  return Math.round(n);
 }
 
 // Effective-dated EPFO statutory rules (S.O. 5109(E): ₹15,000 <= 16 Sep 2026; ₹25,000 >= 17 Sep 2026)
@@ -122,14 +112,9 @@ function computeEsicBreakdown(earnedGross, contractualGross, emp, ym = '2026-11'
   return { eligible: true, esi_wages: Math.round(esiWages), esi_emp, esi_org, ...elig };
 }
 
-// West Bengal P.Tax (Form III)
+// West Bengal P.Tax (Form III) — delegated to canonical payroll_math.js
 function calcWBPtax(grossEarned, slabs = OFFICIAL_WB_PTAX_SLABS) {
-  const g = Math.round(Number(grossEarned) || 0);
-  const list = Array.isArray(slabs) && slabs.length ? slabs : OFFICIAL_WB_PTAX_SLABS;
-  for (const s of list) {
-    if (g >= Number(s.min) && g <= Number(s.max)) return Number(s.amount) || 0;
-  }
-  return 0;
+  return calcPTax(grossEarned, slabs);
 }
 
 // Four New Labour Codes (21 Nov 2025): 50% Wage-Floor Audit

@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const {
-  PAYROLL_ROOT, STORE_PATH, BACKUP_DIR, checkPostgres, readRawStore,
+  PAYROLL_ROOT, STORE_PATH, BACKUP_DIR, CURRENT_SCHEMA_VERSION, checkPostgres, readRawStore,
   getStoreForClient, saveStoreACID, transitionPayrollMonth, appendAudit,
   readAuditLogs, createBackupSnapshot, listBackups, restoreBackupSnapshot
 } = require('./lib/db');
@@ -165,7 +165,8 @@ const server = http.createServer(async (req, res) => {
       const epfoRule = getEpfoRuleForMonth(new Date().toISOString().slice(0, 7));
       return sendJson(res, 200, {
         ok: true,
-        version: '2.14.0',
+        version: '2.15.0',
+        schema_version: Number(store.meta?.schema_version || CURRENT_SCHEMA_VERSION),
         platform: process.platform,
         arch: process.arch,
         node_version: process.version,
@@ -1474,7 +1475,11 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 404, { ok: false, error: 'API route not found' });
     }
 
-    // 14. Static Files
+    // 14. Static Files (including canonical shared payroll_math.js)
+    if (req.method === 'GET' && pathname === '/payroll_math.js') {
+      const mathPath = path.join(__dirname, 'lib', 'payroll_math.js');
+      if (fs.existsSync(mathPath)) return serveStatic(res, mathPath, MIME['.js']);
+    }
     let target = pathname === '/' ? '/index.html' : pathname;
     target = path.normalize(target).replace(/^(\.\.[/\\])+/, '');
     const filePath = path.join(PUBLIC_DIR, target);
@@ -1494,6 +1499,8 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 500, { ok: false, error: err.message });
   }
 });
+
+const activeLanServers = [];
 
 function startOptionalEbknLanListeners() {
   if (process.env.HRMS_BIO_LAN !== '1') return;
@@ -1544,6 +1551,7 @@ function startOptionalEbknLanListeners() {
   wsServer.listen(wsPort, '0.0.0.0', () => {
     console.log(`[HRMS Bio WS] Secureye/EBKN F500 WebSocket listening on 0.0.0.0:${wsPort}`);
   });
+  activeLanServers.push(wsServer);
 
   const tcpServer = net.createServer((socket) => {
     let buf = '';
@@ -1572,14 +1580,62 @@ function startOptionalEbknLanListeners() {
   tcpServer.listen(tcpPort, '0.0.0.0', () => {
     console.log(`[HRMS Bio TCP] Secureye/EBKN LogClient TCP listening on 0.0.0.0:${tcpPort}`);
   });
+  activeLanServers.push(tcpServer);
+}
+
+let _shuttingDown = false;
+function gracefulShutdown(signal, exitCode = 0) {
+  if (_shuttingDown) return;
+  _shuttingDown = true;
+  console.log(`[HRMS] Graceful shutdown initiated (${signal})...`);
+  try {
+    appendAudit({
+      actor: 'system',
+      role: 'system',
+      action: 'server_shutdown',
+      entity_type: 'server',
+      entity_id: String(process.pid),
+      reason: `Shutdown via ${signal}`,
+      details: { signal, exitCode }
+    });
+  } catch (err) {
+    console.warn('[HRMS] Audit flush skipped on shutdown:', err.message);
+  }
+  for (const srv of activeLanServers) {
+    try { srv.close(); } catch (err) { console.warn('[HRMS] LAN listener close warning:', err.message); }
+  }
+  const forceTimer = setTimeout(() => {
+    console.warn('[HRMS] Shutdown timeout reached; forcing exit.');
+    process.exit(exitCode);
+  }, 5000);
+  if (typeof forceTimer.unref === 'function') forceTimer.unref();
+  if (server.listening) {
+    server.close(() => {
+      clearTimeout(forceTimer);
+      process.exit(exitCode);
+    });
+    if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections();
+  } else {
+    clearTimeout(forceTimer);
+    process.exit(exitCode);
+  }
 }
 
 if (require.main === module) {
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM', 0));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT', 0));
+  process.on('uncaughtException', (err) => {
+    console.error('[HRMS FATAL] Uncaught exception:', err && err.stack ? err.stack : err);
+    gracefulShutdown('uncaughtException', 1);
+  });
+  process.on('unhandledRejection', (reason) => {
+    console.error('[HRMS ERROR] Unhandled promise rejection:', reason);
+  });
   server.listen(PORT, HOST, () => {
-    console.log(`[HRMS v2.0] Enterprise Plug-and-Play HRMS running on ${HOST}:${PORT}`);
-    console.log(`[HRMS v2.0] External Drive Root: ${PAYROLL_ROOT}`);
+    console.log(`[HRMS v2.15] Enterprise Plug-and-Play HRMS running on ${HOST}:${PORT}`);
+    console.log(`[HRMS v2.15] External Drive Root: ${PAYROLL_ROOT}`);
     startOptionalEbknLanListeners();
   });
 }
 
-module.exports = { server };
+module.exports = { server, gracefulShutdown };

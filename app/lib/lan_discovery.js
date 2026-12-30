@@ -45,7 +45,11 @@ function probeTcpPort(ip, port, timeoutMs = 420) {
     const finish = (open) => {
       if (settled) return;
       settled = true;
-      try { sock.destroy(); } catch (_) {}
+      try {
+        sock.destroy();
+      } catch (sockErr) {
+        console.warn('[SimpleHR:lan] Socket destroy warning:', sockErr?.message || sockErr);
+      }
       resolve({ port, open, latency_ms: open ? Math.max(1, Date.now() - start) : null });
     };
 

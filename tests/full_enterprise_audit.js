@@ -346,8 +346,8 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=41') && html.includes('modules_extra.js?v=41') && html.includes('app.js?v=41'));
-    return 'All 3 assets aligned on ?v=41';
+    assert.ok(html.includes('styles.css?v=42') && html.includes('payroll_math.js?v=42') && html.includes('modules_extra.js?v=42') && html.includes('app.js?v=42'));
+    return 'All 4 assets aligned on ?v=42';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
@@ -536,7 +536,7 @@ function listJsFiles(dir, out = []) {
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=41') && html.includes('icon-192.png?v=41') && html.includes('manifest.json?v=41') && html.includes('v2.14'));
+    assert.ok(html.includes('favicon.png?v=42') && html.includes('icon-192.png?v=42') && html.includes('manifest.json?v=42') && html.includes('v2.15'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
@@ -778,6 +778,95 @@ function listJsFiles(dir, out = []) {
     assert.ok(aiSrc.includes('127.0.0.1'));
     assert.ok(!aiSrc.includes('api.openai.com') && !aiSrc.includes('generativelanguage.googleapis.com') && !aiSrc.includes('api.anthropic.com'));
     return 'Zero external AI cloud endpoints';
+  });
+
+  // ========================================================================
+  // SUPERHUMAN HARDENING GATES (v2.15 — Fixes #1 to #5)
+  // ========================================================================
+  await check('testing', 'Fix #1: Unified Payroll Math (Single Source of Truth + /payroll_math.js)', async () => {
+    const math = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'payroll_math'));
+    const stat = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'statutory_engine'));
+    const oracleSlabs = [
+      [0, 0], [10000, 0], [10001, 110], [15000, 110],
+      [15001, 130], [25000, 130], [25001, 150], [40000, 150], [40001, 200]
+    ];
+    for (const [gross, expected] of oracleSlabs) {
+      assert.equal(math.calcPTax(gross), expected, `payroll_math PTax(${gross}) mismatch`);
+      assert.equal(stat.calcWBPtax(gross), expected, `statutory_engine PTax(${gross}) mismatch`);
+    }
+    const rev = math.solveReverseCTC(20000, { pf_enabled: true, esi_enabled: true, ptax_enabled: true }, {});
+    assert.ok(rev.total_ctc <= 20000 && rev.gross > 0, `Reverse CTC exceeded cap: ${rev.total_ctc}`);
+    const served = await invokeServer({ method: 'GET', path: '/payroll_math.js' });
+    assert.equal(served.status, 200, 'GET /payroll_math.js must return 200');
+    assert.ok(served.text.includes('SimpleHRMath'), '/payroll_math.js must expose SimpleHRMath');
+    const appJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'app.js'), 'utf8');
+    assert.ok(appJs.includes('window.SimpleHRMath'), 'Frontend app.js must delegate to window.SimpleHRMath');
+    return `Node/Browser parity verified (9 PTax oracle edges + Reverse CTC ${rev.total_ctc} <= 20000)`;
+  });
+
+  await check('qa', 'Fix #2: Graceful Shutdown & Crash Guards (SIGTERM/SIGINT/uncaughtException)', async () => {
+    const srvMod = require(path.join(PAYROLL_ROOT, 'app', 'server'));
+    assert.equal(typeof srvMod.gracefulShutdown, 'function', 'server.js must export gracefulShutdown');
+    const srvSrc = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'server.js'), 'utf8');
+    for (const tok of ['SIGTERM', 'SIGINT', 'uncaughtException', 'unhandledRejection', 'closeIdleConnections']) {
+      assert.ok(srvSrc.includes(tok), `server.js missing ${tok} handling`);
+    }
+    return 'Graceful shutdown + crash guards verified';
+  });
+
+  await check('qc', 'Fix #3: Explicit schema_version Migrations (v0->v3 Idempotent + /api/health)', async () => {
+    assert.equal(db.CURRENT_SCHEMA_VERSION, 3, 'CURRENT_SCHEMA_VERSION must be 3');
+    const legacy = { employees: [], payroll_months: { '2026-01': { status: 'verified', records: [] } } };
+    const m1 = db.migrateStoreSchema(legacy);
+    assert.equal(m1.meta.schema_version, 3, 'Legacy v0 store must migrate to v3');
+    assert.equal(m1.payroll_months['2026-01'].status, 'approved', 'v2 migration must normalize verified->approved');
+    assert.equal(m1.meta.migration_history.length, 3, 'Must record 3 migrations');
+    const m2 = db.migrateStoreSchema(m1);
+    assert.equal(m2.meta.migration_history.length, 3, 'Migration runner must be idempotent');
+    const health = await invokeServer({ method: 'GET', path: '/api/health' });
+    assert.equal(health.status, 200);
+    assert.equal(health.json.schema_version, db.CURRENT_SCHEMA_VERSION, '/api/health must expose schema_version');
+    return `v0->v${db.CURRENT_SCHEMA_VERSION} idempotent migration + /api/health verified`;
+  });
+
+  await check('qc', 'Fix #4: Zero Empty Catch Blocks Across app/', async () => {
+    const appFiles = listJsFiles(path.join(PAYROLL_ROOT, 'app'));
+    const hits = [];
+    for (const f of appFiles) {
+      const lines = fs.readFileSync(f, 'utf8').split('\n');
+      lines.forEach((l, idx) => {
+        if (/catch\s*(\([^)]*\))?\s*\{\s*\}/.test(l)) {
+          hits.push(`${path.relative(PAYROLL_ROOT, f)}:${idx + 1}`);
+        }
+      });
+    }
+    assert.equal(hits.length, 0, `Empty catch blocks found: ${hits.join(', ')}`);
+    return `0 empty catches across ${appFiles.length} app JS files`;
+  });
+
+  await check('audit', 'Fix #5: Zero Native Dialogs & Zero Inline HTML on*= Handlers (Strict CSP)', async () => {
+    const pubDir = path.join(PAYROLL_ROOT, 'app', 'public');
+    const pubFiles = fs.readdirSync(pubDir)
+      .filter((f) => f.endsWith('.js') || f.endsWith('.html'))
+      .map((f) => path.join(pubDir, f));
+    const nativeHits = [];
+    const inlineHits = [];
+    for (const f of pubFiles) {
+      const lines = fs.readFileSync(f, 'utf8').split('\n');
+      lines.forEach((l, idx) => {
+        if (/(?:^|[^\w$.])(?:window\.)?(?:confirm|alert|prompt)\s*\(/.test(l)) {
+          nativeHits.push(`${path.basename(f)}:${idx + 1}`);
+        }
+        if (/\son(?:click|change|input|submit|keydown|keyup|mouseover|load|error)\s*=\s*["']/i.test(l)) {
+          inlineHits.push(`${path.basename(f)}:${idx + 1}`);
+        }
+      });
+    }
+    assert.equal(nativeHits.length, 0, `Native dialogs found: ${nativeHits.join(', ')}`);
+    assert.equal(inlineHits.length, 0, `Inline HTML handlers found: ${inlineHits.join(', ')}`);
+    const appJs = fs.readFileSync(path.join(pubDir, 'app.js'), 'utf8');
+    assert.ok(appJs.includes('window.uiConfirm') && appJs.includes('window.uiPrompt'), 'Accessible uiConfirm/uiPrompt missing');
+    return `0 native dialogs, 0 inline handlers across ${pubFiles.length} frontend files`;
   });
 
   // Compute Weighted Release Score
