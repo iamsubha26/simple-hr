@@ -346,8 +346,8 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=34') && html.includes('modules_extra.js?v=34') && html.includes('app.js?v=34'));
-    return 'All 3 assets aligned on ?v=34';
+    assert.ok(html.includes('styles.css?v=35') && html.includes('modules_extra.js?v=35') && html.includes('app.js?v=35'));
+    return 'All 3 assets aligned on ?v=35';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
@@ -529,21 +529,37 @@ function listJsFiles(dir, out = []) {
     return 'Per-company workspace isolation, instant switching, inactive-company branch CRUD & global sidebar switcher verified';
   });
 
-  await check('qc', 'Simple HR v2.8 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
+  await check('qc', 'Simple HR v2.9 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'favicon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'icon-192.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=34') && html.includes('icon-192.png?v=34') && html.includes('manifest.json?v=34') && html.includes('v2.8'));
+    assert.ok(html.includes('favicon.png?v=35') && html.includes('icon-192.png?v=35') && html.includes('manifest.json?v=35') && html.includes('v2.9'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
     assert.ok(lic.includes('MIT License') && lic.includes('Subhabrata Maity'));
     assert.ok(gi.includes('data/') && gi.includes('vendor/'));
-    assert.ok(rd.includes('Simple HR') && rd.includes('v2.8') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
-    return 'v2.8 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
+    assert.ok(rd.includes('Simple HR') && rd.includes('v2.9') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
+    return 'v2.9 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
+  });
+
+  await check('qc', 'v2.9 4-Tab Customize Rules Hub UI, % inputs, P.Tax tester & visual CTC split bar present', () => {
+    const appJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'app.js'), 'utf8');
+    const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
+    for (const token of [
+      'rules-hero', 'rules-tab-nav', 'data-settings-tab', 'mode-choice-card',
+      'data-pol-pct', 'btn-reset-statutory', 'btn-add-ptax-slab', 'btn-reset-ptax',
+      'ptax-tester-bar', 'sim-preset-chip', 'sim-split-bar'
+    ]) {
+      assert.ok(appJs.includes(token), 'Missing app.js token: ' + token);
+    }
+    for (const token of ['.rules-hero', '.rules-tab-nav', '.mode-choice-card', '.sim-split-bar', '.input-unit-wrap']) {
+      assert.ok(css.includes(token), 'Missing styles.css token: ' + token);
+    }
+    return '4-tab beginner-friendly Rules Hub, % inputs, P.Tax quick tester & visual CTC bar verified';
   });
 
   await check('qc', 'Simple HR branding & copyright (Subhabrata Maity) present in UI, metadata & COPYRIGHT.md', () => {

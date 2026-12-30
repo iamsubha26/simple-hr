@@ -55,6 +55,8 @@ const state = {
   },
   saveTimer: null,
   saving: false,
+  settingsTab: 'salary', // 'salary' | 'statutory' | 'attendance' | 'simulator'
+  ptaxTestGross: 20000,
   sim: {
     fixed_ctc: 20000,
     cal_days: 30,
@@ -3044,55 +3046,442 @@ function renderSettings() {
   const defMode = p.default_salary_mode || 'gross';
   const extraBasis = p.extra_day_basis || 'calendar_days';
   const basicPct = Math.round(Number(p.pf_basic_ratio ?? 0.5) * 100);
+  const pfEmpPct = Number((Number(p.pf_employee_rate ?? 0.12) * 100).toFixed(2));
+  const pfComPct = Number((Number(p.pf_employer_rate ?? 0.12) * 100).toFixed(2));
+  const esiEmpPct = Number((Number(p.esi_employee_rate ?? 0.0075) * 100).toFixed(2));
+  const esiComPct = Number((Number(p.esi_employer_rate ?? 0.0325) * 100).toFixed(2));
+  const activeTab = state.settingsTab || 'salary';
+  const compName = state.store.company?.name || 'Active Company';
+
+  const activeEmps = (state.store.employees || []).filter((e) => e.status === 'active');
+  const ctcCount = activeEmps.filter((e) => (e.salary_mode || defMode) === 'ctc_reverse').length;
+  const grossCount = activeEmps.length - ctcCount;
+
+  // Dynamic plain-English examples for Statutory tab
+  const sampleGross = 20000;
+  const sampleBasic = Math.round(sampleGross * (basicPct / 100));
+  const samplePfEmp = Math.round(sampleBasic * (pfEmpPct / 100));
+  const samplePfCom = Math.round(sampleBasic * (pfComPct / 100));
+  const sampleEsiEmp = Math.ceil(sampleGross * (esiEmpPct / 100));
+  const sampleEsiCom = Math.ceil(sampleGross * (esiComPct / 100));
+
+  // P.Tax quick tester
+  const testGross = Math.max(0, Number(state.ptaxTestGross ?? 20000) || 0);
+  const testPtax = calcPTax(testGross);
+
+  // Simulator preview + stacked visual bar ratios
   const simRes = computeSimPreview();
+  const totalFlow = Math.max(1, Number(simRes.totalOutflow) || 1);
+  const empStatTotal = Math.max(0, Number(simRes.pf_emp || 0) + Number(simRes.esi_emp || 0) + Number(simRes.ptax || 0));
+  const orgStatTotal = Math.max(0, Number(simRes.pf_com || 0) + Number(simRes.esi_com || 0));
+  const inHandShare = Math.min(100, Math.max(0, (simRes.inHand / totalFlow) * 100));
+  const empStatShare = Math.min(100 - inHandShare, Math.max(0, (empStatTotal / totalFlow) * 100));
+  const orgStatShare = Math.max(0, 100 - inHandShare - empStatShare);
+
+  const branches = Array.isArray(p.branches) ? p.branches : [];
+  const ptaxSlabs = Array.isArray(p.ptax_slabs) ? p.ptax_slabs : [];
 
   return `
-    <div class="view">
-      <!-- Reverse CTC Band & Extra Day Rules -->
-      <div class="card" style="margin-bottom:16px">
-        <div class="toolbar" style="margin-bottom:8px">
+    <div class="view rules-hub">
+      <!-- Top Summary Hero -->
+      <div class="rules-hero">
+        <div class="rules-hero-top">
           <div>
-            <h2 style="margin-bottom:4px">Fixed Monthly CTC (Reverse Calculation Band)</h2>
-            <p class="sub" style="margin-bottom:0">Locks total monthly cost (In-Hand + Emp PF + Org PF + Emp ESI + Org ESI + P.Tax) inside the fixed salary band, and adds extra pay automatically when an employee works extra days.</p>
+            <div class="rules-eyebrow">
+              <span class="rules-company-pill">${esc(compName)}</span>
+              <span class="rules-autosave-pill"><span class="rules-dot"></span>Autosaves Instantly</span>
+            </div>
+            <h2 class="rules-title">Payroll Rules &amp; Policies</h2>
+            <p class="rules-subtitle">Set how monthly salaries, PF/ESI/P.Tax, late arrivals, and branch timings work for this company. Every option is explained in plain English.</p>
           </div>
-          <div class="toolbar-group">
-            <button class="btn btn-primary btn-sm" id="btn-all-ctc">Enable Reverse CTC for All Active Staff</button>
-            <button class="btn btn-sm" id="btn-all-gross">Switch All to Standard Gross</button>
+          <div class="rules-summary-pills">
+            <div class="rules-stat-chip">
+              <span class="rules-stat-lbl">Pay Mode</span>
+              <span class="rules-stat-val">${defMode === 'ctc_reverse' ? 'Fixed CTC Band' : 'Standard Gross'}</span>
+            </div>
+            <div class="rules-stat-chip">
+              <span class="rules-stat-lbl">EPF</span>
+              <span class="rules-stat-val">${pfEmpPct}% + ${pfComPct}%</span>
+            </div>
+            <div class="rules-stat-chip">
+              <span class="rules-stat-lbl">ESIC</span>
+              <span class="rules-stat-val">${esiEmpPct}% + ${esiComPct}%</span>
+            </div>
+            <div class="rules-stat-chip">
+              <span class="rules-stat-lbl">Late Rule</span>
+              <span class="rules-stat-val">${p.grace_minutes}m · ${p.lates_per_half_day} = ½d</span>
+            </div>
+            <div class="rules-stat-chip">
+              <span class="rules-stat-lbl">Annual CL</span>
+              <span class="rules-stat-val">${p.default_annual_cl} days</span>
+            </div>
           </div>
         </div>
 
-        <div class="grid-3" style="margin-top:12px">
-          <div class="field">
-            <label for="pol-sal-mode">Default Mode (New Staff)</label>
-            <select id="pol-sal-mode" data-pol="default_salary_mode">
-              <option value="gross" ${defMode === 'gross' ? 'selected' : ''}>Standard Gross (Excel Mode)</option>
-              <option value="ctc_reverse" ${defMode === 'ctc_reverse' ? 'selected' : ''}>Fixed Monthly CTC (Reverse Band)</option>
-            </select>
+        <!-- 4-Tab Segmented Navigation -->
+        <div class="rules-tab-nav" role="tablist" aria-label="Payroll rule sections">
+          <button type="button" class="rules-tab-btn ${activeTab === 'salary' ? 'active' : ''}" data-settings-tab="salary" role="tab" aria-selected="${activeTab === 'salary'}">
+            <span class="rules-tab-num">1</span>
+            <span class="rules-tab-text">
+              <strong>Salary &amp; Pay Mode</strong>
+              <small>Gross vs Fixed CTC, rounding</small>
+            </span>
+          </button>
+          <button type="button" class="rules-tab-btn ${activeTab === 'statutory' ? 'active' : ''}" data-settings-tab="statutory" role="tab" aria-selected="${activeTab === 'statutory'}">
+            <span class="rules-tab-num">2</span>
+            <span class="rules-tab-text">
+              <strong>PF, ESI &amp; P.Tax</strong>
+              <small>Rates &amp; tax slabs</small>
+            </span>
+          </button>
+          <button type="button" class="rules-tab-btn ${activeTab === 'attendance' ? 'active' : ''}" data-settings-tab="attendance" role="tab" aria-selected="${activeTab === 'attendance'}">
+            <span class="rules-tab-num">3</span>
+            <span class="rules-tab-text">
+              <strong>Attendance &amp; Shifts</strong>
+              <small>Grace time, CL &amp; branches</small>
+            </span>
+          </button>
+          <button type="button" class="rules-tab-btn ${activeTab === 'simulator' ? 'active' : ''}" data-settings-tab="simulator" role="tab" aria-selected="${activeTab === 'simulator'}">
+            <span class="rules-tab-num">4</span>
+            <span class="rules-tab-text">
+              <strong>Live Calculator</strong>
+              <small>Test any salary band</small>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      ${activeTab === 'salary' ? `
+        <!-- TAB 1: SALARY & PAY MODE -->
+        <div class="rule-card">
+          <div class="rule-card-head">
+            <div>
+              <h3>Step 1: Choose How You Quote Monthly Salaries</h3>
+              <p class="rule-help">Pick your default calculation style for new staff. You can always customize an individual employee's mode from their profile.</p>
+            </div>
           </div>
-          <div class="field">
-            <label for="pol-extra-basis">Extra Day Salary Rate Basis</label>
-            <select id="pol-extra-basis" data-pol="extra_day_basis">
-              <option value="calendar_days" ${extraBasis === 'calendar_days' ? 'selected' : ''}>Calendar Days (Fixed CTC ÷ 30)</option>
-              <option value="target_days" ${extraBasis === 'target_days' ? 'selected' : ''}>Target Working Days (Fixed CTC ÷ 26)</option>
-            </select>
+
+          <div class="mode-choice-grid">
+            <button type="button" class="mode-choice-card ${defMode === 'gross' ? 'selected' : ''}" data-mode-pick="gross">
+              <div class="mode-choice-top">
+                <span class="mode-choice-title">Standard Gross (Traditional)</span>
+                <span class="mode-choice-badge">${defMode === 'gross' ? 'Active Default' : 'Select'}</span>
+              </div>
+              <p class="mode-choice-desc">You promise a fixed <strong>Gross Salary</strong>. Employee PF, ESI &amp; P.Tax are deducted from Gross; Employer PF &amp; ESI are paid on top by the company.</p>
+              <div class="mode-choice-example">
+                <span>Example (₹20,000 Gross):</span>
+                <strong>Employee gets ~₹18,520 · Company pays ~₹21,850</strong>
+              </div>
+            </button>
+
+            <button type="button" class="mode-choice-card ${defMode === 'ctc_reverse' ? 'selected' : ''}" data-mode-pick="ctc_reverse">
+              <div class="mode-choice-top">
+                <span class="mode-choice-title">Fixed Monthly CTC (Reverse Band)</span>
+                <span class="mode-choice-badge">${defMode === 'ctc_reverse' ? 'Active Default' : 'Select'}</span>
+              </div>
+              <p class="mode-choice-desc">You lock the company's <strong>total monthly budget</strong>. Software reverse-calculates Gross so In-Hand + all PF, ESI &amp; P.Tax fit strictly inside the budget.</p>
+              <div class="mode-choice-example">
+                <span>Example (₹20,000 CTC Band):</span>
+                <strong>Total Company Cost = ₹20,000 Exact (+ extra days if worked)</strong>
+              </div>
+            </button>
           </div>
-          <div class="field">
-            <label for="pol-pf-basic">PF Basic % of Gross (when not fixed)</label>
-            <input id="pol-pf-basic" type="number" min="10" max="100" step="5" value="${basicPct}" />
+
+          <div class="rule-bulk-bar">
+            <div class="rule-bulk-info">
+              <strong>Apply Mode to Existing Staff</strong>
+              <span>Currently <strong>${activeEmps.length}</strong> active staff: <strong>${grossCount}</strong> in Standard Gross · <strong>${ctcCount}</strong> in Fixed CTC Band.</span>
+            </div>
+            <div class="toolbar-group">
+              <button type="button" class="btn btn-sm ${ctcCount === activeEmps.length && activeEmps.length > 0 ? 'btn-primary' : ''}" id="btn-all-ctc">Apply Fixed CTC to All Active</button>
+              <button type="button" class="btn btn-sm ${grossCount === activeEmps.length && activeEmps.length > 0 ? 'btn-primary' : ''}" id="btn-all-gross">Apply Standard Gross to All</button>
+            </div>
           </div>
         </div>
 
-        <!-- Live Interactive Reverse CTC Simulator -->
-        <div class="sim-box">
-          <h3 style="margin-bottom:8px">Live Reverse CTC Simulator (Test Any Salary Band)</h3>
+        <div class="rule-card">
+          <div class="rule-card-head">
+            <div>
+              <h3>Step 2: Extra Days &amp; Rounding Preferences</h3>
+              <p class="rule-help">Fine-tune how extra worked days and final rupee rounding behave across payslips and bank payout sheets.</p>
+            </div>
+          </div>
           <div class="grid-3">
             <div class="field">
-              <label for="sim-ctc">Fixed Monthly Salary Band (₹)</label>
-              <input id="sim-ctc" type="number" step="500" value="${state.sim.fixed_ctc}" />
+              <label for="pol-sal-mode">Default Mode for New Employees</label>
+              <select id="pol-sal-mode" data-pol="default_salary_mode">
+                <option value="gross" ${defMode === 'gross' ? 'selected' : ''}>Standard Gross (Traditional)</option>
+                <option value="ctc_reverse" ${defMode === 'ctc_reverse' ? 'selected' : ''}>Fixed Monthly CTC (Reverse Band)</option>
+              </select>
+              <span class="field-hint">Synced with the cards above.</span>
             </div>
             <div class="field">
-              <label for="sim-cal">Month Days / Target Working Days</label>
-              <div style="display:flex;gap:6px">
+              <label for="pol-extra-basis">Extra Day Salary Rate Basis</label>
+              <select id="pol-extra-basis" data-pol="extra_day_basis">
+                <option value="calendar_days" ${extraBasis === 'calendar_days' ? 'selected' : ''}>Calendar Days (Monthly ÷ 30/31)</option>
+                <option value="target_days" ${extraBasis === 'target_days' ? 'selected' : ''}>Target Working Days (Monthly ÷ 26)</option>
+              </select>
+              <span class="field-hint">Formula used when someone works extra days.</span>
+            </div>
+            <div class="field">
+              <label for="pol-round">Salary Rounding Mode</label>
+              <select id="pol-round" data-pol="rounding_mode">
+                <option value="nearest_rupee" ${p.rounding_mode === 'nearest_rupee' ? 'selected' : ''}>Nearest Rupee (Recommended)</option>
+                <option value="ceil" ${p.rounding_mode === 'ceil' ? 'selected' : ''}>Round Up (₹ Ceil)</option>
+                <option value="floor" ${p.rounding_mode === 'floor' ? 'selected' : ''}>Round Down (₹ Floor)</option>
+                <option value="exact_paise" ${p.rounding_mode === 'exact_paise' ? 'selected' : ''}>Exact Paise (2 decimals)</option>
+              </select>
+              <span class="field-hint">Applies to payslips, registers &amp; bank payouts.</span>
+            </div>
+          </div>
+        </div>
+      ` : ''}
+
+      ${activeTab === 'statutory' ? `
+        <!-- TAB 2: PF, ESI & P.TAX -->
+        <div class="rule-section-bar">
+          <div>
+            <h3>India Statutory Contribution Rates</h3>
+            <p class="rule-help">Enter simple percentages (like <strong>12%</strong> or <strong>0.75%</strong>) — no confusing decimals needed.</p>
+          </div>
+          <button type="button" class="btn btn-sm" id="btn-reset-statutory">Restore India 2026 Defaults</button>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:16px">
+          <div class="rule-card" style="margin-bottom:0">
+            <div class="rule-card-head">
+              <div>
+                <h3>EPF (Provident Fund)</h3>
+                <p class="rule-help">Calculated on PF Basic Wage (capped at ₹15,000 if configured per staff).</p>
+              </div>
+              <span class="badge badge-info">Statutory</span>
+            </div>
+            <div class="grid-2" style="margin-bottom:12px">
+              <div class="field">
+                <label for="pol-pf-e">Employee PF Share</label>
+                <div class="input-unit-wrap">
+                  <input id="pol-pf-e" type="number" min="0" max="50" step="0.5" value="${pfEmpPct}" data-pol-pct="pf_employee_rate" />
+                  <span class="input-unit">%</span>
+                </div>
+                <span class="field-hint">Deducted from employee</span>
+              </div>
+              <div class="field">
+                <label for="pol-pf-c">Employer PF Share</label>
+                <div class="input-unit-wrap">
+                  <input id="pol-pf-c" type="number" min="0" max="50" step="0.5" value="${pfComPct}" data-pol-pct="pf_employer_rate" />
+                  <span class="input-unit">%</span>
+                </div>
+                <span class="field-hint">Company contribution</span>
+              </div>
+            </div>
+            <div class="field">
+              <label for="pol-pf-basic">Default Basic % of Gross (when not fixed per employee)</label>
+              <div class="input-unit-wrap">
+                <input id="pol-pf-basic" type="number" min="10" max="100" step="5" value="${basicPct}" />
+                <span class="input-unit">%</span>
+              </div>
+            </div>
+            <div class="rule-live-preview" style="margin-top:12px">
+              <strong>Live Example:</strong> On ₹20,000 Gross (${basicPct}% Basic = ${fmtINR(sampleBasic)}), Emp PF = <strong>${fmtINR(samplePfEmp)}</strong> and Org PF = <strong>${fmtINR(samplePfCom)}</strong>.
+            </div>
+          </div>
+
+          <div class="rule-card" style="margin-bottom:0">
+            <div class="rule-card-head">
+              <div>
+                <h3>ESIC (State Insurance)</h3>
+                <p class="rule-help">Applies to eligible staff with monthly ESI wages up to ₹21,000.</p>
+              </div>
+              <span class="badge badge-info">Statutory</span>
+            </div>
+            <div class="grid-2" style="margin-bottom:12px">
+              <div class="field">
+                <label for="pol-esi-e">Employee ESI Share</label>
+                <div class="input-unit-wrap">
+                  <input id="pol-esi-e" type="number" min="0" max="20" step="0.05" value="${esiEmpPct}" data-pol-pct="esi_employee_rate" />
+                  <span class="input-unit">%</span>
+                </div>
+                <span class="field-hint">Standard India rate: 0.75%</span>
+              </div>
+              <div class="field">
+                <label for="pol-esi-c">Employer ESI Share</label>
+                <div class="input-unit-wrap">
+                  <input id="pol-esi-c" type="number" min="0" max="20" step="0.05" value="${esiComPct}" data-pol-pct="esi_employer_rate" />
+                  <span class="input-unit">%</span>
+                </div>
+                <span class="field-hint">Standard India rate: 3.25%</span>
+              </div>
+            </div>
+            <div class="rule-live-preview" style="margin-top:12px">
+              <strong>Live Example:</strong> On ₹20,000 Gross, Emp ESI = <strong>${fmtINR(sampleEsiEmp)}</strong> and Org ESI = <strong>${fmtINR(sampleEsiCom)}</strong> (rounded up to next rupee per ESIC rule).
+            </div>
+          </div>
+        </div>
+
+        <div class="rule-card">
+          <div class="rule-card-head">
+            <div>
+              <h3>West Bengal Professional Tax (P.Tax) Slabs</h3>
+              <p class="rule-help">Monthly P.Tax is picked automatically based on an employee's earned Gross salary.</p>
+            </div>
+            <div class="toolbar-group">
+              <button type="button" class="btn btn-sm" id="btn-add-ptax-slab">+ Add Slab</button>
+              <button type="button" class="btn btn-sm" id="btn-reset-ptax">Restore WB 2026 Slabs</button>
+            </div>
+          </div>
+
+          <div class="ptax-tester-bar">
+            <span class="ptax-tester-lbl">Quick Slab Tester:</span>
+            <div class="input-unit-wrap" style="max-width:190px">
+              <span class="input-unit input-unit-left">₹</span>
+              <input id="ptax-quick-gross" type="number" step="500" value="${testGross}" aria-label="Test Gross Salary for P.Tax" />
+            </div>
+            <span class="ptax-tester-res">Monthly P.Tax Deduction: <strong>${fmtINR(testPtax)}</strong></span>
+          </div>
+
+          <div class="table-wrap">
+            <table class="responsive-table">
+              <thead>
+                <tr>
+                  <th>Slab Range</th>
+                  <th>Min Gross (₹)</th>
+                  <th>Max Gross (₹)</th>
+                  <th>Monthly P.Tax (₹)</th>
+                  <th style="width:70px;text-align:center">Remove</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${ptaxSlabs.map((s, i) => `
+                  <tr>
+                    <td data-label="Slab Range"><span class="badge">${fmtINR(s.min)} – ${Number(s.max) >= 999999 ? 'Above' : fmtINR(s.max)}</span></td>
+                    <td data-label="Min Gross (₹)"><input type="number" class="cell-input input-wide" value="${s.min}" data-pt-idx="${i}" data-pt-key="min" /></td>
+                    <td data-label="Max Gross (₹)"><input type="number" class="cell-input input-wide" value="${s.max}" data-pt-idx="${i}" data-pt-key="max" /></td>
+                    <td data-label="Monthly P.Tax (₹)"><input type="number" class="cell-input input-wide" value="${s.amount}" data-pt-idx="${i}" data-pt-key="amount" /></td>
+                    <td data-label="Remove" style="text-align:center">
+                      <button type="button" class="btn btn-sm btn-ghost" data-pt-del="${i}" title="Remove slab" ${ptaxSlabs.length <= 1 ? 'disabled' : ''}>✕</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
+
+      ${activeTab === 'attendance' ? `
+        <!-- TAB 3: ATTENDANCE & BRANCH SHIFTS -->
+        <div class="rule-card">
+          <div class="rule-card-head">
+            <div>
+              <h3>Late Arrival &amp; Leave Defaults</h3>
+              <p class="rule-help">Define grace minutes before marking an employee late, how late arrivals convert to half-day cuts, and annual Casual Leave quota.</p>
+            </div>
+          </div>
+          <div class="grid-3">
+            <div class="field">
+              <label for="pol-grace">Late Grace Window</label>
+              <div class="input-unit-wrap">
+                <input id="pol-grace" type="number" min="0" max="120" value="${p.grace_minutes}" data-pol="grace_minutes" />
+                <span class="input-unit">min</span>
+              </div>
+              <span class="field-hint">Allowed buffer after shift start time.</span>
+            </div>
+            <div class="field">
+              <label for="pol-lates">Lates per Half-Day Cut</label>
+              <div class="input-unit-wrap">
+                <input id="pol-lates" type="number" min="1" max="30" value="${p.lates_per_half_day}" data-pol="lates_per_half_day" />
+                <span class="input-unit">lates</span>
+              </div>
+              <span class="field-hint">Triggers 0.5 day salary deduction.</span>
+            </div>
+            <div class="field">
+              <label for="pol-cl">Default Annual CL Quota</label>
+              <div class="input-unit-wrap">
+                <input id="pol-cl" type="number" min="0" max="60" value="${p.default_annual_cl}" data-pol="default_annual_cl" />
+                <span class="input-unit">days</span>
+              </div>
+              <span class="field-hint">Default Casual Leave per year for new staff.</span>
+            </div>
+          </div>
+          <div class="rule-live-preview" style="margin-top:14px">
+            <strong>Plain-English Summary:</strong> Arriving up to <strong>${p.grace_minutes} minutes</strong> past shift time counts as On Time. Every <strong>${p.lates_per_half_day} late arrivals</strong> in a month deducts <strong>0.5 day</strong> of pay. New employees receive <strong>${p.default_annual_cl} Casual Leave</strong> days per year.
+          </div>
+        </div>
+
+        <div class="rule-card">
+          <div class="rule-card-head">
+            <div>
+              <h3>Branch Reporting Times &amp; Extra-Work Caps</h3>
+              <p class="rule-help">Set Sales &amp; Service shift start times and optional monthly extra-day limits for each branch of <strong>${esc(compName)}</strong>.</p>
+            </div>
+            <button type="button" class="btn btn-sm" id="btn-rules-go-branches">Manage Branches →</button>
+          </div>
+          ${branches.length === 0 ? `
+            <div class="rule-live-preview">
+              No branches configured yet for this company. Click <strong>Manage Branches →</strong> above to add your first branch.
+            </div>
+          ` : `
+            <div class="table-wrap">
+              <table class="responsive-table">
+                <thead>
+                  <tr>
+                    <th>Branch</th>
+                    <th>Sales Shift Start</th>
+                    <th>Service Shift Start</th>
+                    <th>Cap Extra Days?</th>
+                    <th>Max Extra Days / Mo</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${branches.map((b, i) => `
+                    <tr>
+                      <td data-label="Branch"><strong>${esc(b.name)}</strong></td>
+                      <td data-label="Sales Shift Start"><input type="time" value="${esc(b.sales_time || '09:30')}" data-br-idx="${i}" data-br-key="sales_time" /></td>
+                      <td data-label="Service Shift Start"><input type="time" value="${esc(b.service_time || '09:00')}" data-br-idx="${i}" data-br-key="service_time" /></td>
+                      <td data-label="Cap Extra Days?">
+                        <label class="check" style="margin:0">
+                          <input type="checkbox" ${b.cap_enabled ? 'checked' : ''} data-br-idx="${i}" data-br-key="cap_enabled" />
+                          <span>${b.cap_enabled ? 'Enabled' : 'No Cap'}</span>
+                        </label>
+                      </td>
+                      <td data-label="Max Extra Days / Mo"><input type="number" min="0" max="31" class="cell-input input-days" value="${b.extra_work_cap ?? 4}" data-br-idx="${i}" data-br-key="extra_work_cap" /></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          `}
+        </div>
+      ` : ''}
+
+      ${activeTab === 'simulator' ? `
+        <!-- TAB 4: LIVE SALARY CALCULATOR -->
+        <div class="rule-card">
+          <div class="rule-card-head">
+            <div>
+              <h3>Live Reverse CTC Salary Calculator</h3>
+              <p class="rule-help">Test any monthly CTC budget safely here — nothing changes in your real payroll. Uses your live PF, ESI &amp; P.Tax rules.</p>
+            </div>
+          </div>
+
+          <div class="sim-preset-row">
+            <span class="sim-preset-lbl">Quick Presets:</span>
+            ${[12000, 15000, 20000, 25000, 35000, 50000].map((amt) => `
+              <button type="button" class="sim-preset-chip ${Number(state.sim.fixed_ctc) === amt ? 'active' : ''}" data-sim-preset="${amt}">${fmtINR(amt)}</button>
+            `).join('')}
+          </div>
+
+          <div class="grid-3" style="margin-top:12px">
+            <div class="field">
+              <label for="sim-ctc">Fixed Monthly Salary Band (₹)</label>
+              <div class="input-unit-wrap">
+                <span class="input-unit input-unit-left">₹</span>
+                <input id="sim-ctc" type="number" step="500" value="${state.sim.fixed_ctc}" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="sim-cal">Calendar Days / Target Days</label>
+              <div style="display:flex;gap:8px">
                 <input id="sim-cal" type="number" value="${state.sim.cal_days}" style="width:50%" title="Calendar days in month" />
                 <input id="sim-target" type="number" value="${state.sim.target_days}" style="width:50%" title="Target working days" />
               </div>
@@ -3102,10 +3491,25 @@ function renderSettings() {
               <input id="sim-worked" type="number" step="0.5" value="${state.sim.worked_days}" />
             </div>
           </div>
-          <div class="toggle-row" style="padding-top:10px;padding-bottom:2px">
-            <label class="check"><input type="checkbox" id="sim-pf" ${state.sim.pf_enabled ? 'checked' : ''} /> PF (Emp + Org)</label>
-            <label class="check"><input type="checkbox" id="sim-esi" ${state.sim.esi_enabled ? 'checked' : ''} /> ESI (Emp + Org)</label>
-            <label class="check"><input type="checkbox" id="sim-ptax" ${state.sim.ptax_enabled ? 'checked' : ''} /> WB P.Tax</label>
+
+          <div class="toggle-row" style="padding-top:12px;padding-bottom:6px">
+            <label class="check"><input type="checkbox" id="sim-pf" ${state.sim.pf_enabled ? 'checked' : ''} /> Include PF (Emp + Org)</label>
+            <label class="check"><input type="checkbox" id="sim-esi" ${state.sim.esi_enabled ? 'checked' : ''} /> Include ESI (Emp + Org)</label>
+            <label class="check"><input type="checkbox" id="sim-ptax" ${state.sim.ptax_enabled ? 'checked' : ''} /> Include WB P.Tax</label>
+          </div>
+
+          <!-- Visual Cost Split Bar -->
+          <div class="sim-split-wrap">
+            <div class="sim-split-bar" aria-label="Monthly salary cost breakdown">
+              <div class="sim-split-seg seg-inhand" style="width:${inHandShare.toFixed(1)}%" title="Employee In-Hand: ${fmtINR(simRes.inHand)}"></div>
+              <div class="sim-split-seg seg-empstat" style="width:${empStatShare.toFixed(1)}%" title="Employee Deductions: ${fmtINR(empStatTotal)}"></div>
+              <div class="sim-split-seg seg-orgstat" style="width:${orgStatShare.toFixed(1)}%" title="Employer Statutory: ${fmtINR(orgStatTotal)}"></div>
+            </div>
+            <div class="sim-legend">
+              <span><i class="sim-dot seg-inhand"></i> Employee In-Hand: <strong>${fmtINR(simRes.inHand)}</strong> (${inHandShare.toFixed(1)}%)</span>
+              <span><i class="sim-dot seg-empstat"></i> Employee Deductions: <strong>${fmtINR(empStatTotal)}</strong> (${empStatShare.toFixed(1)}%)</span>
+              <span><i class="sim-dot seg-orgstat"></i> Employer Statutory: <strong>${fmtINR(orgStatTotal)}</strong> (${orgStatShare.toFixed(1)}%)</span>
+            </div>
           </div>
 
           <div class="sim-results">
@@ -3134,95 +3538,12 @@ function renderSettings() {
               <div class="sim-metric-val">${fmtINR(simRes.inHand)}</div>
             </div>
             <div class="sim-metric highlight" style="grid-column: span 2">
-              <div class="sim-metric-label">Total All-Inclusive Cost (Band + Extra Day)</div>
+              <div class="sim-metric-label">Total All-Inclusive Company Cost</div>
               <div class="sim-metric-val">${fmtINR(simRes.totalOutflow)} <span style="font-size:12px;font-weight:500;color:var(--ink-2)">(${simRes.extraDays > 0 ? `Band ${fmtINR(simRes.total_ctc)} + Extra ${fmtINR(simRes.extraDayPay)}` : 'Strictly inside fixed band'})</span></div>
             </div>
           </div>
         </div>
-      </div>
-
-      <div class="card" style="margin-bottom:16px">
-        <h2>Customize Every Payroll Rule</h2>
-        <p class="sub">Change any rate, grace window, rounding rule, or branch cap below. Changes <strong>autosave immediately</strong> to your external SSD.</p>
-
-        <div class="grid-3">
-          <div class="field">
-            <label for="pol-grace">Late Grace Minutes</label>
-            <input id="pol-grace" type="number" value="${p.grace_minutes}" data-pol="grace_minutes" />
-          </div>
-          <div class="field">
-            <label for="pol-lates">Lates per Half-Day Deduction</label>
-            <input id="pol-lates" type="number" value="${p.lates_per_half_day}" data-pol="lates_per_half_day" />
-          </div>
-          <div class="field">
-            <label for="pol-round">Salary Rounding Mode</label>
-            <select id="pol-round" data-pol="rounding_mode">
-              <option value="nearest_rupee" ${p.rounding_mode === 'nearest_rupee' ? 'selected' : ''}>Nearest Rupee (Excel Default)</option>
-              <option value="ceil" ${p.rounding_mode === 'ceil' ? 'selected' : ''}>Round Up (₹ Ceil)</option>
-              <option value="floor" ${p.rounding_mode === 'floor' ? 'selected' : ''}>Round Down (₹ Floor)</option>
-              <option value="exact_paise" ${p.rounding_mode === 'exact_paise' ? 'selected' : ''}>Exact Paise (2 decimals)</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="pol-esi-e">Employee ESI Rate (0.0075 = 0.75%)</label>
-            <input id="pol-esi-e" type="number" step="0.0005" value="${p.esi_employee_rate}" data-pol="esi_employee_rate" />
-          </div>
-          <div class="field">
-            <label for="pol-esi-c">Employer ESI Rate (0.0325 = 3.25%)</label>
-            <input id="pol-esi-c" type="number" step="0.0005" value="${p.esi_employer_rate}" data-pol="esi_employer_rate" />
-          </div>
-          <div class="field">
-            <label for="pol-pf-e">Employee PF Rate (0.12 = 12%)</label>
-            <input id="pol-pf-e" type="number" step="0.01" value="${p.pf_employee_rate ?? 0.12}" data-pol="pf_employee_rate" />
-          </div>
-          <div class="field">
-            <label for="pol-pf-c">Employer PF Rate (0.12 = 12%)</label>
-            <input id="pol-pf-c" type="number" step="0.01" value="${p.pf_employer_rate ?? 0.12}" data-pol="pf_employer_rate" />
-          </div>
-          <div class="field">
-            <label for="pol-cl">Default Annual CL Days</label>
-            <input id="pol-cl" type="number" value="${p.default_annual_cl}" data-pol="default_annual_cl" />
-          </div>
-        </div>
-      </div>
-
-      <div class="card" style="margin-bottom:16px">
-        <h2>Branch Reporting Times &amp; Extra-Work Caps</h2>
-        <div class="table-wrap">
-          <table class="responsive-table">
-            <thead><tr><th>Branch</th><th>Sales Reporting</th><th>Service Reporting</th><th>Enable Cap?</th><th>Max Extra Days</th></tr></thead>
-            <tbody>
-              ${p.branches.map((b, i) => `
-                <tr>
-                  <td data-label="Branch"><strong>${esc(b.name)}</strong></td>
-                  <td data-label="Sales Reporting"><input type="time" value="${esc(b.sales_time)}" data-br-idx="${i}" data-br-key="sales_time" /></td>
-                  <td data-label="Service Reporting"><input type="time" value="${esc(b.service_time)}" data-br-idx="${i}" data-br-key="service_time" /></td>
-                  <td data-label="Enable Cap?"><input type="checkbox" ${b.cap_enabled ? 'checked' : ''} data-br-idx="${i}" data-br-key="cap_enabled" /></td>
-                  <td data-label="Max Extra Days"><input type="number" class="cell-input input-days" value="${b.extra_work_cap}" data-br-idx="${i}" data-br-key="extra_work_cap" /></td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="card">
-        <h2>West Bengal P.Tax Slabs</h2>
-        <div class="table-wrap">
-          <table class="responsive-table">
-            <thead><tr><th>Min Gross (₹)</th><th>Max Gross (₹)</th><th>P.Tax Deduction (₹)</th></tr></thead>
-            <tbody>
-              ${p.ptax_slabs.map((s, i) => `
-                <tr>
-                  <td data-label="Min Gross (₹)"><input type="number" class="cell-input input-wide" value="${s.min}" data-pt-idx="${i}" data-pt-key="min" /></td>
-                  <td data-label="Max Gross (₹)"><input type="number" class="cell-input input-wide" value="${s.max}" data-pt-idx="${i}" data-pt-key="max" /></td>
-                  <td data-label="P.Tax Deduction (₹)"><input type="number" class="cell-input input-wide" value="${s.amount}" data-pt-idx="${i}" data-pt-key="amount" /></td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      ` : ''}
     </div>
   `;
 }
@@ -4218,6 +4539,7 @@ function bindEvents() {
       const i = Number(ev.target.dataset.brIdx);
       const k = ev.target.dataset.brKey;
       state.store.policies.branches[i][k] = ev.target.type === 'checkbox' ? ev.target.checked : (ev.target.type === 'number' ? Number(ev.target.value) : ev.target.value);
+      if (ev.target.type === 'checkbox') render();
       scheduleAutosave('Branch rule saved');
     };
   });
@@ -4229,6 +4551,87 @@ function bindEvents() {
       render();
       scheduleAutosave('P.Tax slab saved');
     };
+  });
+
+  // v2.9 Rules Hub: 4-Tab switcher, Mode Cards, % Inputs, Presets, Statutory & P.Tax helpers
+  document.querySelectorAll('[data-settings-tab]').forEach((btn) => {
+    btn.onclick = () => {
+      state.settingsTab = btn.dataset.settingsTab;
+      render();
+    };
+  });
+  document.querySelectorAll('[data-mode-pick]').forEach((card) => {
+    card.onclick = () => {
+      state.store.policies.default_salary_mode = card.dataset.modePick;
+      render();
+      scheduleAutosave(card.dataset.modePick === 'ctc_reverse' ? 'Default set to Fixed CTC Band' : 'Default set to Standard Gross');
+    };
+  });
+  document.querySelectorAll('[data-pol-pct]').forEach((el) => {
+    el.onchange = (ev) => {
+      const k = ev.target.dataset.polPct;
+      const pct = Math.max(0, Math.min(100, Number(ev.target.value) || 0));
+      state.store.policies[k] = Number((pct / 100).toFixed(6));
+      render();
+      scheduleAutosave('Statutory rate saved');
+    };
+  });
+  bind('btn-reset-statutory', 'onclick', () => {
+    state.store.policies.pf_basic_ratio = 0.5;
+    state.store.policies.pf_employee_rate = 0.12;
+    state.store.policies.pf_employer_rate = 0.12;
+    state.store.policies.esi_employee_rate = 0.0075;
+    state.store.policies.esi_employer_rate = 0.0325;
+    render();
+    scheduleAutosave('Restored India 2026 PF & ESI defaults');
+    showToast('Restored India 2026 PF & ESI defaults');
+  });
+  bind('btn-add-ptax-slab', 'onclick', () => {
+    const slabs = state.store.policies.ptax_slabs || (state.store.policies.ptax_slabs = []);
+    const lastMax = slabs.length ? Number(slabs[slabs.length - 1].max) || 0 : 0;
+    const nextMin = lastMax >= 999999 ? 50001 : lastMax + 1;
+    slabs.push({ min: nextMin, max: 9999999, amount: 200 });
+    render();
+    scheduleAutosave('Added P.Tax slab');
+  });
+  document.querySelectorAll('[data-pt-del]').forEach((btn) => {
+    btn.onclick = () => {
+      const idx = Number(btn.dataset.ptDel);
+      if (state.store.policies.ptax_slabs.length > 1) {
+        state.store.policies.ptax_slabs.splice(idx, 1);
+        render();
+        scheduleAutosave('Removed P.Tax slab');
+      }
+    };
+  });
+  bind('btn-reset-ptax', 'onclick', () => {
+    state.store.policies.ptax_slabs = [
+      { min: 0, max: 10000, amount: 0 },
+      { min: 10001, max: 15000, amount: 110 },
+      { min: 15001, max: 25000, amount: 130 },
+      { min: 25001, max: 40000, amount: 150 },
+      { min: 40001, max: 9999999, amount: 200 }
+    ];
+    render();
+    scheduleAutosave('Restored WB 2026 P.Tax slabs');
+    showToast('Restored West Bengal 2026 P.Tax slabs');
+  });
+  bind('ptax-quick-gross', 'onchange', (ev) => {
+    state.ptaxTestGross = Math.max(0, Number(ev.target.value) || 0);
+    render();
+  });
+  document.querySelectorAll('[data-sim-preset]').forEach((chip) => {
+    chip.onclick = () => {
+      state.sim.fixed_ctc = Number(chip.dataset.simPreset) || 20000;
+      render();
+    };
+  });
+  bind('btn-rules-go-branches', 'onclick', () => {
+    state.view = 'company';
+    if (window.HRMS_V2 && typeof window.HRMS_V2.setCompanyTab === 'function') {
+      window.HRMS_V2.setCompanyTab('branches');
+    }
+    render();
   });
 
   // v2.0 Hooks: 4-Step Wizard, Employee 360°, Saved Views & Extra Modules

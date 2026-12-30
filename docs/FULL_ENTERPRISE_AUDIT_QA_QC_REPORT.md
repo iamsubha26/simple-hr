@@ -1,6 +1,6 @@
 # HRMS & Payroll v2.0 — Full Enterprise Audit, QA, QC & Testing Report
 
-- **Generated:** 2026-12-30T05:17:57.461Z
+- **Generated:** 2026-12-30T05:36:18.173Z
 - **Platform Tested:** darwin (arm64) · Node v22.24.0
 - **Portable Root:** `/Volumes/Subha_NVME/payroll`
 - **Final QC Release Score:** **100 / 100** — **PASS (PRODUCTION READY)**
@@ -13,7 +13,7 @@
 | Testing Team Leader (Functional, Concurrency, Stress & Crypto) | 30 | 6 | 0 | **30/30** |
 | Audit Team Leader (Security, RBAC, PII Vault & SSD Isolation) | 30 | 5 | 0 | **30/30** |
 | QA Team Leader (Cross-OS Portability & Zero-Config Auto-Setup) | 25 | 7 | 0 | **25/25** |
-| QC Team Leader (Zero-Defect Release Readiness & Data Integrity) | 15 | 10 | 0 | **15/15** |
+| QC Team Leader (Zero-Defect Release Readiness & Data Integrity) | 15 | 11 | 0 | **15/15** |
 
 ## Detailed Verification Evidence
 
@@ -42,11 +42,12 @@
 - **[PASS]** macOS & Linux launchers enforce Node 18+ version gate and portable vendor/node/ auto-bootstrap — macOS (.command) + Linux (.sh) Node 18+ gates & portable bootstrap verified
 
 ### QC Team Leader (Zero-Defect Release Readiness & Data Integrity)
-- **[PASS]** index.html cache-busting version matches across styles.css, modules_extra.js & app.js — All 3 assets aligned on ?v=34
+- **[PASS]** index.html cache-busting version matches across styles.css, modules_extra.js & app.js — All 3 assets aligned on ?v=35
 - **[PASS]** Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified — 1-file .zip export, SHA-256 tamper rejection, full Device-A->B restore & UI controls verified
 - **[PASS]** Company Creation, Branch Manager, Logo Upload & First-Time Onboarding Gate verified end-to-end — First-time company gate, SVG XSS guard, logo upload & branch CRUD passed
 - **[PASS]** Multi-Company Global Switcher, Per-Company Workspace Isolation & Inactive-Company Branch CRUD verified — Per-company workspace isolation, instant switching, inactive-company branch CRUD & global sidebar switcher verified
-- **[PASS]** Simple HR v2.8 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present — v2.8 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified
+- **[PASS]** Simple HR v2.9 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present — v2.9 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified
+- **[PASS]** v2.9 4-Tab Customize Rules Hub UI, % inputs, P.Tax tester & visual CTC split bar present — 4-tab beginner-friendly Rules Hub, % inputs, P.Tax quick tester & visual CTC bar verified
 - **[PASS]** Simple HR branding & copyright (Subhabrata Maity) present in UI, metadata & COPYRIGHT.md — Simple HR branding & Subhabrata Maity copyright verified across UI, metadata & COPYRIGHT.md
 - **[PASS]** Smooth wide-table horizontal scroller & sticky Employee columns active across all views — Top synced scrollbar, header wheel, Shift+Wheel, drag-pan & sticky Employee columns verified
 - **[PASS]** Single portable data/ folder rule — all persistent DB/auth/audit/key files live strictly inside data/ — 100% persistent data consolidated inside single portable data/ folder
