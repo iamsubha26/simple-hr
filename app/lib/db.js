@@ -68,10 +68,19 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(BACKUP_DIR, { recursive: true });
 
 // Zero-config bootstrap: if hrms_store.json does not exist on a brand-new machine, seed clean empty store
+// First-time users will be guided to create their Company & Branches immediately upon launch.
 if (!fs.existsSync(STORE_PATH)) {
   const initialStore = {
-    meta: { company_name: 'HRMS & Payroll Enterprise', created_at: new Date().toISOString() },
-    policies: { pf_basic_ratio: 0.5, shift_start: '10:00', grace_minutes: 15 },
+    meta: {
+      company_name: 'Simple HR',
+      version: '2.6.0',
+      currency: 'INR',
+      setup_completed: false,
+      active_company_id: null,
+      created_at: new Date().toISOString()
+    },
+    companies: [],
+    policies: { pf_basic_ratio: 0.5, shift_start: '10:00', grace_minutes: 15, branches: [] },
     employees: [],
     payroll_months: {},
     increments: [],

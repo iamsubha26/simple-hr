@@ -2,13 +2,13 @@
 
 <img src="docs/assets/simple-hr-icon.png" alt="Simple HR — Free Open-Source HRMS & Payroll Software Icon" width="128" height="128" />
 
-# Simple HR `v2.5`
+# Simple HR `v2.6`
 
 **Free, Open-Source, Zero-Config HRMS & Payroll Software for Windows 11, macOS & Linux**
 
 *Developed & Designed by **Subhabrata Maity** using AI · Thoroughly tested for everyday use & updated monthly as needed.*
 
-**`Release v2.5`** · **`MIT License`** · **`Windows 11 / macOS / Linux`** · **`Zero npm Dependencies`** · **`Zero Python Required`** · **`Single Portable data/ Folder`** · **`100/100 Enterprise QA/QC Pass`** · **`Open for Collaborators`**
+**`Release v2.6`** · **`MIT License`** · **`Windows 11 / macOS / Linux`** · **`Zero npm Dependencies`** · **`Zero Python Required`** · **`Single Portable data/ Folder`** · **`100/100 Enterprise QA/QC Pass`** · **`Open for Collaborators`**
 
 [Key Features](#-key-features) • [One-Click Install](#-one-click-installation) • [Portable Database](#-single-folder-portable-database) • [Biometric Setup](#-biometric-attendance-secureye--ebkn-m61) • [Customization](#-customization--extensibility) • [Collaborate](#-open-for-collaborators)
 
@@ -30,6 +30,7 @@ Whether you manage a growing SME, retail chain, clinic, school, factory, or corp
 
 | Module | What You Get Out of the Box |
 | :--- | :--- |
+| **Company, Logo & Branch Hub** | Guided **First-Time Company Creation Wizard** on fresh installs, multi-company switcher, **Company Logo Upload** (auto-shown in sidebar, login screen & A4 payslips), statutory registration codes (GSTIN/PAN/TAN/PF/ESIC/PT), and full **Branch CRUD** synced across all modules. |
 | **Monthly Payroll & Reverse CTC** | Auto-calculates Gross-to-Net and **Reverse CTC-to-Gross** payroll with Pro-Rata Attendance, LOP, Over-Time, Arrears, Loans/Advances, Bank Bulk Payout CSV/XLSX, UTR Reconciliation, and A4 Printable Payslips. |
 | **2026 Indian Statutory Compliance** | Built-in **EPFO ECR** text/Excel exports, **ESIC Monthly Contribution (MC)**, **West Bengal Professional Tax (Form III)**, **TDS (New/Old Regime & Form 130)**, and **2-Day Full & Final (FnF) / Gratuity** settlements. |
 | **Biometric Attendance & Device Hub** | Native **Secureye / EBKN M61** protocol support (`FkWeb` HTTP JSON, F500 WebSocket, LogClient TCP XML), **1-Click LAN Auto-Discovery**, permanent Device Serial Number (`DeviceSN`) CRUD, searchable/sortable **Employee PIN Mapper**, and **Auto-Arrange Biometric Excel Importer**. |
@@ -136,7 +137,7 @@ node tests/full_enterprise_audit.js
 
 ## 📄 Copyright & Open-Source License
 
-- **Software:** Simple HR (v2.5 Enterprise Edition) — see [CHANGELOG.md](CHANGELOG.md)
+- **Software:** Simple HR (v2.6 Enterprise Edition) — see [CHANGELOG.md](CHANGELOG.md)
 - **Author & Designer:** Developed and designed by **Subhabrata Maity** using AI.
 - **Maintenance:** Thoroughly tested for everyday operational use and updated monthly as needed.
 - **License:** Released under the **[MIT License](LICENSE)** — Copyright © 2026 **Subhabrata Maity**. Free for personal, business, and open-source use with attribution.

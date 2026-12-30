@@ -1,6 +1,6 @@
 # Copyright & Authorship Notice
 
-**Software:** Simple HR (v2.5 Enterprise Edition)  
+**Software:** Simple HR (v2.6 Enterprise Edition)  
 **Copyright © 2026 Subhabrata Maity. All rights reserved.**
 
 - **Author & Designer:** Developed and designed by **Subhabrata Maity** using AI.

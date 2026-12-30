@@ -1,0 +1,428 @@
+'use strict';
+
+// ============================================================================
+// Simple HR v2.6 — Company, Branch & Logo Management Engine
+// Zero external dependencies · 100% Portable inside single data/ folder
+// ============================================================================
+
+const crypto = require('node:crypto');
+
+const MAX_LOGO_DATA_URL_LEN = 750000; // ~550 KB binary image cap for fast ACID JSON saves
+
+function slugId(prefix, seed) {
+  const base = String(seed || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 24);
+  const rand = crypto.randomBytes(3).toString('hex');
+  return `${prefix}_${base || 'item'}_${rand}`;
+}
+
+function cleanStr(v, maxLen = 200) {
+  return String(v == null ? '' : v).trim().slice(0, maxLen);
+}
+
+function validateLogoDataUrl(dataUrl) {
+  if (dataUrl === undefined || dataUrl === null || dataUrl === '') return '';
+  if (typeof dataUrl !== 'string') throw new Error('Logo must be a valid image Data URL');
+  const trimmed = dataUrl.trim();
+  if (!trimmed) return '';
+  if (trimmed.length > MAX_LOGO_DATA_URL_LEN) {
+    throw new Error('Company logo is too large (maximum 500 KB). Please choose a smaller PNG, JPG, WebP, or SVG image.');
+  }
+  const m = trimmed.match(/^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!m) {
+    throw new Error('Unsupported logo format. Please upload a PNG, JPG, WebP, or SVG image.');
+  }
+  if (m[1].toLowerCase() === 'svg+xml') {
+    const decoded = Buffer.from(m[2].replace(/\s+/g, ''), 'base64').toString('utf8');
+    if (/<script\b|javascript:|on\w+\s*=/i.test(decoded)) {
+      throw new Error('SVG logo contains disallowed active script content.');
+    }
+  }
+  return trimmed;
+}
+
+function normalizeBranch(raw, fallbackIdx = 0) {
+  const name = cleanStr(raw?.name || raw?.id || `Branch ${fallbackIdx + 1}`, 80);
+  if (!name) throw new Error('Branch name is required');
+  const id = cleanStr(raw?.id || name, 80) || slugId('br', name);
+  const code = cleanStr(raw?.code || name.replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase() || `BR${fallbackIdx + 1}`, 16);
+  const extraCap = Number(raw?.extra_work_cap);
+  return {
+    id,
+    name,
+    code,
+    city: cleanStr(raw?.city || '', 80),
+    state: cleanStr(raw?.state || 'West Bengal', 80),
+    address: cleanStr(raw?.address || '', 240),
+    phone: cleanStr(raw?.phone || '', 32),
+    sales_time: cleanStr(raw?.sales_time || '09:45', 10) || '09:45',
+    service_time: cleanStr(raw?.service_time || '10:00', 10) || '10:00',
+    extra_work_cap: Number.isFinite(extraCap) && extraCap >= 0 ? extraCap : 2,
+    cap_enabled: raw?.cap_enabled !== undefined ? Boolean(raw.cap_enabled) : true,
+    is_hq: Boolean(raw?.is_hq),
+    active: raw?.active !== undefined ? Boolean(raw.active) : true
+  };
+}
+
+function ensureCompaniesModel(store) {
+  if (!store || typeof store !== 'object') return store;
+  if (!store.meta || typeof store.meta !== 'object') store.meta = {};
+  if (!store.policies || typeof store.policies !== 'object') store.policies = {};
+  if (!Array.isArray(store.companies)) store.companies = [];
+
+  const hasLegacyData =
+    (Array.isArray(store.employees) && store.employees.length > 0) ||
+    (Array.isArray(store.policies.branches) && store.policies.branches.length > 0);
+
+  if (store.companies.length === 0) {
+    if (hasLegacyData) {
+      // Seamless non-destructive upgrade for existing databases with live employees/branches
+      const legacyBranches = (store.policies.branches || []).length
+        ? store.policies.branches.map((b, i) => normalizeBranch({ ...b, is_hq: i === 0 }, i))
+        : [normalizeBranch({ id: 'HQ', name: 'Head Office', code: 'HQ', is_hq: true }, 0)];
+      const legacyName = cleanStr(
+        store.meta.company_name && store.meta.company_name !== 'HRMS & Payroll Enterprise'
+          ? store.meta.company_name
+          : 'My Company',
+        120
+      );
+      const cmp = {
+        id: 'cmp_primary',
+        name: legacyName,
+        legal_name: cleanStr(store.meta.company_legal_name || legacyName, 160),
+        tagline: cleanStr(store.meta.company_tagline || '', 160),
+        logo_data_url: cleanStr(store.meta.company_logo || '', MAX_LOGO_DATA_URL_LEN),
+        address: cleanStr(store.meta.company_address || '', 260),
+        city: cleanStr(store.meta.company_city || '', 80),
+        state: cleanStr(store.meta.company_state || 'West Bengal', 80),
+        pincode: cleanStr(store.meta.company_pincode || '', 16),
+        phone: cleanStr(store.meta.company_phone || '', 32),
+        email: cleanStr(store.meta.company_email || '', 120),
+        website: cleanStr(store.meta.company_website || '', 160),
+        gstin: cleanStr(store.meta.company_gstin || '', 24),
+        pan: cleanStr(store.meta.company_pan || '', 16),
+        tan: cleanStr(store.meta.company_tan || '', 16),
+        pf_code: cleanStr(store.meta.company_pf_code || '', 40),
+        esic_code: cleanStr(store.meta.company_esic_code || '', 40),
+        pt_reg_no: cleanStr(store.meta.company_pt_reg_no || '', 40),
+        currency: cleanStr(store.meta.currency || 'INR', 10) || 'INR',
+        fy_start_month: Number(store.meta.fy_start_month || 4),
+        branches: legacyBranches,
+        created_at: store.meta.created_at || store.meta.generated_at || new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      };
+      store.companies.push(cmp);
+      store.meta.active_company_id = cmp.id;
+      if (store.meta.setup_completed === undefined) store.meta.setup_completed = true;
+    } else {
+      // Brand-new fresh installation: require first-time company creation wizard
+      store.meta.active_company_id = null;
+      store.meta.setup_completed = false;
+      if (!Array.isArray(store.policies.branches)) store.policies.branches = [];
+      return store;
+    }
+  }
+
+  // Ensure active_company_id points to a valid company
+  let active = store.companies.find((c) => c.id === store.meta.active_company_id);
+  if (!active) {
+    active = store.companies[0];
+    store.meta.active_company_id = active.id;
+  }
+  if (store.meta.setup_completed === undefined) store.meta.setup_completed = true;
+  syncActiveCompanyToLegacy(store);
+  return store;
+}
+
+function getActiveCompany(store) {
+  ensureCompaniesModel(store);
+  if (!store.companies.length) return null;
+  return store.companies.find((c) => c.id === store.meta.active_company_id) || store.companies[0];
+}
+
+function syncActiveCompanyToLegacy(store) {
+  const active = store.companies.find((c) => c.id === store.meta.active_company_id) || store.companies[0];
+  if (!active) return;
+  if (!Array.isArray(active.branches) || active.branches.length === 0) {
+    active.branches = [normalizeBranch({ id: 'HQ', name: 'Head Office', code: 'HQ', is_hq: true }, 0)];
+  }
+  store.meta.active_company_id = active.id;
+  store.meta.company_name = active.name;
+  store.meta.company_legal_name = active.legal_name || active.name;
+  store.meta.company_tagline = active.tagline || '';
+  store.meta.company_logo = active.logo_data_url || '';
+  store.meta.company_address = active.address || '';
+  store.meta.company_city = active.city || '';
+  store.meta.company_state = active.state || 'West Bengal';
+  store.meta.company_pincode = active.pincode || '';
+  store.meta.company_phone = active.phone || '';
+  store.meta.company_email = active.email || '';
+  store.meta.company_website = active.website || '';
+  store.meta.company_gstin = active.gstin || '';
+  store.meta.company_pan = active.pan || '';
+  store.meta.company_tan = active.tan || '';
+  store.meta.company_pf_code = active.pf_code || '';
+  store.meta.company_esic_code = active.esic_code || '';
+  store.meta.company_pt_reg_no = active.pt_reg_no || '';
+  store.meta.currency = active.currency || 'INR';
+  if (!store.policies || typeof store.policies !== 'object') store.policies = {};
+  store.policies.branches = active.branches.filter((b) => b.active !== false).map((b) => ({
+    id: b.id,
+    name: b.name,
+    code: b.code,
+    city: b.city || '',
+    state: b.state || active.state || 'West Bengal',
+    address: b.address || '',
+    phone: b.phone || '',
+    sales_time: b.sales_time || '09:45',
+    service_time: b.service_time || '10:00',
+    extra_work_cap: Number(b.extra_work_cap ?? 2),
+    cap_enabled: b.cap_enabled !== false,
+    is_hq: Boolean(b.is_hq),
+    active: b.active !== false
+  }));
+}
+
+function createCompany(store, payload = {}) {
+  ensureCompaniesModel(store);
+  const name = cleanStr(payload.name, 120);
+  if (!name) throw new Error('Company name is required');
+  const logo = validateLogoDataUrl(payload.logo_data_url || '');
+
+  let branches = [];
+  if (Array.isArray(payload.branches) && payload.branches.length > 0) {
+    branches = payload.branches
+      .filter((b) => cleanStr(b?.name || b, 80))
+      .map((b, i) => normalizeBranch(typeof b === 'string' ? { name: b, is_hq: i === 0 } : b, i));
+  }
+  if (branches.length === 0) {
+    const firstBranchName = cleanStr(payload.primary_branch_name || 'Head Office', 80) || 'Head Office';
+    branches = [
+      normalizeBranch({
+        id: firstBranchName,
+        name: firstBranchName,
+        code: cleanStr(payload.primary_branch_code || 'HQ', 16) || 'HQ',
+        city: cleanStr(payload.city || '', 80),
+        state: cleanStr(payload.state || 'West Bengal', 80),
+        address: cleanStr(payload.address || '', 240),
+        phone: cleanStr(payload.phone || '', 32),
+        sales_time: cleanStr(payload.sales_time || '09:45', 10) || '09:45',
+        service_time: cleanStr(payload.service_time || '10:00', 10) || '10:00',
+        extra_work_cap: Number(payload.extra_work_cap ?? 2),
+        cap_enabled: true,
+        is_hq: true,
+        active: true
+      }, 0)
+    ];
+  } else if (!branches.some((b) => b.is_hq)) {
+    branches[0].is_hq = true;
+  }
+
+  const now = new Date().toISOString();
+  const company = {
+    id: slugId('cmp', name),
+    name,
+    legal_name: cleanStr(payload.legal_name || name, 160),
+    tagline: cleanStr(payload.tagline || '', 160),
+    logo_data_url: logo,
+    address: cleanStr(payload.address || '', 260),
+    city: cleanStr(payload.city || '', 80),
+    state: cleanStr(payload.state || 'West Bengal', 80),
+    pincode: cleanStr(payload.pincode || '', 16),
+    phone: cleanStr(payload.phone || '', 32),
+    email: cleanStr(payload.email || '', 120),
+    website: cleanStr(payload.website || '', 160),
+    gstin: cleanStr(payload.gstin || '', 24).toUpperCase(),
+    pan: cleanStr(payload.pan || '', 16).toUpperCase(),
+    tan: cleanStr(payload.tan || '', 16).toUpperCase(),
+    pf_code: cleanStr(payload.pf_code || '', 40).toUpperCase(),
+    esic_code: cleanStr(payload.esic_code || '', 40).toUpperCase(),
+    pt_reg_no: cleanStr(payload.pt_reg_no || '', 40).toUpperCase(),
+    currency: cleanStr(payload.currency || 'INR', 10) || 'INR',
+    fy_start_month: Number(payload.fy_start_month || 4),
+    branches,
+    created_at: now,
+    updated_at: now
+  };
+
+  store.companies.push(company);
+  store.meta.active_company_id = company.id;
+  store.meta.setup_completed = true;
+  syncActiveCompanyToLegacy(store);
+  return company;
+}
+
+function updateCompany(store, companyId, payload = {}) {
+  ensureCompaniesModel(store);
+  const cmp = store.companies.find((c) => c.id === companyId);
+  if (!cmp) throw new Error('Company not found');
+
+  if (payload.name !== undefined) {
+    const nm = cleanStr(payload.name, 120);
+    if (!nm) throw new Error('Company name cannot be empty');
+    cmp.name = nm;
+  }
+  if (payload.legal_name !== undefined) cmp.legal_name = cleanStr(payload.legal_name, 160) || cmp.name;
+  if (payload.tagline !== undefined) cmp.tagline = cleanStr(payload.tagline, 160);
+  if (payload.logo_data_url !== undefined) cmp.logo_data_url = validateLogoDataUrl(payload.logo_data_url);
+  if (payload.address !== undefined) cmp.address = cleanStr(payload.address, 260);
+  if (payload.city !== undefined) cmp.city = cleanStr(payload.city, 80);
+  if (payload.state !== undefined) cmp.state = cleanStr(payload.state, 80);
+  if (payload.pincode !== undefined) cmp.pincode = cleanStr(payload.pincode, 16);
+  if (payload.phone !== undefined) cmp.phone = cleanStr(payload.phone, 32);
+  if (payload.email !== undefined) cmp.email = cleanStr(payload.email, 120);
+  if (payload.website !== undefined) cmp.website = cleanStr(payload.website, 160);
+  if (payload.gstin !== undefined) cmp.gstin = cleanStr(payload.gstin, 24).toUpperCase();
+  if (payload.pan !== undefined) cmp.pan = cleanStr(payload.pan, 16).toUpperCase();
+  if (payload.tan !== undefined) cmp.tan = cleanStr(payload.tan, 16).toUpperCase();
+  if (payload.pf_code !== undefined) cmp.pf_code = cleanStr(payload.pf_code, 40).toUpperCase();
+  if (payload.esic_code !== undefined) cmp.esic_code = cleanStr(payload.esic_code, 40).toUpperCase();
+  if (payload.pt_reg_no !== undefined) cmp.pt_reg_no = cleanStr(payload.pt_reg_no, 40).toUpperCase();
+  if (payload.currency !== undefined) cmp.currency = cleanStr(payload.currency, 10) || 'INR';
+  if (payload.fy_start_month !== undefined) {
+    const m = Number(payload.fy_start_month);
+    if (Number.isInteger(m) && m >= 1 && m <= 12) cmp.fy_start_month = m;
+  }
+  cmp.updated_at = new Date().toISOString();
+  store.meta.setup_completed = true;
+  if (store.meta.active_company_id === cmp.id) syncActiveCompanyToLegacy(store);
+  return cmp;
+}
+
+function activateCompany(store, companyId) {
+  ensureCompaniesModel(store);
+  const cmp = store.companies.find((c) => c.id === companyId);
+  if (!cmp) throw new Error('Company not found');
+  store.meta.active_company_id = cmp.id;
+  store.meta.setup_completed = true;
+  syncActiveCompanyToLegacy(store);
+  return cmp;
+}
+
+function deleteCompany(store, companyId) {
+  ensureCompaniesModel(store);
+  if (store.companies.length <= 1) {
+    throw new Error('Cannot delete the only company. Create another company first.');
+  }
+  const idx = store.companies.findIndex((c) => c.id === companyId);
+  if (idx === -1) throw new Error('Company not found');
+  const [removed] = store.companies.splice(idx, 1);
+  if (store.meta.active_company_id === companyId) {
+    store.meta.active_company_id = store.companies[0].id;
+  }
+  syncActiveCompanyToLegacy(store);
+  return removed;
+}
+
+function addBranch(store, companyId, payload = {}) {
+  ensureCompaniesModel(store);
+  const cmp = store.companies.find((c) => c.id === companyId);
+  if (!cmp) throw new Error('Company not found');
+  if (!Array.isArray(cmp.branches)) cmp.branches = [];
+
+  const name = cleanStr(payload.name, 80);
+  if (!name) throw new Error('Branch name is required');
+  if (cmp.branches.some((b) => b.name.toLowerCase() === name.toLowerCase())) {
+    throw new Error(`Branch "${name}" already exists in ${cmp.name}`);
+  }
+
+  const branch = normalizeBranch({
+    ...payload,
+    id: cleanStr(payload.id || name, 80),
+    name,
+    state: payload.state || cmp.state || 'West Bengal'
+  }, cmp.branches.length);
+
+  if (branch.is_hq) {
+    cmp.branches.forEach((b) => { b.is_hq = false; });
+  } else if (!cmp.branches.some((b) => b.is_hq)) {
+    branch.is_hq = true;
+  }
+
+  cmp.branches.push(branch);
+  cmp.updated_at = new Date().toISOString();
+  if (store.meta.active_company_id === cmp.id) syncActiveCompanyToLegacy(store);
+  return branch;
+}
+
+function updateBranch(store, companyId, branchId, payload = {}) {
+  ensureCompaniesModel(store);
+  const cmp = store.companies.find((c) => c.id === companyId);
+  if (!cmp) throw new Error('Company not found');
+  const idx = (cmp.branches || []).findIndex((b) => b.id === branchId || b.name === branchId);
+  if (idx === -1) throw new Error('Branch not found');
+
+  const existing = cmp.branches[idx];
+  const oldName = existing.name;
+  const newName = payload.name !== undefined ? cleanStr(payload.name, 80) : oldName;
+  if (!newName) throw new Error('Branch name cannot be empty');
+  if (
+    newName.toLowerCase() !== oldName.toLowerCase() &&
+    cmp.branches.some((b, i) => i !== idx && b.name.toLowerCase() === newName.toLowerCase())
+  ) {
+    throw new Error(`Another branch named "${newName}" already exists`);
+  }
+
+  const updated = normalizeBranch({
+    ...existing,
+    ...payload,
+    id: existing.id,
+    name: newName
+  }, idx);
+
+  if (updated.is_hq) {
+    cmp.branches.forEach((b, i) => { if (i !== idx) b.is_hq = false; });
+  }
+  cmp.branches[idx] = updated;
+
+  // Keep employee branch references synchronized when renaming an active company's branch
+  if (store.meta.active_company_id === cmp.id && newName !== oldName && Array.isArray(store.employees)) {
+    store.employees.forEach((e) => {
+      if (e.branch === oldName) e.branch = newName;
+    });
+  }
+
+  cmp.updated_at = new Date().toISOString();
+  if (store.meta.active_company_id === cmp.id) syncActiveCompanyToLegacy(store);
+  return updated;
+}
+
+function deleteBranch(store, companyId, branchId) {
+  ensureCompaniesModel(store);
+  const cmp = store.companies.find((c) => c.id === companyId);
+  if (!cmp) throw new Error('Company not found');
+  if ((cmp.branches || []).length <= 1) {
+    throw new Error('Cannot delete the only branch. A company must have at least one branch.');
+  }
+  const idx = cmp.branches.findIndex((b) => b.id === branchId || b.name === branchId);
+  if (idx === -1) throw new Error('Branch not found');
+
+  const target = cmp.branches[idx];
+  const empCount = (store.employees || []).filter((e) => e.branch === target.name).length;
+  if (store.meta.active_company_id === cmp.id && empCount > 0) {
+    throw new Error(`Cannot delete "${target.name}" because ${empCount} employee(s) are assigned to it. Reassign them first.`);
+  }
+
+  cmp.branches.splice(idx, 1);
+  if (target.is_hq && cmp.branches.length > 0) cmp.branches[0].is_hq = true;
+  cmp.updated_at = new Date().toISOString();
+  if (store.meta.active_company_id === cmp.id) syncActiveCompanyToLegacy(store);
+  return target;
+}
+
+module.exports = {
+  ensureCompaniesModel,
+  getActiveCompany,
+  syncActiveCompanyToLegacy,
+  validateLogoDataUrl,
+  createCompany,
+  updateCompany,
+  activateCompany,
+  deleteCompany,
+  addBranch,
+  updateBranch,
+  deleteBranch
+};

@@ -3435,12 +3435,21 @@ function buildPayslipHTML(r, e, mobj, ym) {
   const esiOrg = Number(r.com_esi || 0);
   const totalOrg = pfOrg + esiOrg;
 
+  const cmpMeta = state.store?.meta || {};
+  const cmpName = cmpMeta.company_name || 'Simple HR';
+  const cmpLogo = cmpMeta.company_logo || '';
+  const cmpAddrParts = [cmpMeta.company_address, cmpMeta.company_city, cmpMeta.company_state, cmpMeta.company_pincode].filter(Boolean);
+  const cmpAddr = cmpAddrParts.join(', ');
   return `
     <div class="ps-sheet">
       <div class="ps-header">
-        <div>
-          <div class="ps-company">SALARY SLIP / PAYSLIP</div>
-          <div class="ps-subtitle">Simple HR · ${esc(r.branch)} Branch (${esc(r.department)})</div>
+        <div class="ps-header-brand">
+          ${cmpLogo ? `<img src="${esc(cmpLogo)}" alt="${esc(cmpName)}" class="ps-logo-img" />` : ''}
+          <div>
+            <div class="ps-company">${esc(cmpName)}</div>
+            <div class="ps-subtitle">SALARY SLIP / PAYSLIP · ${esc(r.branch)} Branch (${esc(r.department)})</div>
+            ${cmpAddr ? `<div class="ps-subtitle" style="font-size:10.5px;margin-top:2px">${esc(cmpAddr)}</div>` : ''}
+          </div>
         </div>
         <div class="ps-period-box">
           <div class="ps-period-title">Pay Period</div>
@@ -3633,6 +3642,7 @@ function render() {
     attendance: 'Attendance, Shifts & Leave Balances',
     compliance: '2026 Indian Compliance & Exports Hub',
     operations: 'Biometric, Arrears/Loans & Bank UTR Ops',
+    company: 'Company Profile & Branches',
     settings: 'Customize Every Rule & Policy',
     qa: 'Security, Immutable Audit Log & Backups'
   };
@@ -3653,6 +3663,7 @@ function render() {
   else if (state.view === 'attendance') root.innerHTML = renderAttendance();
   else if (state.view === 'compliance' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderComplianceView();
   else if (state.view === 'operations' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderOperationsView();
+  else if (state.view === 'company' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderCompanyView();
   else if (state.view === 'settings') root.innerHTML = renderSettings();
   else if (state.view === 'qa' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderGovernanceView();
   else if (state.view === 'qa') root.innerHTML = renderQA();
@@ -4240,6 +4251,10 @@ async function loadAuthenticatedStore() {
     qp.className = g.status === 'PASS' ? 'badge badge-pass' : 'badge badge-risk';
     qp.textContent = `QA/QC ${g.score_total}/100 (${g.status})`;
   }
+  if (window.HRMS_V2) {
+    window.HRMS_V2.applyCompanyBranding?.(state.store);
+    window.HRMS_V2.checkFirstTimeCompanySetup?.(state.store);
+  }
   if (window.HRMS_V2 && (state.view === 'compliance' || state.view === 'qa' || state.view === 'operations')) {
     await window.HRMS_V2.loadViewData(state.view);
   }
@@ -4252,6 +4267,7 @@ async function bootstrap() {
     window.HRMS_V2.initTheme();
     window.HRMS_V2.wireAuthUI();
     window.HRMS_V2.initCmdK();
+    window.HRMS_V2.loadPublicBranding?.();
     try {
       const meRes = await fetch('/api/auth/me');
       const me = await meRes.json();

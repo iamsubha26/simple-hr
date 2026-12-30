@@ -1683,6 +1683,7 @@ window.HRMS_V2 = (() => {
   }
 
   function bindExtraEvents() {
+    bindCompanyEvents();
     document.querySelectorAll('[data-comp-tab]').forEach((b) => {
       b.onclick = () => { v2State.compTab = b.dataset.compTab; window.render(); };
     });
@@ -2577,6 +2578,680 @@ window.HRMS_V2 = (() => {
     refreshTableAndChrome();
   }
 
+  // ==========================================================================
+  // COMPANY CREATION, LOGO UPLOAD, BRANCH MANAGER & FIRST-TIME SETUP (v2.6)
+  // ==========================================================================
+  const DEFAULT_APP_ICON = '/favicon.png?v=32';
+
+  function readLogoFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      if (!file) return reject(new Error('No file selected'));
+      const okTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/svg+xml'];
+      if (!okTypes.includes((file.type || '').toLowerCase())) {
+        return reject(new Error('Please select a PNG, JPG, WebP, or SVG image.'));
+      }
+      if (file.type === 'image/svg+xml') {
+        if (file.size > 400000) return reject(new Error('SVG logo must be under 400 KB.'));
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || ''));
+        r.onerror = () => reject(new Error('Failed to read SVG file.'));
+        r.readAsDataURL(file);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Failed to read image file.'));
+      reader.onload = () => {
+        const raw = String(reader.result || '');
+        const img = new Image();
+        img.onerror = () => reject(new Error('Invalid image file.'));
+        img.onload = () => {
+          const maxSide = 360;
+          let w = img.naturalWidth || img.width || 256;
+          let h = img.naturalHeight || img.height || 256;
+          if (w > maxSide || h > maxSide || raw.length > 500000) {
+            const scale = Math.min(maxSide / w, maxSide / h, 1);
+            w = Math.max(1, Math.round(w * scale));
+            h = Math.max(1, Math.round(h * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            const outType = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+            resolve(canvas.toDataURL(outType, 0.9));
+          } else {
+            resolve(raw);
+          }
+        };
+        img.src = raw;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function loadPublicBranding() {
+    try {
+      const res = await fetch('/api/company/branding');
+      const d = await res.json();
+      if (!d || !d.ok) return;
+      const authLogo = document.getElementById('auth-logo-img');
+      const authTitle = document.getElementById('auth-title');
+      const authSub = document.getElementById('auth-company-sub');
+      if (authLogo) authLogo.src = d.logo_data_url || DEFAULT_APP_ICON;
+      if (authTitle && d.setup_completed && d.company_name) authTitle.textContent = d.company_name;
+      if (authSub) {
+        authSub.textContent = d.setup_completed
+          ? (d.tagline || 'Simple HR v2.6 · Portable ACID · 2026 India Compliance')
+          : 'Simple HR v2.6 · Sign in to set up your company';
+      }
+    } catch (_) {}
+  }
+
+  function applyCompanyBranding(store) {
+    const meta = store?.meta || {};
+    const companies = store?.companies || [];
+    const active = companies.find((c) => c.id === meta.active_company_id) || companies[0] || null;
+    const logoSrc = active?.logo_data_url || meta.company_logo || DEFAULT_APP_ICON;
+    const cmpName = active?.name || (meta.company_name && meta.company_name !== 'HRMS & Payroll Enterprise' ? meta.company_name : 'Simple HR');
+    const railLogo = document.getElementById('rail-logo-img');
+    const railTitle = document.getElementById('rail-company-title');
+    const railSub = document.getElementById('rail-company-sub');
+    if (railLogo) railLogo.src = logoSrc;
+    if (railTitle) railTitle.textContent = cmpName;
+    if (railSub) railSub.textContent = active ? `Simple HR v2.6 · ${(active.branches || []).length} Branch${(active.branches || []).length === 1 ? '' : 'es'}` : 'v2.6 · Portable SSD';
+    const authLogo = document.getElementById('auth-logo-img');
+    const authTitle = document.getElementById('auth-title');
+    if (authLogo) authLogo.src = logoSrc;
+    if (authTitle && active) authTitle.textContent = cmpName;
+  }
+
+  function checkFirstTimeCompanySetup(store) {
+    const gate = document.getElementById('company-onboarding-gate');
+    if (!gate) return;
+    const needsSetup = !store?.meta?.setup_completed || !(store?.companies || []).length;
+    if (!needsSetup) {
+      gate.style.display = 'none';
+      gate.innerHTML = '';
+      return;
+    }
+    let draftLogo = '';
+    const extraBranches = [];
+    gate.style.display = 'flex';
+    gate.innerHTML = `
+      <div class="onboarding-card">
+        <div class="auth-brand" style="margin-bottom:14px">
+          <div class="brand-mark brand-mark-icon"><img id="onb-logo-preview" src="${DEFAULT_APP_ICON}" alt="Company Logo" class="brand-mark-img" style="width:48px;height:48px" /></div>
+          <div>
+            <span class="badge badge-info" style="margin-bottom:4px">First-Time Setup · Simple HR v2.6</span>
+            <h1 id="onboard-title" style="margin:0;font-size:20px;font-weight:800">Create Your Company Profile</h1>
+            <div style="font-size:12.5px;color:var(--muted)">Set up your company name, optional logo, and first branch to start using Simple HR. All data stays strictly inside your portable <code>data/</code> folder.</div>
+          </div>
+        </div>
+        <form id="onb-company-form" style="display:grid;gap:14px">
+          <div class="logo-upload-row">
+            <div class="company-logo-box"><img id="onb-logo-box-img" src="${DEFAULT_APP_ICON}" alt="Logo Preview" /></div>
+            <div style="flex:1;min-width:180px">
+              <div style="font-weight:700;font-size:13px">Company Logo (Optional)</div>
+              <div style="font-size:11.5px;color:var(--muted)">Shown in sidebar, login screen &amp; A4 printable payslips (PNG, JPG, WebP, SVG).</div>
+              <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+                <label class="btn btn-sm" style="cursor:pointer">Upload Logo<input id="onb-logo-file" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" style="display:none" /></label>
+                <button type="button" class="btn btn-sm" id="onb-logo-clear" style="display:none">Remove</button>
+              </div>
+            </div>
+          </div>
+          <div class="company-form-grid-2">
+            <div class="field"><label for="onb-name">Company Name *</label><input id="onb-name" required placeholder="e.g., Bindubala Trading Pvt. Ltd." /></div>
+            <div class="field"><label for="onb-legal">Legal / Trade Name</label><input id="onb-legal" placeholder="Same as company name if blank" /></div>
+            <div class="field"><label for="onb-branch">Primary Branch / Head Office *</label><input id="onb-branch" required value="Head Office" placeholder="e.g., Kolkata HQ / Tamluk" /></div>
+            <div class="field"><label for="onb-branch-code">Branch Code</label><input id="onb-branch-code" value="HQ" placeholder="HQ" /></div>
+            <div class="field"><label for="onb-city">City</label><input id="onb-city" placeholder="e.g., Kolkata" /></div>
+            <div class="field"><label for="onb-state">State</label><input id="onb-state" value="West Bengal" /></div>
+            <div class="field"><label for="onb-phone">Phone</label><input id="onb-phone" placeholder="+91 ..." /></div>
+            <div class="field"><label for="onb-email">Company Email</label><input id="onb-email" type="email" placeholder="hr@company.com" /></div>
+          </div>
+          <div class="field"><label for="onb-address">Registered Address</label><input id="onb-address" placeholder="Street, Area, PIN Code" /></div>
+          <div class="company-form-grid">
+            <div class="field"><label for="onb-gstin">GSTIN (Optional)</label><input id="onb-gstin" placeholder="19AAAAA0000A1Z5" /></div>
+            <div class="field"><label for="onb-pf">EPFO / PF Code (Optional)</label><input id="onb-pf" placeholder="WB/CAL/0000000" /></div>
+            <div class="field"><label for="onb-esic">ESIC Code (Optional)</label><input id="onb-esic" placeholder="41000000000000000" /></div>
+          </div>
+          <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <strong style="font-size:12.5px">Additional Branches (Optional)</strong>
+              <div style="display:flex;gap:6px">
+                <input id="onb-extra-branch" placeholder="Add branch name (e.g., Contai)" style="height:30px;padding:0 10px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--ink);font-size:12.5px" />
+                <button type="button" class="btn btn-sm" id="onb-add-branch-btn">+ Add Branch</button>
+              </div>
+            </div>
+            <div id="onb-extra-branches-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;font-size:12px;color:var(--muted)">You can also add or edit branches anytime under Company &amp; Branches.</div>
+          </div>
+          <div id="onb-error" class="auth-error" style="display:none"></div>
+          <div style="display:flex;justify-content:flex-end;gap:10px">
+            <button type="submit" class="btn btn-primary" id="onb-submit-btn" style="height:40px;padding:0 22px;font-weight:700">Create Company &amp; Launch Simple HR</button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    const renderExtraChips = () => {
+      const box = document.getElementById('onb-extra-branches-list');
+      if (!box) return;
+      if (!extraBranches.length) {
+        box.innerHTML = 'You can also add or edit branches anytime under Company &amp; Branches.';
+        return;
+      }
+      box.innerHTML = extraBranches.map((bn, idx) => `
+        <span class="badge badge-info" style="display:inline-flex;align-items:center;gap:6px">
+          ${esc(bn)}
+          <button type="button" data-onb-rm-br="${idx}" style="border:none;background:none;color:inherit;cursor:pointer;font-weight:800;padding:0">×</button>
+        </span>
+      `).join('');
+      box.querySelectorAll('[data-onb-rm-br]').forEach((btn) => {
+        btn.onclick = () => { extraBranches.splice(Number(btn.dataset.onbRmBr), 1); renderExtraChips(); };
+      });
+    };
+
+    document.getElementById('onb-add-branch-btn').onclick = () => {
+      const inp = document.getElementById('onb-extra-branch');
+      const val = (inp.value || '').trim();
+      if (!val) return;
+      if (!extraBranches.some((b) => b.toLowerCase() === val.toLowerCase())) extraBranches.push(val);
+      inp.value = '';
+      renderExtraChips();
+    };
+
+    document.getElementById('onb-logo-file').onchange = async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      try {
+        draftLogo = await readLogoFileAsDataUrl(f);
+        document.getElementById('onb-logo-box-img').src = draftLogo;
+        document.getElementById('onb-logo-preview').src = draftLogo;
+        document.getElementById('onb-logo-clear').style.display = 'inline-flex';
+      } catch (err) {
+        showToast(err.message || 'Logo upload failed');
+      }
+    };
+    document.getElementById('onb-logo-clear').onclick = () => {
+      draftLogo = '';
+      document.getElementById('onb-logo-box-img').src = DEFAULT_APP_ICON;
+      document.getElementById('onb-logo-preview').src = DEFAULT_APP_ICON;
+      document.getElementById('onb-logo-clear').style.display = 'none';
+      document.getElementById('onb-logo-file').value = '';
+    };
+
+    document.getElementById('onb-company-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById('onb-error');
+      const submitBtn = document.getElementById('onb-submit-btn');
+      errEl.style.display = 'none';
+      const primaryBranch = (document.getElementById('onb-branch').value || '').trim() || 'Head Office';
+      const primaryCode = (document.getElementById('onb-branch-code').value || '').trim() || 'HQ';
+      const stateVal = (document.getElementById('onb-state').value || '').trim() || 'West Bengal';
+      const cityVal = (document.getElementById('onb-city').value || '').trim();
+      const branches = [
+        { name: primaryBranch, code: primaryCode, city: cityVal, state: stateVal, is_hq: true, sales_time: '09:45', service_time: '10:00', extra_work_cap: 2 },
+        ...extraBranches.filter((b) => b.toLowerCase() !== primaryBranch.toLowerCase()).map((b) => ({ name: b, state: stateVal, is_hq: false, sales_time: '09:45', service_time: '10:00', extra_work_cap: 2 }))
+      ];
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Creating Company…';
+      try {
+        const r = await apiFetch('/api/companies', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: document.getElementById('onb-name').value.trim(),
+            legal_name: document.getElementById('onb-legal').value.trim(),
+            logo_data_url: draftLogo,
+            address: document.getElementById('onb-address').value.trim(),
+            city: cityVal,
+            state: stateVal,
+            phone: document.getElementById('onb-phone').value.trim(),
+            email: document.getElementById('onb-email').value.trim(),
+            gstin: document.getElementById('onb-gstin').value.trim(),
+            pf_code: document.getElementById('onb-pf').value.trim(),
+            esic_code: document.getElementById('onb-esic').value.trim(),
+            branches
+          })
+        });
+        if (!r.ok || !r.data.ok) {
+          errEl.textContent = r.data.error || 'Could not create company';
+          errEl.style.display = 'block';
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Create Company & Launch Simple HR';
+          return;
+        }
+        gate.style.display = 'none';
+        gate.innerHTML = '';
+        showToast(`Welcome! ${r.data.company.name} is ready.`);
+        await window.HRMS_LOAD_STORE();
+      } catch (err) {
+        errEl.textContent = err.message || 'Network error';
+        errEl.style.display = 'block';
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Create Company & Launch Simple HR';
+      }
+    };
+  }
+
+  function getActiveCompanyClient() {
+    const st = window.state?.store || {};
+    const list = st.companies || [];
+    return list.find((c) => c.id === st.meta?.active_company_id) || list[0] || null;
+  }
+
+  function renderCompanyView() {
+    const st = window.state?.store || {};
+    const companies = st.companies || [];
+    const active = getActiveCompanyClient();
+    const emps = st.employees || [];
+
+    if (!active) {
+      return `
+        <div class="view">
+          <div class="card" style="text-align:center;padding:36px 20px">
+            <h2>No Company Created Yet</h2>
+            <p class="sub">Create your company profile, upload your logo, and add branches to start managing payroll.</p>
+            <button class="btn btn-primary" id="btn-cmp-create-new">+ Create First Company</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const branches = active.branches || [];
+    const logoSrc = active.logo_data_url || DEFAULT_APP_ICON;
+    const empCountByBranch = {};
+    emps.forEach((e) => { const b = e.branch || ''; empCountByBranch[b] = (empCountByBranch[b] || 0) + 1; });
+
+    return `
+      <div class="view">
+        <div class="company-banner">
+          <div class="company-banner-left">
+            <div class="company-logo-box"><img id="cmp-banner-logo" src="${esc(logoSrc)}" alt="${esc(active.name)}" /></div>
+            <div style="min-width:0">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <h2 style="margin:0;font-size:19px">${esc(active.name)}</h2>
+                <span class="badge badge-pass">Active Company</span>
+                <span class="badge badge-info">${branches.length} Branch${branches.length === 1 ? '' : 'es'}</span>
+              </div>
+              <div style="font-size:12.5px;color:var(--muted);margin-top:3px">
+                ${esc(active.legal_name || active.name)}${active.city || active.state ? ` · ${esc([active.city, active.state].filter(Boolean).join(', '))}` : ''}${active.gstin ? ` · GSTIN: ${esc(active.gstin)}` : ''}
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            ${companies.length > 1 ? `
+              <select id="cmp-active-switcher" style="height:34px;padding:0 10px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font-size:12.5px" title="Switch Active Company">
+                ${companies.map((c) => `<option value="${esc(c.id)}" ${c.id === active.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+              </select>
+            ` : ''}
+            <button class="btn btn-primary btn-sm" id="btn-cmp-create-new">+ Create New Company</button>
+            <button class="btn btn-sm" id="btn-br-add-new">+ Add Branch</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="toolbar" style="margin-bottom:12px">
+            <div>
+              <h3 style="margin:0">Company Profile, Logo &amp; Statutory Registration</h3>
+              <p class="sub" style="margin:2px 0 0">Your company name, logo, and address appear automatically in the sidebar, login gate, and A4 printable payslips. Stored strictly inside <code>data/</code>.</p>
+            </div>
+            <button class="btn btn-primary btn-sm" id="btn-cmp-save-profile">Save Company Profile</button>
+          </div>
+
+          <div class="logo-upload-row" style="margin-bottom:14px">
+            <div class="company-logo-box"><img id="cmp-edit-logo-preview" src="${esc(logoSrc)}" alt="Company Logo" /></div>
+            <div style="flex:1;min-width:200px">
+              <div style="font-weight:700;font-size:13px">Company Logo</div>
+              <div style="font-size:12px;color:var(--muted)">Upload PNG, JPG, WebP, or SVG. Large images are auto-optimized cleanly for fast backups and crisp payslip printing.</div>
+              <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+                <label class="btn btn-sm" style="cursor:pointer">Upload / Change Logo<input id="cmp-logo-file" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" style="display:none" /></label>
+                ${active.logo_data_url ? '<button type="button" class="btn btn-sm" id="btn-cmp-remove-logo">Remove Logo</button>' : ''}
+              </div>
+            </div>
+          </div>
+
+          <div class="company-form-grid">
+            <div class="field"><label for="cmp-name">Company Name *</label><input id="cmp-name" value="${esc(active.name || '')}" /></div>
+            <div class="field"><label for="cmp-legal">Legal / Registered Name</label><input id="cmp-legal" value="${esc(active.legal_name || '')}" /></div>
+            <div class="field"><label for="cmp-tagline">Tagline / Subtitle</label><input id="cmp-tagline" value="${esc(active.tagline || '')}" placeholder="Optional company tagline" /></div>
+            <div class="field"><label for="cmp-address">Street Address</label><input id="cmp-address" value="${esc(active.address || '')}" placeholder="Building, Street, Area" /></div>
+            <div class="field"><label for="cmp-city">City</label><input id="cmp-city" value="${esc(active.city || '')}" /></div>
+            <div class="field"><label for="cmp-state">State</label><input id="cmp-state" value="${esc(active.state || 'West Bengal')}" /></div>
+            <div class="field"><label for="cmp-pincode">PIN Code</label><input id="cmp-pincode" value="${esc(active.pincode || '')}" /></div>
+            <div class="field"><label for="cmp-phone">Phone</label><input id="cmp-phone" value="${esc(active.phone || '')}" /></div>
+            <div class="field"><label for="cmp-email">Email</label><input id="cmp-email" type="email" value="${esc(active.email || '')}" /></div>
+            <div class="field"><label for="cmp-website">Website</label><input id="cmp-website" value="${esc(active.website || '')}" placeholder="https://..." /></div>
+            <div class="field"><label for="cmp-gstin">GSTIN</label><input id="cmp-gstin" value="${esc(active.gstin || '')}" /></div>
+            <div class="field"><label for="cmp-pan">Company PAN</label><input id="cmp-pan" value="${esc(active.pan || '')}" /></div>
+            <div class="field"><label for="cmp-tan">TAN (TDS)</label><input id="cmp-tan" value="${esc(active.tan || '')}" /></div>
+            <div class="field"><label for="cmp-pf">EPFO Establishment Code</label><input id="cmp-pf" value="${esc(active.pf_code || '')}" /></div>
+            <div class="field"><label for="cmp-esic">ESIC Employer Code</label><input id="cmp-esic" value="${esc(active.esic_code || '')}" /></div>
+            <div class="field"><label for="cmp-pt">Professional Tax Reg. No.</label><input id="cmp-pt" value="${esc(active.pt_reg_no || '')}" /></div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <div class="toolbar" style="margin-bottom:10px">
+            <div>
+              <h3 style="margin:0">Operating Branches (${branches.length})</h3>
+              <p class="sub" style="margin:2px 0 0">Every branch added here automatically appears across Employees, Monthly Payroll, Attendance, Increments &amp; Bulk Excel templates.</p>
+            </div>
+            <button class="btn btn-primary btn-sm" id="btn-br-add-new-2">+ Add Branch</button>
+          </div>
+          <div class="table-wrap">
+            <table class="responsive-table">
+              <thead>
+                <tr>
+                  <th>Branch Name</th>
+                  <th>Code</th>
+                  <th>Location</th>
+                  <th>Sales Shift</th>
+                  <th>Service Shift</th>
+                  <th class="num">Extra Cap</th>
+                  <th class="num">Employees</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${branches.map((b) => `
+                  <tr>
+                    <td data-label="Branch Name">
+                      <strong>${esc(b.name)}</strong>
+                      ${b.is_hq ? '<span class="badge badge-pass" style="margin-left:6px;font-size:10px">HQ</span>' : ''}
+                    </td>
+                    <td data-label="Code" class="mono">${esc(b.code || '—')}</td>
+                    <td data-label="Location">${esc([b.city, b.state].filter(Boolean).join(', ') || '—')}</td>
+                    <td data-label="Sales Shift" class="mono">${esc(b.sales_time || '09:45')}</td>
+                    <td data-label="Service Shift" class="mono">${esc(b.service_time || '10:00')}</td>
+                    <td data-label="Extra Cap" class="num">${b.cap_enabled !== false ? `${esc(String(b.extra_work_cap ?? 2))}d` : 'Off'}</td>
+                    <td data-label="Employees" class="num"><strong>${empCountByBranch[b.name] || 0}</strong></td>
+                    <td data-label="Actions">
+                      <div style="display:flex;gap:6px">
+                        <button class="btn btn-sm" data-br-edit="${esc(b.id)}">Edit</button>
+                        ${branches.length > 1 ? `<button class="btn btn-sm" data-br-del="${esc(b.id)}" data-br-name="${esc(b.name)}" style="color:var(--risk-ink)">Delete</button>` : ''}
+                      </div>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <div class="toolbar">
+            <div>
+              <h3 style="margin:0">Registered Companies (${companies.length})</h3>
+              <p class="sub" style="margin:2px 0 0">Manage multiple companies from one portable Simple HR installation and switch active branding &amp; branches anytime.</p>
+            </div>
+          </div>
+          <div class="company-card-grid">
+            ${companies.map((c) => `
+              <div class="company-switcher-card ${c.id === active.id ? 'active' : ''}">
+                <div style="display:flex;align-items:center;gap:10px">
+                  <div class="company-logo-box" style="width:44px;height:44px;border-radius:10px"><img src="${esc(c.logo_data_url || DEFAULT_APP_ICON)}" alt="${esc(c.name)}" /></div>
+                  <div style="min-width:0;flex:1">
+                    <div style="font-weight:700;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.name)}</div>
+                    <div style="font-size:11.5px;color:var(--muted)">${(c.branches || []).length} branch(es) · ${esc(c.state || 'India')}</div>
+                  </div>
+                  ${c.id === active.id ? '<span class="badge badge-pass">Active</span>' : ''}
+                </div>
+                <div style="display:flex;gap:6px;margin-top:4px">
+                  ${c.id !== active.id ? `<button class="btn btn-sm btn-primary" data-cmp-activate="${esc(c.id)}">Set Active</button>` : ''}
+                  ${companies.length > 1 ? `<button class="btn btn-sm" data-cmp-delete="${esc(c.id)}" data-cmp-name="${esc(c.name)}" style="color:var(--risk-ink)">Delete</button>` : ''}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function openCreateCompanyDrawer() {
+    let newLogo = '';
+    const body = `
+      <form id="drawer-create-cmp-form" style="display:grid;gap:12px;margin-top:12px">
+        <div class="logo-upload-row">
+          <div class="company-logo-box" style="width:54px;height:54px"><img id="dcmp-logo-img" src="${DEFAULT_APP_ICON}" alt="Logo" /></div>
+          <div style="flex:1">
+            <div style="font-weight:700;font-size:13px">Company Logo (Optional)</div>
+            <div style="display:flex;gap:8px;margin-top:6px">
+              <label class="btn btn-sm" style="cursor:pointer">Upload Logo<input id="dcmp-logo-file" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" style="display:none" /></label>
+              <button type="button" class="btn btn-sm" id="dcmp-logo-clear" style="display:none">Remove</button>
+            </div>
+          </div>
+        </div>
+        <div class="company-form-grid-2">
+          <div class="field"><label>Company Name *</label><input id="dcmp-name" required placeholder="e.g., Apex Academy" /></div>
+          <div class="field"><label>Legal Name</label><input id="dcmp-legal" placeholder="Optional legal entity name" /></div>
+          <div class="field"><label>Primary Branch Name *</label><input id="dcmp-branch" required value="Head Office" /></div>
+          <div class="field"><label>Branch Code</label><input id="dcmp-bcode" value="HQ" /></div>
+          <div class="field"><label>City</label><input id="dcmp-city" placeholder="Kolkata" /></div>
+          <div class="field"><label>State</label><input id="dcmp-state" value="West Bengal" /></div>
+          <div class="field"><label>Phone</label><input id="dcmp-phone" /></div>
+          <div class="field"><label>Email</label><input id="dcmp-email" type="email" /></div>
+          <div class="field"><label>GSTIN</label><input id="dcmp-gstin" /></div>
+          <div class="field"><label>PF Code</label><input id="dcmp-pf" /></div>
+        </div>
+        <div class="field"><label>Address</label><input id="dcmp-address" placeholder="Registered Office Address" /></div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">
+          <button type="button" class="btn btn-sm" onclick="window.closeDrawer()">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm">Create Company</button>
+        </div>
+      </form>
+    `;
+    window.openDrawer('Create New Company', body, true);
+    document.getElementById('dcmp-logo-file').onchange = async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      try {
+        newLogo = await readLogoFileAsDataUrl(f);
+        document.getElementById('dcmp-logo-img').src = newLogo;
+        document.getElementById('dcmp-logo-clear').style.display = 'inline-flex';
+      } catch (err) { showToast(err.message || 'Logo error'); }
+    };
+    document.getElementById('dcmp-logo-clear').onclick = () => {
+      newLogo = '';
+      document.getElementById('dcmp-logo-img').src = DEFAULT_APP_ICON;
+      document.getElementById('dcmp-logo-clear').style.display = 'none';
+      document.getElementById('dcmp-logo-file').value = '';
+    };
+    document.getElementById('drawer-create-cmp-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const r = await apiFetch('/api/companies', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: document.getElementById('dcmp-name').value.trim(),
+          legal_name: document.getElementById('dcmp-legal').value.trim(),
+          primary_branch_name: document.getElementById('dcmp-branch').value.trim() || 'Head Office',
+          primary_branch_code: document.getElementById('dcmp-bcode').value.trim() || 'HQ',
+          city: document.getElementById('dcmp-city').value.trim(),
+          state: document.getElementById('dcmp-state').value.trim() || 'West Bengal',
+          phone: document.getElementById('dcmp-phone').value.trim(),
+          email: document.getElementById('dcmp-email').value.trim(),
+          gstin: document.getElementById('dcmp-gstin').value.trim(),
+          pf_code: document.getElementById('dcmp-pf').value.trim(),
+          address: document.getElementById('dcmp-address').value.trim(),
+          logo_data_url: newLogo
+        })
+      });
+      if (!r.ok || !r.data.ok) { showToast(r.data.error || 'Failed to create company'); return; }
+      window.closeDrawer();
+      showToast(`Created & activated ${r.data.company.name}`);
+      await window.HRMS_LOAD_STORE();
+    };
+  }
+
+  function openBranchDrawer(company, existingBranch = null) {
+    const isEdit = Boolean(existingBranch);
+    const b = existingBranch || { name: '', code: '', city: company.city || '', state: company.state || 'West Bengal', address: '', phone: '', sales_time: '09:45', service_time: '10:00', extra_work_cap: 2, cap_enabled: true, is_hq: false };
+    const body = `
+      <form id="drawer-branch-form" style="display:grid;gap:12px;margin-top:12px">
+        <div class="company-form-grid-2">
+          <div class="field"><label>Branch Name *</label><input id="dbr-name" required value="${esc(b.name || '')}" placeholder="e.g., Haldia / Salt Lake" /></div>
+          <div class="field"><label>Branch Code</label><input id="dbr-code" value="${esc(b.code || '')}" placeholder="e.g., HLD" /></div>
+          <div class="field"><label>City</label><input id="dbr-city" value="${esc(b.city || '')}" /></div>
+          <div class="field"><label>State</label><input id="dbr-state" value="${esc(b.state || 'West Bengal')}" /></div>
+          <div class="field"><label>Sales Shift Start</label><input id="dbr-sales" value="${esc(b.sales_time || '09:45')}" placeholder="09:45" /></div>
+          <div class="field"><label>Service Shift Start</label><input id="dbr-service" value="${esc(b.service_time || '10:00')}" placeholder="10:00" /></div>
+          <div class="field"><label>Extra Work Cap (Days)</label><input id="dbr-cap" type="number" min="0" step="1" value="${Number(b.extra_work_cap ?? 2)}" /></div>
+          <div class="field"><label>Phone</label><input id="dbr-phone" value="${esc(b.phone || '')}" /></div>
+        </div>
+        <div class="field"><label>Branch Address</label><input id="dbr-address" value="${esc(b.address || '')}" /></div>
+        <div style="display:flex;gap:18px;flex-wrap:wrap">
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px"><input id="dbr-hq" type="checkbox" ${b.is_hq ? 'checked' : ''} /> Set as Head Office (HQ)</label>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px"><input id="dbr-cap-en" type="checkbox" ${b.cap_enabled !== false ? 'checked' : ''} /> Enforce Extra Work Cap</label>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">
+          <button type="button" class="btn btn-sm" onclick="window.closeDrawer()">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm">${isEdit ? 'Save Branch' : 'Add Branch'}</button>
+        </div>
+      </form>
+    `;
+    window.openDrawer(isEdit ? `Edit Branch — ${b.name}` : `Add Branch to ${company.name}`, body, false);
+    document.getElementById('drawer-branch-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const payload = {
+        name: document.getElementById('dbr-name').value.trim(),
+        code: document.getElementById('dbr-code').value.trim(),
+        city: document.getElementById('dbr-city').value.trim(),
+        state: document.getElementById('dbr-state').value.trim(),
+        sales_time: document.getElementById('dbr-sales').value.trim() || '09:45',
+        service_time: document.getElementById('dbr-service').value.trim() || '10:00',
+        extra_work_cap: Number(document.getElementById('dbr-cap').value || 0),
+        cap_enabled: document.getElementById('dbr-cap-en').checked,
+        phone: document.getElementById('dbr-phone').value.trim(),
+        address: document.getElementById('dbr-address').value.trim(),
+        is_hq: document.getElementById('dbr-hq').checked
+      };
+      const url = isEdit
+        ? `/api/companies/${encodeURIComponent(company.id)}/branches/${encodeURIComponent(b.id)}`
+        : `/api/companies/${encodeURIComponent(company.id)}/branches`;
+      const r = await apiFetch(url, { method: isEdit ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+      if (!r.ok || !r.data.ok) { showToast(r.data.error || 'Branch save failed'); return; }
+      window.closeDrawer();
+      showToast(isEdit ? `Updated branch ${r.data.branch.name}` : `Added branch ${r.data.branch.name}`);
+      await window.HRMS_LOAD_STORE();
+    };
+  }
+
+  function bindCompanyEvents() {
+    const active = getActiveCompanyClient();
+    const createBtn = document.getElementById('btn-cmp-create-new');
+    if (createBtn) createBtn.onclick = () => openCreateCompanyDrawer();
+    const addBr1 = document.getElementById('btn-br-add-new');
+    if (addBr1 && active) addBr1.onclick = () => openBranchDrawer(active, null);
+    const addBr2 = document.getElementById('btn-br-add-new-2');
+    if (addBr2 && active) addBr2.onclick = () => openBranchDrawer(active, null);
+
+    const switcher = document.getElementById('cmp-active-switcher');
+    if (switcher) {
+      switcher.onchange = async (e) => {
+        const r = await apiFetch(`/api/companies/${encodeURIComponent(e.target.value)}/activate`, { method: 'POST', body: '{}' });
+        if (!r.ok || !r.data.ok) { showToast(r.data.error || 'Switch failed'); return; }
+        showToast(`Switched active company to ${r.data.company.name}`);
+        await window.HRMS_LOAD_STORE();
+      };
+    }
+
+    const logoFile = document.getElementById('cmp-logo-file');
+    if (logoFile && active) {
+      logoFile.onchange = async (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        try {
+          const dataUrl = await readLogoFileAsDataUrl(f);
+          const r = await apiFetch(`/api/companies/${encodeURIComponent(active.id)}`, {
+            method: 'PUT',
+            body: JSON.stringify({ logo_data_url: dataUrl })
+          });
+          if (!r.ok || !r.data.ok) { showToast(r.data.error || 'Logo save failed'); return; }
+          showToast('Company logo updated!');
+          await window.HRMS_LOAD_STORE();
+        } catch (err) { showToast(err.message || 'Logo upload failed'); }
+      };
+    }
+    const rmLogoBtn = document.getElementById('btn-cmp-remove-logo');
+    if (rmLogoBtn && active) {
+      rmLogoBtn.onclick = async () => {
+        const r = await apiFetch(`/api/companies/${encodeURIComponent(active.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ logo_data_url: '' })
+        });
+        if (!r.ok || !r.data.ok) { showToast(r.data.error || 'Failed to remove logo'); return; }
+        showToast('Company logo removed');
+        await window.HRMS_LOAD_STORE();
+      };
+    }
+
+    const saveProfBtn = document.getElementById('btn-cmp-save-profile');
+    if (saveProfBtn && active) {
+      saveProfBtn.onclick = async () => {
+        const r = await apiFetch(`/api/companies/${encodeURIComponent(active.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            name: document.getElementById('cmp-name').value.trim(),
+            legal_name: document.getElementById('cmp-legal').value.trim(),
+            tagline: document.getElementById('cmp-tagline').value.trim(),
+            address: document.getElementById('cmp-address').value.trim(),
+            city: document.getElementById('cmp-city').value.trim(),
+            state: document.getElementById('cmp-state').value.trim(),
+            pincode: document.getElementById('cmp-pincode').value.trim(),
+            phone: document.getElementById('cmp-phone').value.trim(),
+            email: document.getElementById('cmp-email').value.trim(),
+            website: document.getElementById('cmp-website').value.trim(),
+            gstin: document.getElementById('cmp-gstin').value.trim(),
+            pan: document.getElementById('cmp-pan').value.trim(),
+            tan: document.getElementById('cmp-tan').value.trim(),
+            pf_code: document.getElementById('cmp-pf').value.trim(),
+            esic_code: document.getElementById('cmp-esic').value.trim(),
+            pt_reg_no: document.getElementById('cmp-pt').value.trim()
+          })
+        });
+        if (!r.ok || !r.data.ok) { showToast(r.data.error || 'Failed to save company profile'); return; }
+        showToast(`Saved ${r.data.company.name} profile`);
+        await window.HRMS_LOAD_STORE();
+      };
+    }
+
+    document.querySelectorAll('[data-br-edit]').forEach((btn) => {
+      btn.onclick = () => {
+        if (!active) return;
+        const br = (active.branches || []).find((x) => x.id === btn.dataset.brEdit);
+        if (br) openBranchDrawer(active, br);
+      };
+    });
+    document.querySelectorAll('[data-br-del]').forEach((btn) => {
+      btn.onclick = async () => {
+        if (!active) return;
+        if (!window.confirm(`Delete branch "${btn.dataset.brName}"?`)) return;
+        const r = await apiFetch(`/api/companies/${encodeURIComponent(active.id)}/branches/${encodeURIComponent(btn.dataset.brDel)}`, { method: 'DELETE' });
+        if (!r.ok || !r.data.ok) { showToast(r.data.error || 'Could not delete branch'); return; }
+        showToast(`Deleted branch ${btn.dataset.brName}`);
+        await window.HRMS_LOAD_STORE();
+      };
+    });
+    document.querySelectorAll('[data-cmp-activate]').forEach((btn) => {
+      btn.onclick = async () => {
+        const r = await apiFetch(`/api/companies/${encodeURIComponent(btn.dataset.cmpActivate)}/activate`, { method: 'POST', body: '{}' });
+        if (!r.ok || !r.data.ok) { showToast(r.data.error || 'Switch failed'); return; }
+        showToast(`Switched active company to ${r.data.company.name}`);
+        await window.HRMS_LOAD_STORE();
+      };
+    });
+    document.querySelectorAll('[data-cmp-delete]').forEach((btn) => {
+      btn.onclick = async () => {
+        if (!window.confirm(`Delete company "${btn.dataset.cmpName}"?`)) return;
+        const r = await apiFetch(`/api/companies/${encodeURIComponent(btn.dataset.cmpDelete)}`, { method: 'DELETE' });
+        if (!r.ok || !r.data.ok) { showToast(r.data.error || 'Delete failed'); return; }
+        showToast(`Deleted company ${btn.dataset.cmpName}`);
+        await window.HRMS_LOAD_STORE();
+      };
+    });
+  }
+
   return {
     state: v2State,
     apiFetch,
@@ -2586,6 +3261,11 @@ window.HRMS_V2 = (() => {
     showAuthGate,
     hideAuthGate,
     applyUserChrome,
+    loadPublicBranding,
+    applyCompanyBranding,
+    checkFirstTimeCompanySetup,
+    renderCompanyView,
+    openCreateCompanyDrawer,
     openEmployee360,
     clear360Timers,
     openEmployeeBulkHub,

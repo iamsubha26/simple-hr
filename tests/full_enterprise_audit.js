@@ -346,25 +346,57 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=31') && html.includes('modules_extra.js?v=31') && html.includes('app.js?v=31'));
-    return 'All 3 assets aligned on ?v=31';
+    assert.ok(html.includes('styles.css?v=32') && html.includes('modules_extra.js?v=32') && html.includes('app.js?v=32'));
+    return 'All 3 assets aligned on ?v=32';
   });
 
-  await check('qc', 'Simple HR v2.5 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
+  await check('qc', 'Company Creation, Branch Manager, Logo Upload & First-Time Onboarding Gate verified end-to-end', () => {
+    const ce = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'company_engine.js'));
+    // 1. Fresh empty store enforces first-time company creation
+    const fresh = { meta: {}, policies: { branches: [] }, employees: [] };
+    ce.ensureCompaniesModel(fresh);
+    assert.strictEqual(fresh.meta.setup_completed, false);
+    assert.strictEqual(fresh.companies.length, 0);
+    // 2. Reject unsafe SVG script payload
+    const badSvg = 'data:image/svg+xml;base64,' + Buffer.from('<svg><script>alert(1)</script></svg>').toString('base64');
+    assert.throws(() => ce.validateLogoDataUrl(badSvg), /disallowed active script/i);
+    // 3. Create company with valid 1x1 PNG logo & primary branch
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const cmp = ce.createCompany(fresh, { name: 'Demo Corp', primary_branch_name: 'Kolkata HQ', logo_data_url: tinyPng });
+    assert.strictEqual(fresh.meta.setup_completed, true);
+    assert.strictEqual(fresh.meta.company_name, 'Demo Corp');
+    assert.strictEqual(fresh.meta.company_logo, tinyPng);
+    assert.strictEqual(fresh.policies.branches.length, 1);
+    // 4. Add, update & delete branch
+    const br = ce.addBranch(fresh, cmp.id, { name: 'Haldia', code: 'HLD' });
+    assert.strictEqual(fresh.policies.branches.length, 2);
+    ce.updateBranch(fresh, cmp.id, br.id, { name: 'Haldia Port' });
+    assert.ok(fresh.policies.branches.some((b) => b.name === 'Haldia Port'));
+    ce.deleteBranch(fresh, cmp.id, br.id);
+    assert.strictEqual(fresh.policies.branches.length, 1);
+    // 5. UI controls & onboarding gate present
+    const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
+    const modJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'modules_extra.js'), 'utf8');
+    assert.ok(html.includes('id="company-onboarding-gate"') && html.includes('data-view="company"'));
+    assert.ok(modJs.includes('function renderCompanyView') && modJs.includes('function checkFirstTimeCompanySetup'));
+    return 'First-time company gate, SVG XSS guard, logo upload & branch CRUD passed';
+  });
+
+  await check('qc', 'Simple HR v2.6 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'favicon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'icon-192.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=31') && html.includes('icon-192.png?v=31') && html.includes('manifest.json?v=31') && html.includes('v2.5'));
+    assert.ok(html.includes('favicon.png?v=32') && html.includes('icon-192.png?v=32') && html.includes('manifest.json?v=32') && html.includes('v2.6'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
     assert.ok(lic.includes('MIT License') && lic.includes('Subhabrata Maity'));
     assert.ok(gi.includes('data/') && gi.includes('vendor/'));
-    assert.ok(rd.includes('Simple HR') && rd.includes('v2.5') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
-    return 'v2.5 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
+    assert.ok(rd.includes('Simple HR') && rd.includes('v2.6') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
+    return 'v2.6 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
   });
 
   await check('qc', 'Simple HR branding & copyright (Subhabrata Maity) present in UI, metadata & COPYRIGHT.md', () => {

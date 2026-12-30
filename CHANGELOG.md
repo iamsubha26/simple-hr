@@ -2,6 +2,14 @@
 
 All notable releases of **Simple HR** (by **Subhabrata Maity**) are documented here. Every release passes `node tests/full_enterprise_audit.js` at **100 / 100 PASS (0 P0/P1 defects)**.
 
+## [v2.6] — 2026-12-30
+
+### Highlights
+- **First-Time Company Creation Wizard:** Fresh installations automatically prompt the user to create their company profile, upload a logo, and configure their Head Office / branches before entering the dashboard.
+- **Dedicated Company & Branches Manager (`Company & Branches`):** Create multiple companies, switch active company in 1 click, edit company profile & statutory codes (GSTIN, PAN, TAN, EPFO, ESIC, PT), and add/edit/delete operating branches with automatic sync across Employees, Monthly Payroll, Attendance, Increments, and Bulk Excel templates.
+- **Company Logo Upload & Branding:** Upload PNG, JPG, WebP, or SVG logos (client-side auto-optimization + server-side SVG XSS sanitization, stored strictly inside the single portable `data/` folder). Displays automatically in the sidebar, login gate, and A4 printable payslips.
+- **Enterprise QA/QC Certification:** **100 / 100 PASS** including automated tests for first-time company onboarding, SVG XSS protection, logo upload, and branch CRUD.
+
 ## [v2.5] — 2026-12-29
 
 ### Highlights

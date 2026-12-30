@@ -57,6 +57,10 @@ const {
 } = require('./lib/employee_bulk_engine');
 
 const { detectLocalAiProviders, fixEmployeeRowsWithLocalAi } = require('./lib/local_ai_fixer');
+const {
+  ensureCompaniesModel, getActiveCompany, createCompany, updateCompany,
+  activateCompany, deleteCompany, addBranch, updateBranch, deleteBranch
+} = require('./lib/company_engine');
 
 const { generatePayslipPDF, generateForm130PDF, generateFnfPDF } = require('./payslip_pdf');
 
@@ -139,13 +143,14 @@ const server = http.createServer(async (req, res) => {
   try {
     // 1. Health & Isolation Proof (Public minimal health for Start_HRMS.command)
     if (req.method === 'GET' && pathname === '/api/health') {
-      const store = readRawStore();
+      const store = ensureCompaniesModel(readRawStore());
+      const activeCmp = getActiveCompany(store);
       const pg = checkPostgres();
       const backups = fs.existsSync(BACKUP_DIR) ? fs.readdirSync(BACKUP_DIR).length : 0;
       const epfoRule = getEpfoRuleForMonth(new Date().toISOString().slice(0, 7));
       return sendJson(res, 200, {
         ok: true,
-        version: '2.0.0',
+        version: '2.6.0',
         platform: process.platform,
         arch: process.arch,
         node_version: process.version,
@@ -159,12 +164,28 @@ const server = http.createServer(async (req, res) => {
         db_isolated: pg.data_directory.startsWith(PAYROLL_ROOT),
         bind_host: HOST,
         port: PORT,
+        company_name: activeCmp?.name || store.meta?.company_name || 'Simple HR',
+        companies_count: (store.companies || []).length,
+        setup_completed: Boolean(store.meta?.setup_completed && (store.companies || []).length > 0),
         employees_count: (store.employees || []).length,
         months_count: Object.keys(store.payroll_months || {}).length,
         autosave_backups: backups,
         epfo_active_ceiling: epfoRule.wage_ceiling,
         last_saved_at: store.meta?.last_saved_at || store.meta?.generated_at,
         latest_gate: (store.qa_qc_gates || [])[(store.qa_qc_gates || []).length - 1] || null
+      });
+    }
+
+    // Public minimal company branding for Login Screen (zero PII)
+    if (req.method === 'GET' && pathname === '/api/company/branding') {
+      const store = ensureCompaniesModel(readRawStore());
+      const activeCmp = getActiveCompany(store);
+      return sendJson(res, 200, {
+        ok: true,
+        setup_completed: Boolean(store.meta?.setup_completed && (store.companies || []).length > 0),
+        company_name: activeCmp?.name || 'Simple HR',
+        tagline: activeCmp?.tagline || '',
+        logo_data_url: activeCmp?.logo_data_url || ''
       });
     }
 
@@ -235,9 +256,114 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && pathname === '/api/store') {
       const sess = requireAuth(req, res);
       if (!sess) return;
-      const store = getStoreForClient(sess, { unmaskPii: false });
+      const store = ensureCompaniesModel(getStoreForClient(sess, { unmaskPii: false }));
       const alerts = sess.user.role === 'ess' ? [] : getStatutoryAlerts(readRawStore());
       return sendJson(res, 200, { ok: true, store, alerts, official_wb_ptax: OFFICIAL_WB_PTAX_SLABS });
+    }
+
+    // 3b. Company, Logo & Branch Management APIs (v2.6)
+    if (req.method === 'GET' && pathname === '/api/companies') {
+      const sess = requireAuth(req, res);
+      if (!sess) return;
+      const store = ensureCompaniesModel(readRawStore());
+      return sendJson(res, 200, {
+        ok: true,
+        setup_completed: Boolean(store.meta?.setup_completed && (store.companies || []).length > 0),
+        active_company_id: store.meta?.active_company_id || null,
+        active_company: getActiveCompany(store),
+        companies: store.companies || []
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/companies') {
+      const sess = requireAuth(req, res, 'edit_employees');
+      if (!sess) return;
+      if (!verifyCsrf(req, sess)) return sendJson(res, 403, { ok: false, error: 'Invalid CSRF token' });
+      const body = await readJsonBody(req);
+      const store = ensureCompaniesModel(readRawStore());
+      try {
+        const company = createCompany(store, body);
+        saveStoreACID(store, { actor: sess.user.username, action: 'COMPANY_CREATED', entity: company.id, details: `Created company ${company.name} with ${company.branches.length} branch(es)` });
+        return sendJson(res, 200, { ok: true, company, active_company_id: store.meta.active_company_id, companies: store.companies, setup_completed: true });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/companies/') && pathname.endsWith('/activate')) {
+      const sess = requireAuth(req, res, 'edit_employees');
+      if (!sess) return;
+      if (!verifyCsrf(req, sess)) return sendJson(res, 403, { ok: false, error: 'Invalid CSRF token' });
+      const cid = decodeURIComponent(pathname.slice('/api/companies/'.length, -'/activate'.length));
+      const store = ensureCompaniesModel(readRawStore());
+      try {
+        const company = activateCompany(store, cid);
+        saveStoreACID(store, { actor: sess.user.username, action: 'COMPANY_ACTIVATED', entity: company.id, details: `Switched active company to ${company.name}` });
+        return sendJson(res, 200, { ok: true, company, active_company_id: store.meta.active_company_id, companies: store.companies });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/companies/') && pathname.endsWith('/branches')) {
+      const sess = requireAuth(req, res, 'edit_employees');
+      if (!sess) return;
+      if (!verifyCsrf(req, sess)) return sendJson(res, 403, { ok: false, error: 'Invalid CSRF token' });
+      const cid = decodeURIComponent(pathname.slice('/api/companies/'.length, -'/branches'.length));
+      const body = await readJsonBody(req);
+      const store = ensureCompaniesModel(readRawStore());
+      try {
+        const branch = addBranch(store, cid, body);
+        saveStoreACID(store, { actor: sess.user.username, action: 'BRANCH_ADDED', entity: `${cid}:${branch.id}`, details: `Added branch ${branch.name}` });
+        return sendJson(res, 200, { ok: true, branch, companies: store.companies, active_company: getActiveCompany(store) });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if ((req.method === 'PUT' || req.method === 'DELETE') && /^\/api\/companies\/[^/]+\/branches\/[^/]+$/.test(pathname)) {
+      const sess = requireAuth(req, res, 'edit_employees');
+      if (!sess) return;
+      if (!verifyCsrf(req, sess)) return sendJson(res, 403, { ok: false, error: 'Invalid CSRF token' });
+      const parts = pathname.split('/');
+      const cid = decodeURIComponent(parts[3]);
+      const bid = decodeURIComponent(parts[5]);
+      const store = ensureCompaniesModel(readRawStore());
+      try {
+        if (req.method === 'PUT') {
+          const body = await readJsonBody(req);
+          const branch = updateBranch(store, cid, bid, body);
+          saveStoreACID(store, { actor: sess.user.username, action: 'BRANCH_UPDATED', entity: `${cid}:${branch.id}`, details: `Updated branch ${branch.name}` });
+          return sendJson(res, 200, { ok: true, branch, companies: store.companies, active_company: getActiveCompany(store) });
+        }
+        const removed = deleteBranch(store, cid, bid);
+        saveStoreACID(store, { actor: sess.user.username, action: 'BRANCH_DELETED', entity: `${cid}:${removed.id}`, details: `Deleted branch ${removed.name}` });
+        return sendJson(res, 200, { ok: true, removed, companies: store.companies, active_company: getActiveCompany(store) });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if ((req.method === 'PUT' || req.method === 'DELETE') && /^\/api\/companies\/[^/]+$/.test(pathname)) {
+      const perm = req.method === 'DELETE' ? 'manage_users' : 'edit_employees';
+      const sess = requireAuth(req, res, perm);
+      if (!sess) return;
+      if (!verifyCsrf(req, sess)) return sendJson(res, 403, { ok: false, error: 'Invalid CSRF token' });
+      const cid = decodeURIComponent(pathname.slice('/api/companies/'.length));
+      const store = ensureCompaniesModel(readRawStore());
+      try {
+        if (req.method === 'PUT') {
+          const body = await readJsonBody(req);
+          const company = updateCompany(store, cid, body);
+          saveStoreACID(store, { actor: sess.user.username, action: 'COMPANY_UPDATED', entity: company.id, details: `Updated company ${company.name}` });
+          return sendJson(res, 200, { ok: true, company, companies: store.companies, active_company: getActiveCompany(store) });
+        }
+        const removed = deleteCompany(store, cid);
+        saveStoreACID(store, { actor: sess.user.username, action: 'COMPANY_DELETED', entity: removed.id, details: `Deleted company ${removed.name}` });
+        return sendJson(res, 200, { ok: true, removed, companies: store.companies, active_company: getActiveCompany(store) });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
     }
 
     if (req.method === 'GET' && pathname === '/api/alerts') {
