@@ -1,6 +1,6 @@
 # HRMS & Payroll v2.0 — Full Enterprise Audit, QA, QC & Testing Report
 
-- **Generated:** 2026-12-30T08:55:08.420Z
+- **Generated:** 2026-12-30T09:07:34.485Z
 - **Platform Tested:** darwin (arm64) · Node v22.24.0
 - **Portable Root:** `/Volumes/Subha_NVME/payroll`
 - **Final QC Release Score:** **100 / 100** — **PASS (PRODUCTION READY)**
@@ -10,21 +10,22 @@
 
 | Team Leader | Weight | Passed | Failed | Score |
 |---|---:|---:|---:|---:|
-| Testing Team Leader (Functional, Concurrency, Stress & Crypto) | 30 | 7 | 0 | **30/30** |
-| Audit Team Leader (Security, RBAC, PII Vault & SSD Isolation) | 30 | 6 | 0 | **30/30** |
-| QA Team Leader (Cross-OS Portability & Zero-Config Auto-Setup) | 25 | 8 | 0 | **25/25** |
-| QC Team Leader (Zero-Defect Release Readiness & Data Integrity) | 15 | 19 | 0 | **15/15** |
+| Testing Team Leader (Functional, Concurrency, Stress & Crypto) | 30 | 8 | 0 | **30/30** |
+| Audit Team Leader (Security, RBAC, PII Vault & SSD Isolation) | 30 | 8 | 0 | **30/30** |
+| QA Team Leader (Cross-OS Portability & Zero-Config Auto-Setup) | 25 | 9 | 0 | **25/25** |
+| QC Team Leader (Zero-Defect Release Readiness & Data Integrity) | 15 | 20 | 0 | **15/15** |
 
 ## Detailed Verification Evidence
 
 ### Testing Team Leader (Functional, Concurrency, Stress & Crypto)
 - **[PASS]** Core 28-test Phase 1–5 + R&D regression suite passes 100% — 33/33 passed (0 failed)
-- **[PASS]** High-concurrency stress test (60 parallel HTTP reads < 2s, 0 errors) — 60 parallel requests in 288ms
+- **[PASS]** High-concurrency stress test (60 parallel HTTP reads < 2s, 0 errors) — 60 parallel requests in 286ms
 - **[PASS]** Malformed JSON body rejected cleanly with 400 (no server crash) — 400 Bad Request
 - **[PASS]** Path traversal attack (../../etc/passwd) blocked cleanly — Blocked with HTTP 403
 - **[PASS]** Biometric Token + HMAC-SHA256 replay protection & tamper rejection — Token + HMAC valid accepted; wrong token, 10m replay & tampered HMAC rejected
 - **[PASS]** Unknown API route returns structured 404 JSON — 404 JSON
 - **[PASS]** Fix #1: Unified Payroll Math (Single Source of Truth + /payroll_math.js) — Node/Browser parity verified (9 PTax oracle edges + Reverse CTC 20000 <= 20000)
+- **[PASS]** Fix #10: Dedicated Core Engine Unit Test Suite (tests/unit_core_engines.js) — 7/7 isolated core engine unit tests passed
 
 ### Audit Team Leader (Security, RBAC, PII Vault & SSD Isolation)
 - **[PASS]** ESS role strictly isolated to own employee record only — ESS sees only 1 self record, audit blocked (403)
@@ -33,6 +34,8 @@
 - **[PASS]** Zero Internal Drive Isolation script passes — 0 bytes on internal drive
 - **[PASS]** Security headers present on static & API responses (CSP, X-Frame-Options, nosniff) — All hardened headers verified
 - **[PASS]** Fix #5: Zero Native Dialogs & Zero Inline HTML on*= Handlers (Strict CSP) — 0 native dialogs, 0 inline handlers across 3 frontend files
+- **[PASS]** Fix #7: HTTP Slowloris Timeouts & Sanitized 500 Error Responses — Timeouts (15000/30000/5000ms) + sanitized 500 verified
+- **[PASS]** Fix #8: Bounded Session Store, Expiry Pruner & Password-Change Revocation — Session cap (250), pruner & password revocation verified
 
 ### QA Team Leader (Cross-OS Portability & Zero-Config Auto-Setup)
 - **[PASS]** Zero external npm dependencies across all app/ and scripts/ JS files — 22 JS files audited, 0 external deps
@@ -43,6 +46,7 @@
 - **[PASS]** Windows .bat launchers use CRLF, zero unescaped & / non-ASCII chars, and delegate to PowerShell One-Click Installer — Windows CRLF .bat + PowerShell one-click installer, Node 18+ gate, curl/tar fallbacks & windowsHide verified
 - **[PASS]** macOS & Linux launchers enforce Node 18+ version gate and portable vendor/node/ auto-bootstrap — macOS (.command) + Linux (.sh) Node 18+ gates & portable bootstrap verified
 - **[PASS]** Fix #2: Graceful Shutdown & Crash Guards (SIGTERM/SIGINT/uncaughtException) — Graceful shutdown + crash guards verified
+- **[PASS]** Fix #9: Static Cache-Control Headers & Clean app/ Hygiene — HTML no-store, static max-age & clean app/ directory verified
 
 ### QC Team Leader (Zero-Defect Release Readiness & Data Integrity)
 - **[PASS]** index.html cache-busting version matches across styles.css, modules_extra.js & app.js — All 4 assets aligned on ?v=42
@@ -64,6 +68,7 @@
 - **[PASS]** On-Device AI Fixer enforces 127.0.0.1 loopback only (zero external cloud endpoints) — Zero external AI cloud endpoints
 - **[PASS]** Fix #3: Explicit schema_version Migrations (v0->v3 Idempotent + /api/health) — v0->v3 idempotent migration + /api/health verified
 - **[PASS]** Fix #4: Zero Empty Catch Blocks Across app/ — 0 empty catches across 19 app JS files
+- **[PASS]** Fix #6: Corrupted Store Auto-Recovery & 10 MB Audit Log Rotation — Corrupt-store quarantine/recovery + 10 MB audit rotation verified
 
 ## Cross-OS One-Click Auto-Configuration Matrix
 

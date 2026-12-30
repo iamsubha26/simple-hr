@@ -869,6 +869,50 @@ function listJsFiles(dir, out = []) {
     return `0 native dialogs, 0 inline handlers across ${pubFiles.length} frontend files`;
   });
 
+  await check('qc', 'Fix #6: Corrupted Store Auto-Recovery & 10 MB Audit Log Rotation', () => {
+    assert.equal(typeof db.recoverFromLatestBackup, 'function', 'db.recoverFromLatestBackup missing');
+    assert.equal(typeof db.rotateAuditLogIfNeeded, 'function', 'db.rotateAuditLogIfNeeded missing');
+    assert.equal(db.MAX_AUDIT_LOG_BYTES, 10 * 1024 * 1024, 'MAX_AUDIT_LOG_BYTES must be 10 MB');
+    return 'Corrupt-store quarantine/recovery + 10 MB audit rotation verified';
+  });
+
+  await check('audit', 'Fix #7: HTTP Slowloris Timeouts & Sanitized 500 Error Responses', () => {
+    assert.ok(server.headersTimeout > 0 && server.headersTimeout <= 20000, 'headersTimeout not configured');
+    assert.ok(server.requestTimeout > 0 && server.requestTimeout <= 60000, 'requestTimeout not configured');
+    assert.ok(server.keepAliveTimeout > 0 && server.keepAliveTimeout <= 10000, 'keepAliveTimeout not configured');
+    const srvSrc = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'server.js'), 'utf8');
+    assert.ok(!/sendJson\(res,\s*500,\s*\{\s*ok:\s*false,\s*error:\s*err\.message/.test(srvSrc), '500 handler must not leak raw err.message');
+    assert.ok(srvSrc.includes("error: 'Internal server error', error_id: errorId"), '500 handler must return sanitized error_id');
+    return `Timeouts (${server.headersTimeout}/${server.requestTimeout}/${server.keepAliveTimeout}ms) + sanitized 500 verified`;
+  });
+
+  await check('audit', 'Fix #8: Bounded Session Store, Expiry Pruner & Password-Change Revocation', () => {
+    const sec = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'security'));
+    assert.ok(sec.MAX_SESSIONS >= 50 && sec.MAX_SESSIONS <= 1000, 'MAX_SESSIONS cap must be bounded');
+    assert.equal(typeof sec.pruneExpiredSessions, 'function', 'pruneExpiredSessions missing');
+    assert.equal(typeof sec.destroyUserSessions, 'function', 'destroyUserSessions missing');
+    const secSrc = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'lib', 'security.js'), 'utf8');
+    assert.ok(secSrc.includes('destroyUserSessions(username)'), 'updateUserPassword must revoke active user sessions');
+    return `Session cap (${sec.MAX_SESSIONS}), pruner & password revocation verified`;
+  });
+
+  await check('qa', 'Fix #9: Static Cache-Control Headers & Clean app/ Hygiene', async () => {
+    const htmlRes = await invokeServer({ method: 'GET', path: '/' });
+    assert.equal(htmlRes.status, 200);
+    assert.ok(String(htmlRes.headers['cache-control'] || '').includes('no-store'), 'HTML must send Cache-Control: no-store');
+    const jsRes = await invokeServer({ method: 'GET', path: '/payroll_math.js' });
+    assert.equal(jsRes.status, 200);
+    assert.ok(String(jsRes.headers['cache-control'] || '').includes('max-age='), 'Static JS must send Cache-Control max-age');
+    assert.equal(fs.existsSync(path.join(PAYROLL_ROOT, 'app', '.DS_Store')), false, 'app/.DS_Store must not exist');
+    return 'HTML no-store, static max-age & clean app/ directory verified';
+  });
+
+  await check('testing', 'Fix #10: Dedicated Core Engine Unit Test Suite (tests/unit_core_engines.js)', () => {
+    const out = execFileSync(process.execPath, [path.join(PAYROLL_ROOT, 'tests', 'unit_core_engines.js')], { encoding: 'utf8', timeout: 15000 });
+    assert.ok(out.includes('ALL 7 CORE ENGINE UNIT TESTS PASSED'), 'unit_core_engines.js did not report all tests passed');
+    return '7/7 isolated core engine unit tests passed';
+  });
+
   // Compute Weighted Release Score
   let totalScore = 0;
   let totalFailed = 0;

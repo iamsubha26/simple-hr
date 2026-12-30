@@ -94,6 +94,7 @@ function updateUserPassword(username, newPassword) {
   u.password_hash = hashPassword(newPassword);
   u.updated_at = new Date().toISOString();
   fs.writeFileSync(USERS_PATH, JSON.stringify(db, null, 2), { mode: 0o600 });
+  destroyUserSessions(username);
   return true;
 }
 
@@ -131,6 +132,36 @@ function hasPermission(role, perm) {
 // ---------- Session Store + Signed Cookie + CSRF ----------
 const sessions = new Map(); // sid -> { sid, user, csrfToken, createdAt, expiresAt }
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+const MAX_SESSIONS = 250;
+
+function pruneExpiredSessions(now = Date.now()) {
+  let removed = 0;
+  for (const [sid, s] of sessions.entries()) {
+    if (!s || now > s.expiresAt) {
+      sessions.delete(sid);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+function destroyUserSessions(username) {
+  if (!username) return 0;
+  const target = String(username).toLowerCase();
+  let removed = 0;
+  for (const [sid, s] of sessions.entries()) {
+    if (s && s.user && String(s.user.username || '').toLowerCase() === target) {
+      sessions.delete(sid);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+function getActiveSessionCount() {
+  pruneExpiredSessions();
+  return sessions.size;
+}
 
 function signToken(val) {
   const sig = crypto.createHmac('sha256', KEYS.hmacKey).update(val).digest('base64url');
@@ -150,6 +181,13 @@ function verifySignedToken(token) {
 }
 
 function createSession(user) {
+  const now = Date.now();
+  pruneExpiredSessions(now);
+  while (sessions.size >= MAX_SESSIONS) {
+    const oldestSid = sessions.keys().next().value;
+    if (!oldestSid) break;
+    sessions.delete(oldestSid);
+  }
   const sid = crypto.randomBytes(24).toString('base64url');
   const csrfToken = crypto.randomBytes(24).toString('base64url');
   const sess = {
@@ -162,8 +200,8 @@ function createSession(user) {
       employee_ref: user.employee_ref || null
     },
     csrfToken,
-    createdAt: Date.now(),
-    expiresAt: Date.now() + SESSION_TTL_MS
+    createdAt: now,
+    expiresAt: now + SESSION_TTL_MS
   };
   sessions.set(sid, sess);
   return {
@@ -231,6 +269,11 @@ function checkLoginRateLimit(key) {
 
 function recordFailedLogin(key) {
   const now = Date.now();
+  if (loginAttempts.size > 500) {
+    for (const [k, v] of loginAttempts.entries()) {
+      if (now > v.resetAt) loginAttempts.delete(k);
+    }
+  }
   const entry = loginAttempts.get(key);
   if (!entry || now > entry.resetAt) {
     loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
@@ -340,6 +383,10 @@ module.exports = {
   updateUserPassword,
   hasPermission,
   ROLE_PERMISSIONS,
+  MAX_SESSIONS,
+  pruneExpiredSessions,
+  destroyUserSessions,
+  getActiveSessionCount,
   createSession,
   getSessionFromRequest,
   destroySession,

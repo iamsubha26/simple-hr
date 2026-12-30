@@ -182,6 +182,43 @@ function atomicWriteFile(targetPath, content) {
   }
 }
 
+// ---------- Corrupted Store Auto-Recovery & Quarantine ----------
+function recoverFromLatestBackup(storePath = STORE_PATH, backupDir = BACKUP_DIR) {
+  try {
+    if (fs.existsSync(storePath)) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
+      const quarantinePath = path.join(backupDir, `hrms_store.corrupt.${stamp}.json`);
+      fs.copyFileSync(storePath, quarantinePath);
+      console.warn(`[DB RECOVERY] Quarantined unreadable store to ${path.basename(quarantinePath)}`);
+    }
+  } catch (qErr) {
+    console.warn('[DB RECOVERY] Quarantine warning:', qErr.message);
+  }
+  if (!fs.existsSync(backupDir)) return null;
+  const candidates = fs.readdirSync(backupDir)
+    .filter((f) => (f.startsWith('autosave_') || f.startsWith('snapshot_')) && f.endsWith('.json'))
+    .sort()
+    .reverse();
+  for (const file of candidates) {
+    const full = path.join(backupDir, file);
+    try {
+      const parsed = JSON.parse(fs.readFileSync(full, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        const recovered = ensureStoreDefaults(parsed);
+        recovered.meta.recovered_from_backup = file;
+        recovered.meta.recovered_at = new Date().toISOString();
+        atomicWriteFile(storePath, JSON.stringify(recovered, null, 2));
+        console.warn(`[DB RECOVERY] Automatically recovered store from ${file}`);
+        return recovered;
+      }
+    } catch (bErr) {
+      console.warn(`[DB RECOVERY] Skipped unreadable backup ${file}:`, bErr.message);
+    }
+  }
+  return null;
+}
+
 // ---------- Store Read / Write (ACID PG16 + Atomic Mirror + Cache) ----------
 function readRawStore() {
   try {
@@ -193,7 +230,7 @@ function readRawStore() {
     _storeCache = raw;
     _storeCacheMtime = st.mtimeMs;
     return JSON.parse(JSON.stringify(raw));
-  } catch (_) {
+  } catch (readErr) {
     const pg = checkPostgres(true);
     if (pg.connected) {
       const res = runPgSql("SELECT payload_json::text FROM hrms_state_snapshots WHERE state_key = 'primary' LIMIT 1;");
@@ -201,6 +238,14 @@ function readRawStore() {
         const parsed = ensureStoreDefaults(JSON.parse(res.stdout));
         _storeCache = parsed;
         return JSON.parse(JSON.stringify(parsed));
+      }
+    }
+    if (fs.existsSync(STORE_PATH)) {
+      console.warn('[DB] Primary store read failed; attempting automatic backup recovery:', readErr.message);
+      const recovered = recoverFromLatestBackup(STORE_PATH, BACKUP_DIR);
+      if (recovered) {
+        _storeCache = recovered;
+        return JSON.parse(JSON.stringify(recovered));
       }
     }
     return ensureStoreDefaults({});
@@ -555,7 +600,28 @@ function transitionPayrollMonth(ym, targetStatus, { actor, role, reason = '' }) 
   return { ok: true, month: ym, from: current, to: next, workflow: mobj.workflow };
 }
 
-// ---------- Immutable Append-Only Audit Log ----------
+// ---------- Immutable Append-Only Audit Log (with 10 MB Size Rotation) ----------
+const MAX_AUDIT_LOG_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_AUDIT_ROTATIONS = 5;
+
+function rotateAuditLogIfNeeded(logPath = AUDIT_LOG_PATH, maxBytes = MAX_AUDIT_LOG_BYTES) {
+  try {
+    if (!fs.existsSync(logPath)) return false;
+    const st = fs.statSync(logPath);
+    if (st.size < maxBytes) return false;
+    for (let i = MAX_AUDIT_ROTATIONS - 1; i >= 1; i--) {
+      const src = `${logPath}.${i}`;
+      const dst = `${logPath}.${i + 1}`;
+      if (fs.existsSync(src)) fs.renameSync(src, dst);
+    }
+    fs.renameSync(logPath, `${logPath}.1`);
+    return true;
+  } catch (rotErr) {
+    console.warn('[DB] Audit log rotation warning:', rotErr.message);
+    return false;
+  }
+}
+
 function appendAudit({ actor = 'system', role = 'system', action, entity_type, entity_id = '', reason = '', details = {} }) {
   const entry = {
     id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -569,6 +635,7 @@ function appendAudit({ actor = 'system', role = 'system', action, entity_type, e
     details
   };
   try {
+    rotateAuditLogIfNeeded(AUDIT_LOG_PATH, MAX_AUDIT_LOG_BYTES);
     fs.appendFileSync(AUDIT_LOG_PATH, JSON.stringify(entry) + '\n', 'utf8');
   } catch (auditErr) {
     console.warn('[DB] Failed to append audit log:', auditErr.message);
@@ -676,6 +743,9 @@ module.exports = {
   CURRENT_SCHEMA_VERSION,
   SCHEMA_MIGRATIONS,
   migrateStoreSchema,
+  MAX_AUDIT_LOG_BYTES,
+  rotateAuditLogIfNeeded,
+  recoverFromLatestBackup,
   checkPostgres,
   readRawStore,
   invalidateStoreCache,

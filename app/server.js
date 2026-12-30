@@ -129,7 +129,13 @@ function serveStatic(res, filePath, contentType) {
     res.writeHead(404, applySecurityHeaders());
     return res.end('Not Found');
   }
-  res.writeHead(200, applySecurityHeaders({ 'Content-Type': contentType }));
+  const cacheControl = String(contentType).includes('text/html')
+    ? 'no-store, max-age=0'
+    : 'public, max-age=3600';
+  res.writeHead(200, applySecurityHeaders({
+    'Content-Type': contentType,
+    'Cache-Control': cacheControl
+  }));
   res.end(fs.readFileSync(filePath));
 }
 
@@ -425,7 +431,9 @@ const server = http.createServer(async (req, res) => {
         }));
         return res.end(buffer);
       } catch (err) {
-        return sendJson(res, 500, { ok: false, error: err.message });
+        const errorId = `ERR-${Date.now().toString(36).toUpperCase()}`;
+        console.error(`[HRMS 500] ${errorId} data-bundle export:`, err && err.stack ? err.stack : err);
+        return sendJson(res, 500, { ok: false, error: 'Failed to export data bundle', error_id: errorId });
       }
     }
 
@@ -1496,9 +1504,16 @@ const server = http.createServer(async (req, res) => {
     if (err && err.message === 'Payload too large') {
       return sendJson(res, 413, { ok: false, error: err.message });
     }
-    return sendJson(res, 500, { ok: false, error: err.message });
+    const errorId = `ERR-${Date.now().toString(36).toUpperCase()}`;
+    console.error(`[HRMS 500] ${errorId} ${req.method} ${pathname}:`, err && err.stack ? err.stack : err);
+    return sendJson(res, 500, { ok: false, error: 'Internal server error', error_id: errorId });
   }
 });
+
+// Slowloris & Socket Exhaustion Timeouts
+server.headersTimeout = 15000;
+server.requestTimeout = 30000;
+server.keepAliveTimeout = 5000;
 
 const activeLanServers = [];
 
