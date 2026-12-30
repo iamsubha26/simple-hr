@@ -1023,7 +1023,7 @@ window.HRMS_V2 = (() => {
           <div class="mod-hero-top">
             <div>
               <div class="mod-hero-eyebrow">
-                <span class="mod-hero-pill">Statutory Compliance · v2.14</span>
+                <span class="mod-hero-pill">Statutory Compliance · v3.7 Final</span>
                 <span class="mod-hero-pill">${esc(compCompanyName)}</span>
                 <span class="mod-hero-pill">${esc(monthLabel(ym))}</span>
               </div>
@@ -1253,7 +1253,7 @@ window.HRMS_V2 = (() => {
           <div class="mod-hero-top">
             <div>
               <div class="mod-hero-eyebrow">
-                <span class="mod-hero-pill">Biometric &amp; Ops Hub · v2.14</span>
+                <span class="mod-hero-pill">Biometric &amp; Ops Hub · v3.7 Final</span>
                 <span class="mod-hero-pill">${esc(opsCompanyName)}</span>
                 <span class="mod-hero-pill">${esc(monthLabel(ym))}</span>
               </div>
@@ -2853,8 +2853,8 @@ window.HRMS_V2 = (() => {
       if (authTitle && d.setup_completed && d.company_name) authTitle.textContent = d.company_name;
       if (authSub) {
         authSub.textContent = d.setup_completed
-          ? (d.tagline || 'Simple HR v2.15 · Portable ACID · 2026 India Compliance')
-          : 'Simple HR v2.15 · Sign in to set up your company';
+          ? (d.tagline || 'Simple HR v3.7 Final Build · Portable ACID · 2026 India Compliance')
+          : 'Simple HR v3.7 Final Build · Sign in to set up your company';
       }
     } catch (brandErr) {
       console.warn('[SimpleHR] Public branding fetch warning:', brandErr.message);
@@ -2972,7 +2972,7 @@ window.HRMS_V2 = (() => {
     const railSub = document.getElementById('rail-company-sub');
     if (railLogo) railLogo.src = logoSrc;
     if (railTitle) railTitle.textContent = cmpName;
-    if (railSub) railSub.textContent = active ? `Simple HR v2.14 · ${(active.branches || []).length} Branch${(active.branches || []).length === 1 ? '' : 'es'}` : 'v2.13 · Portable SSD';
+    if (railSub) railSub.textContent = active ? `Simple HR v3.7 Final · ${(active.branches || []).length} Branch${(active.branches || []).length === 1 ? '' : 'es'}` : 'v3.7 Final Build · Portable SSD';
     const authLogo = document.getElementById('auth-logo-img');
     const authTitle = document.getElementById('auth-title');
     if (authLogo) authLogo.src = logoSrc;
@@ -3008,7 +3008,7 @@ window.HRMS_V2 = (() => {
         <div class="auth-brand" style="margin-bottom:14px">
           <div class="brand-mark brand-mark-icon"><img id="onb-logo-preview" src="${DEFAULT_APP_ICON}" alt="Company Logo" class="brand-mark-img" style="width:48px;height:48px" /></div>
           <div>
-            <span class="badge badge-info" style="margin-bottom:4px">First-Time Setup · Simple HR v2.14</span>
+            <span class="badge badge-info" style="margin-bottom:4px">First-Time Setup · Simple HR v3.7 Final Build</span>
             <h1 id="onboard-title" style="margin:0;font-size:20px;font-weight:800">Create Your Company Profile</h1>
             <div style="font-size:12.5px;color:var(--muted)">Set up your company name, optional logo, and first branch — or import a Full Data Bundle (<code>.zip</code>) from another device.</div>
           </div>
@@ -3940,7 +3940,7 @@ window.HRMS_V2 = (() => {
           <div class="rep-hero-top">
             <div>
               <div class="rep-hero-eyebrow">
-                <span class="rep-eyebrow-pill">Reports Studio · v2.14</span>
+                <span class="rep-eyebrow-pill">Reports Studio · v3.7 Final</span>
                 <span class="rep-eyebrow-company">${esc(cat.company_name || 'Active Company')}</span>
                 ${prev?.period_label ? `<span class="rep-eyebrow-period">${esc(prev.period_label)}</span>` : ''}
                 ${rep?.id !== 'employee_master' ? `<span class="rep-period-badge">${f.periodMode === 'active_month' ? 'Synced to Sidebar' : `${(prev?.months_included || []).length} mo matched`}</span>` : ''}

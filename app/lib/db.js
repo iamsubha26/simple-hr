@@ -73,7 +73,7 @@ if (!fs.existsSync(STORE_PATH)) {
   const initialStore = {
     meta: {
       company_name: 'Simple HR',
-      version: '2.14.0',
+      version: '3.7.0',
       currency: 'INR',
       setup_completed: false,
       active_company_id: null,

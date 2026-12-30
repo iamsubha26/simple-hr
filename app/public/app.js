@@ -1424,7 +1424,7 @@ function renderEmployees() {
         <div class="mod-hero-top">
           <div>
             <div class="mod-hero-eyebrow">
-              <span class="mod-hero-pill">Staff Master · v2.14</span>
+              <span class="mod-hero-pill">Staff Master · v3.7 Final</span>
               <span class="mod-hero-pill">${esc(empCompanyName)}</span>
               <span class="mod-hero-pill">${counts.active} Active of ${counts.all}</span>
             </div>
@@ -2049,7 +2049,7 @@ function renderIncrements() {
         <div class="mod-hero-top">
           <div>
             <div class="mod-hero-eyebrow">
-              <span class="mod-hero-pill">Appraisals &amp; YoY · v2.14</span>
+              <span class="mod-hero-pill">Appraisals &amp; YoY · v3.7 Final</span>
               <span class="mod-hero-pill">${esc(incCompanyName)}</span>
               <span class="mod-hero-pill">${esc(s.fy)}</span>
             </div>

@@ -2,6 +2,17 @@
 
 All notable releases of **Simple HR** (by **Subhabrata Maity**) are documented here. Every release passes `node tests/full_enterprise_audit.js` at **100 / 100 PASS (0 P0/P1 defects)**.
 
+## [v3.7 Final Build] — 2026-12-30
+
+### Highlights
+- **1-Click Google Drive Cloud Sync & Zero-Config Sync Folder:**
+  - Built native zero-dependency Google Drive OAuth 2.0 PKCE + Drive API v3 integration with automatic **AES-256-GCM** encryption, automatic token refresh, **Auto-Sync on Save**, and 1-button **Smart Sync** (auto push/pull with conflict protection & pre-restore safety snapshots).
+  - Added 1-click `credentials.json` import plus auto-detected offline Sync Folder support (Google Drive for Desktop, OneDrive, iCloud Drive, Dropbox) across Windows 11, macOS, and Linux.
+- **Dedicated On-Device AI Intelligence Hub & Self-Learning AI Sentinel:**
+  - Launched dedicated **AI Intelligence** sidebar view (`data-view="ai"`) with live system health score, real-time payroll/compliance/database error detection, interactive on-device Q&A, self-learning feedback brain, header notification bell, and non-blocking pop-up alerts.
+- **Enterprise Hardening (Fixes #6–#10):**
+  - Added corrupt-store auto-recovery from latest valid backup, 10 MB audit log rotation, HTTP Slowloris timeouts, sanitized 500 responses, bounded session store with expiry pruning & password-change revocation, and dedicated core engine unit test suite (`tests/unit_core_engines.js`, 10/10 PASS).
+
 ## [v2.14] — 2026-12-30
 
 ### Highlights

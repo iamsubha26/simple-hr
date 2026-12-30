@@ -536,13 +536,13 @@ function listJsFiles(dir, out = []) {
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=45') && html.includes('icon-192.png?v=45') && html.includes('manifest.json?v=45') && html.includes('v2.15'));
+    assert.ok(html.includes('favicon.png?v=45') && html.includes('icon-192.png?v=45') && html.includes('manifest.json?v=45') && html.includes('v3.7 Final Build'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
     assert.ok(lic.includes('MIT License') && lic.includes('Subhabrata Maity'));
     assert.ok(gi.includes('data/') && gi.includes('vendor/'));
-    assert.ok(rd.includes('Simple HR') && rd.includes('v2.14') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
+    assert.ok(rd.includes('Simple HR') && rd.includes('v3.7 Final Build') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
     return 'v2.14 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
   });
 
@@ -700,7 +700,7 @@ function listJsFiles(dir, out = []) {
     });
     assert.equal(bulkRes.status, 200);
     const parsed = bulkRes.json || JSON.parse(String(bulkRes.body || '{}'));
-    assert.equal(parsed.software, 'Simple HR v2.14');
+    assert.equal(parsed.software, 'Simple HR v3.7 Final Build');
     assert.equal(parsed.period_mode, 'last_5y');
     assert.ok(Array.isArray(parsed.months_included));
     return 'Sidebar Month+Year switcher, uninitialized-month UX & 9 multi-year report modes (1Y–5Y/FY/All-Time/Custom) verified';

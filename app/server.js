@@ -180,7 +180,8 @@ const server = http.createServer(async (req, res) => {
       const epfoRule = getEpfoRuleForMonth(new Date().toISOString().slice(0, 7));
       return sendJson(res, 200, {
         ok: true,
-        version: '2.15.0',
+        version: '3.7.0',
+        release_label: '3.7 Final Build',
         schema_version: Number(store.meta?.schema_version || CURRENT_SCHEMA_VERSION),
         platform: process.platform,
         arch: process.arch,
@@ -1887,8 +1888,8 @@ if (require.main === module) {
     console.error('[HRMS ERROR] Unhandled promise rejection:', reason);
   });
   server.listen(PORT, HOST, () => {
-    console.log(`[HRMS v2.15] Enterprise Plug-and-Play HRMS running on ${HOST}:${PORT}`);
-    console.log(`[HRMS v2.15] External Drive Root: ${PAYROLL_ROOT}`);
+    console.log(`[HRMS v3.7 Final Build] Enterprise Plug-and-Play HRMS running on ${HOST}:${PORT}`);
+    console.log(`[HRMS v3.7 Final Build] External Drive Root: ${PAYROLL_ROOT}`);
     startOptionalEbknLanListeners();
   });
 }
