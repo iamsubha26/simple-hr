@@ -53,7 +53,8 @@ const state = {
     leaveStatus: 'ALL',
     leaveType: 'ALL',
     leaveSortBy: 'date',
-    leaveSortDir: 'desc'
+    leaveSortDir: 'desc',
+    filtersOpen: false
   },
   saveTimer: null,
   saving: false,
@@ -2745,9 +2746,17 @@ function renderAttendance() {
   const branches = state.store.policies.branches || [];
   const dutyCodes = state.store.policies.duty_codes || [];
   const p = state.store.policies;
+  const compName = state.store.company?.name || state.store?.meta?.company_name || 'Active Company';
+
+  const allSheetRows = mobj?.records || [];
+  const allSheetCount = allSheetRows.length;
+  const extraCount = allSheetRows.filter((r) => Number(r.attendance_delta || 0) > 0).length;
+  const lateStaffCount = allSheetRows.filter((r) => Number(r.late_deduction_days || 0) > 0 || Number(r.late_count || 0) > 0).length;
+  const clUsedCount = allSheetRows.filter((r) => Number(r.cl_used || 0) > 0).length;
+  const shortCount = allSheetRows.filter((r) => Number(r.attendance_delta || 0) < 0).length;
 
   const q = String(s.search || '').trim().toLowerCase();
-  const sheetRows = (mobj?.records || []).filter((r) => {
+  const sheetRows = allSheetRows.filter((r) => {
     const e = emap.get(r.employee_id) || {};
     if (s.branch !== 'ALL' && r.branch !== s.branch) return false;
     if (s.dept !== 'ALL' && r.department !== s.dept) return false;
@@ -2781,14 +2790,23 @@ function renderAttendance() {
     return cmp * attDir;
   });
 
-  const avgPresent = sheetRows.length > 0
-    ? (sheetRows.reduce((a, r) => a + Number(r.present_from_system || 0), 0) / sheetRows.length).toFixed(1)
-    : '0.0';
+  const avgPresentNum = sheetRows.length > 0
+    ? sheetRows.reduce((a, r) => a + Number(r.present_from_system || 0), 0) / sheetRows.length
+    : 0;
+  const avgPresent = avgPresentNum.toFixed(1);
+  const targetDays = Number(mobj?.target_days || 26);
+  const avgAttPct = targetDays > 0 ? Math.min(100, Math.round((avgPresentNum / targetDays) * 100)) : 0;
   const sumCl = sheetRows.reduce((a, r) => a + Number(r.cl_used || 0), 0);
   const sumLateDed = sheetRows.reduce((a, r) => a + Number(r.late_deduction_days || 0), 0);
   const sumExtraDays = sheetRows.reduce((a, r) => a + Math.max(0, Number(r.attendance_delta || 0)), 0);
 
-  const leaves = (state.store.leaves || []).filter((lv) => {
+  const allLeaves = state.store.leaves || [];
+  const approvedLeaves = allLeaves.filter((lv) => lv.status === 'approved');
+  const pendingLeaves = allLeaves.filter((lv) => lv.status === 'pending');
+  const rejectedLeaves = allLeaves.filter((lv) => lv.status === 'rejected');
+  const approvedDays = approvedLeaves.reduce((a, lv) => a + Number(lv.days || 0), 0);
+
+  const leaves = allLeaves.filter((lv) => {
     const e = emap.get(lv.employee_id) || {};
     if (s.leaveStatus !== 'ALL' && lv.status !== s.leaveStatus) return false;
     if (s.leaveType !== 'ALL' && lv.type !== s.leaveType) return false;
@@ -2814,6 +2832,12 @@ function renderAttendance() {
     return cmp * lvDir;
   });
 
+  const activeEmpsForCl = (state.store.employees || []).filter((e) => e.status === 'active' && (s.branch === 'ALL' || e.branch === s.branch));
+  const clQuota = Number(p.default_annual_cl || 12);
+  const avgClBal = activeEmpsForCl.length > 0
+    ? (activeEmpsForCl.reduce((a, e) => a + Number(e.balance_cl ?? clQuota), 0) / activeEmpsForCl.length).toFixed(1)
+    : '0.0';
+
   const attActiveFilters = [
     s.branch !== 'ALL',
     s.dept !== 'ALL',
@@ -2823,6 +2847,11 @@ function renderAttendance() {
     q !== ''
   ].filter(Boolean).length;
 
+  const drawerCount = s.tab === 'sheet'
+    ? [s.branch !== 'ALL', s.dept !== 'ALL'].filter(Boolean).length
+    : [s.branch !== 'ALL', s.leaveType !== 'ALL'].filter(Boolean).length;
+  const filtersOpen = Boolean(s.filtersOpen) || drawerCount > 0;
+
   const attSortTh = (key, label, isNum = false) => {
     const isActive = s.sortBy === key;
     const arrow = isActive ? (s.sortDir === 'asc' ? '▲' : '▼') : '⇅';
@@ -2830,48 +2859,134 @@ function renderAttendance() {
     return `<th class="${sticky}${isNum ? 'num ' : ''}sort-th ${isActive ? 'sort-active' : ''}" data-att-sort="${key}" title="Sort by ${label}"><span>${label}</span><span class="sort-ind">${arrow}</span></th>`;
   };
 
+  const leaveTypeBadge = (t) => {
+    const code = String(t || 'CL').toUpperCase();
+    const map = { CL: 'lv-type-cl', SL: 'lv-type-sl', EL: 'lv-type-el', LOP: 'lv-type-lop', CO: 'lv-type-co' };
+    return `<span class="lv-type-badge ${map[code] || 'lv-type-cl'}">${esc(code)}</span>`;
+  };
+
   return `
-    <div class="view">
-      <div class="card">
-        <div class="toolbar">
-          <div class="tab-bar" role="tablist">
-            <button class="tab-btn ${s.tab === 'sheet' ? 'active' : ''}" data-att-tab="sheet">Monthly Attendance Sheet</button>
-            <button class="tab-btn ${s.tab === 'leaves' ? 'active' : ''}" data-att-tab="leaves">Leave Register &amp; CL (${state.store.leaves.length})</button>
-            <button class="tab-btn ${s.tab === 'rules' ? 'active' : ''}" data-att-tab="rules">Shift Rules &amp; Duty Codes</button>
+    <div class="view att-hub">
+      <!-- TOP COLORFUL ATTENDANCE & LEAVE COMMAND HERO -->
+      <div class="att-hero">
+        <div class="att-hero-top">
+          <div>
+            <div class="rules-eyebrow">
+              <span class="rules-company-pill">${esc(compName)}</span>
+              <span class="rules-autosave-pill"><span class="rules-dot"></span>Auto-Syncs to Payroll</span>
+              <span class="att-rule-pill">${p.grace_minutes || 10}m Grace · ${p.lates_per_half_day || 3} Lates = ½ Day</span>
+            </div>
+            <div class="pay-month-heading">
+              <h2 class="rules-title" style="margin:0">Attendance &amp; Leave Hub</h2>
+              ${s.tab === 'sheet' && mobj ? `
+                <select id="att-month" class="att-month-select" aria-label="Attendance Month">
+                  ${months.map((m) => `<option value="${m}" ${m === ym ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}
+                </select>
+              ` : ''}
+            </div>
+            <p class="rules-subtitle" style="margin-top:4px">Track daily attendance, approve leaves, monitor CL balances, and manage shift timings — all color-coded and synced live.</p>
           </div>
-          <div class="toolbar-group">
-            ${attActiveFilters > 0 && s.tab !== 'rules' ? `<button class="btn btn-sm" id="btn-att-reset">Reset Filters (${attActiveFilters})</button>` : ''}
+
+          <div class="att-hero-actions">
+            <button type="button" class="btn btn-primary" id="btn-new-leave">+ Apply / Record Leave</button>
             ${s.tab === 'sheet' && mobj ? `
-              <button class="btn btn-sm" id="btn-att-mark-all" title="Set Present = Target Working Days for filtered staff">Mark All Full (${mobj.target_days}d)</button>
-              <button class="btn btn-sm" id="btn-att-sync-payroll">Sync to Payroll</button>
-              <button class="btn btn-sm" id="btn-att-export">Export CSV</button>
+              <div class="pay-hero-subactions">
+                <button type="button" class="btn btn-sm" id="btn-att-mark-all" title="Set Present = Target Working Days for filtered staff">Mark All Full (${mobj.target_days}d)</button>
+                <button type="button" class="btn btn-sm" id="btn-att-sync-payroll">Sync to Payroll</button>
+                <button type="button" class="btn btn-sm" id="btn-att-export">Export CSV</button>
+              </div>
             ` : ''}
-            <button class="btn btn-primary btn-sm" id="btn-new-leave">+ Apply / Record Leave</button>
           </div>
         </div>
 
-        ${s.tab === 'sheet' && !mobj ? `
-          <div class="empty-state-card" style="margin:14px 0 4px">
-            <h3>No Attendance Sheet Yet</h3>
-            <p>Start your first payroll month to record monthly attendance for <strong>${esc(state.store?.meta?.company_name || 'this company')}</strong>.</p>
-            <div class="empty-state-actions">
-              <button class="btn btn-primary" id="btn-new-month-2">+ Start First Payroll Month</button>
-              <button class="btn" id="btn-empty-add-emp">+ Add Employee</button>
+        <!-- 3 COLORFUL NAVIGATION TABS -->
+        <div class="att-tab-nav" role="tablist" aria-label="Attendance & Leave sections">
+          <button type="button" class="att-tab-btn att-tab-emerald ${s.tab === 'sheet' ? 'active' : ''}" data-att-tab="sheet" role="tab" aria-selected="${s.tab === 'sheet'}">
+            <span class="att-tab-num">1</span>
+            <span class="rules-tab-text">
+              <strong>Monthly Attendance Sheet</strong>
+              <small>${mobj ? `${allSheetCount} staff · ${monthLabel(ym)}` : 'Start first month'}</small>
+            </span>
+          </button>
+          <button type="button" class="att-tab-btn att-tab-violet ${s.tab === 'leaves' ? 'active' : ''}" data-att-tab="leaves" role="tab" aria-selected="${s.tab === 'leaves'}">
+            <span class="att-tab-num">2</span>
+            <span class="rules-tab-text">
+              <strong>Leave Register &amp; CL (${allLeaves.length})</strong>
+              <small>${pendingLeaves.length > 0 ? `${pendingLeaves.length} pending approval` : 'All leaves reviewed'}</small>
+            </span>
+          </button>
+          <button type="button" class="att-tab-btn att-tab-amber ${s.tab === 'rules' ? 'active' : ''}" data-att-tab="rules" role="tab" aria-selected="${s.tab === 'rules'}">
+            <span class="att-tab-num">3</span>
+            <span class="rules-tab-text">
+              <strong>Shift Rules &amp; Duty Codes</strong>
+              <small>${branches.length} branches · ${dutyCodes.length} codes</small>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      ${s.tab === 'sheet' && !mobj ? `
+        <div class="empty-state-card">
+          <h3>No Attendance Sheet Yet</h3>
+          <p>Start your first payroll month to record monthly attendance for <strong>${esc(compName)}</strong>.</p>
+          <div class="empty-state-actions">
+            <button type="button" class="btn btn-primary" id="btn-new-month-2">+ Start First Payroll Month</button>
+            <button type="button" class="btn" id="btn-empty-add-emp">+ Add Employee</button>
+          </div>
+        </div>
+      ` : s.tab === 'sheet' ? `
+        <!-- TAB 1: COLORFUL 5-CARD ATTENDANCE KPI STRIP -->
+        <div class="att-kpi-grid">
+          <div class="att-kpi-card att-kpi-emerald">
+            <div class="att-kpi-lbl">Avg Present Days</div>
+            <div class="att-kpi-val">${avgPresent}d <span class="att-kpi-unit">/ ${targetDays}d</span></div>
+            <div class="att-mini-bar"><div class="att-mini-fill fill-emerald" style="width:${avgAttPct}%"></div></div>
+            <div class="att-kpi-sub">${avgAttPct}% of target · ${mobj.calendar_days} cal days</div>
+          </div>
+          <div class="att-kpi-card att-kpi-teal">
+            <div class="att-kpi-lbl">Extra Days Worked</div>
+            <div class="att-kpi-val">+${sumExtraDays}d</div>
+            <div class="att-kpi-sub"><strong>${extraCount}</strong> staff worked above target</div>
+          </div>
+          <div class="att-kpi-card att-kpi-violet">
+            <div class="att-kpi-lbl">Casual Leaves Used</div>
+            <div class="att-kpi-val">${sumCl}d</div>
+            <div class="att-kpi-sub"><strong>${clUsedCount}</strong> staff took CL in ${monthLabel(ym)}</div>
+          </div>
+          <div class="att-kpi-card att-kpi-amber">
+            <div class="att-kpi-lbl">Late Deductions</div>
+            <div class="att-kpi-val">${sumLateDed}d</div>
+            <div class="att-kpi-sub"><strong>${lateStaffCount}</strong> staff with late marks</div>
+          </div>
+          <div class="att-kpi-card att-kpi-rose">
+            <div class="att-kpi-lbl">Short Attendance</div>
+            <div class="att-kpi-val">${shortCount}</div>
+            <div class="att-kpi-sub">Staff below ${targetDays}d target</div>
+          </div>
+        </div>
+
+        <!-- QUICK FILTER PILLS + ON-DEMAND DRAWER -->
+        <div class="pay-control-card">
+          <div class="pay-control-bar">
+            <div class="pay-status-pills" role="group" aria-label="Quick attendance filters">
+              <button type="button" class="att-pill ${s.attFlag === 'ALL' ? 'active' : ''}" data-att-flag-pill="ALL">All Staff <span>${allSheetCount}</span></button>
+              <button type="button" class="att-pill att-pill-emerald ${s.attFlag === 'extra' ? 'active' : ''}" data-att-flag-pill="extra">Extra Days <span>${extraCount}</span></button>
+              <button type="button" class="att-pill att-pill-amber ${s.attFlag === 'late' ? 'active' : ''}" data-att-flag-pill="late">Late Marks <span>${lateStaffCount}</span></button>
+              <button type="button" class="att-pill att-pill-violet ${s.attFlag === 'cl' ? 'active' : ''}" data-att-flag-pill="cl">CL Used <span>${clUsedCount}</span></button>
+              <button type="button" class="att-pill att-pill-rose ${s.attFlag === 'short' ? 'active' : ''}" data-att-flag-pill="short">Short <span>${shortCount}</span></button>
+            </div>
+
+            <div class="pay-control-right">
+              <input type="text" id="att-search" class="pay-search-input" placeholder="Search name, code, remark…" value="${esc(s.search)}" aria-label="Search attendance" />
+              <button type="button" class="btn btn-sm ${filtersOpen ? 'btn-primary' : ''}" id="btn-att-toggle-filters">
+                Filters &amp; Sort${drawerCount > 0 ? ` (${drawerCount})` : ''}
+              </button>
+              ${attActiveFilters > 0 ? `<button type="button" class="btn btn-sm" id="btn-att-reset">Reset (${attActiveFilters})</button>` : ''}
             </div>
           </div>
-        ` : s.tab === 'sheet' ? `
-          <div class="filter-tray">
-            <div class="filter-grid filter-grid-6">
-              <div class="filter-item">
-                <label for="att-search">Search Staff</label>
-                <input type="text" id="att-search" placeholder="Name, code, remark…" value="${esc(s.search)}" />
-              </div>
-              <div class="filter-item">
-                <label for="att-month">Month</label>
-                <select id="att-month">
-                  ${months.map((m) => `<option value="${m}" ${m === ym ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}
-                </select>
-              </div>
+
+          <div class="pay-filter-drawer ${filtersOpen ? 'open' : ''}">
+            <div class="filter-grid filter-grid-4">
               <div class="filter-item">
                 <label for="att-branch">Branch</label>
                 <select id="att-branch">
@@ -2887,7 +3002,7 @@ function renderAttendance() {
                 </select>
               </div>
               <div class="filter-item">
-                <label for="att-flag">Attendance Filter</label>
+                <label for="att-flag">Attendance Flag</label>
                 <select id="att-flag">
                   <option value="ALL" ${s.attFlag === 'ALL' ? 'selected' : ''}>All Records</option>
                   <option value="extra" ${s.attFlag === 'extra' ? 'selected' : ''}>Extra Days Worked</option>
@@ -2910,23 +3025,122 @@ function renderAttendance() {
                     <option value="payable_days" ${s.sortBy === 'payable_days' ? 'selected' : ''}>Payable Days</option>
                     <option value="balance_cl" ${s.sortBy === 'balance_cl' ? 'selected' : ''}>CL Balance</option>
                   </select>
-                  <button class="btn btn-sm" id="btn-att-sort-dir">${s.sortDir === 'asc' ? '▲ Asc' : '▼ Desc'}</button>
+                  <button type="button" class="btn btn-sm" id="btn-att-sort-dir">${s.sortDir === 'asc' ? '▲' : '▼'}</button>
                 </div>
               </div>
             </div>
           </div>
-          <div class="payroll-meta">
-            <span>Showing: <strong>${sheetRows.length}</strong> staff</span>
-            <span>Late Rule: <strong>${p.lates_per_half_day || 3} lates = 0.5 day</strong> · Grace: <strong>${p.grace_minutes || 10} min</strong></span>
-            <span>Click any column header to sort · Edits sync to Payroll &amp; <strong>autosave</strong></span>
+
+          <div class="pay-tip-strip">
+            <span>Showing <strong>${sheetRows.length}</strong> of <strong>${allSheetCount}</strong> staff · Edit any cell to <strong>autosave &amp; sync to Payroll</strong></span>
+            <span>Late count automatically calculates deductions (${p.lates_per_half_day || 3} lates = 0.5 day)</span>
           </div>
-        ` : s.tab === 'leaves' ? `
-          <div class="filter-tray">
-            <div class="filter-grid filter-grid-5">
-              <div class="filter-item">
-                <label for="att-search">Search Leaves</label>
-                <input type="text" id="att-search" placeholder="Employee, code, reason…" value="${esc(s.search)}" />
-              </div>
+        </div>
+
+        ${sheetRows.length === 0 ? `
+          <div class="empty-state-card">
+            <h3>No Matching Attendance Records</h3>
+            <p>Clear your filters or search text to see all ${allSheetCount} employees for ${monthLabel(ym)}.</p>
+            <div class="empty-state-actions">
+              <button type="button" class="btn btn-primary" id="btn-att-reset-empty">Clear All Filters</button>
+            </div>
+          </div>
+        ` : `
+          <div class="table-wrap">
+            <table class="responsive-table emp-table att-sheet-table">
+              <thead>
+                <tr>
+                  ${attSortTh('name', 'Employee')}
+                  ${attSortTh('branch', 'Branch / Dept')}
+                  ${attSortTh('present', 'Present', true)}
+                  ${attSortTh('cl_used', 'CL Used', true)}
+                  ${attSortTh('late_count', 'Lates', true)}
+                  ${attSortTh('late_ded', 'Late Ded (d)', true)}
+                  ${attSortTh('delta', 'Delta', true)}
+                  ${attSortTh('payable_days', 'Pay Days', true)}
+                  ${attSortTh('balance_cl', 'CL Bal', true)}
+                  <th>Remarks</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${sheetRows.map((r) => {
+                  const e = emap.get(r.employee_id) || {};
+                  const delta = Number(r.attendance_delta || 0);
+                  const presPct = targetDays > 0 ? Math.min(100, Math.round((Number(r.present_from_system || 0) / targetDays) * 100)) : 0;
+                  const barTone = delta > 0 ? 'fill-emerald' : delta < 0 ? 'fill-rose' : 'fill-teal';
+                  const clBal = Number(e.balance_cl ?? clQuota);
+                  return `
+                    <tr data-att-row="${r.employee_id}">
+                      <td data-label="Employee" class="col-sticky-emp">
+                        <div class="emp-name">${esc(e.name || r.employee_id)}</div>
+                        <div class="emp-sub">${esc(e.code || '')}</div>
+                        <div class="att-row-bar" title="${presPct}% of target working days"><div class="att-mini-fill ${barTone}" style="width:${presPct}%"></div></div>
+                      </td>
+                      <td data-label="Branch / Dept">
+                        <div class="dept-main">${esc(r.branch)}</div>
+                        <div class="dept-sub">${esc(r.department)}</div>
+                      </td>
+                      <td data-label="Present" class="num"><input class="cell-input input-days" type="number" step="0.5" data-att-field="present_from_system" value="${r.present_from_system}" /></td>
+                      <td data-label="CL Used" class="num"><input class="cell-input input-days" type="number" step="0.5" data-att-field="cl_used" value="${r.cl_used}" /></td>
+                      <td data-label="Lates" class="num"><input class="cell-input input-days" type="number" step="1" min="0" data-att-field="late_count" value="${r.late_count || 0}" title="Auto-calculates Late Ded using ${p.lates_per_half_day || 3} lates = 0.5d" /></td>
+                      <td data-label="Late Ded (d)" class="num"><input class="cell-input input-days" type="number" step="0.5" min="0" data-att-field="late_deduction_days" value="${r.late_deduction_days}" /></td>
+                      <td data-label="Delta" class="num">
+                        <span class="att-delta-badge ${delta > 0 ? 'delta-pos' : delta < 0 ? 'delta-neg' : 'delta-zero'}">${delta > 0 ? '+' : ''}${delta}d</span>
+                      </td>
+                      <td data-label="Pay Days" class="num pay-days-val">${r.payable_days}</td>
+                      <td data-label="CL Bal" class="num"><span class="badge ${clBal <= 2 ? 'badge-warn' : 'badge-pass'}">${clBal}d</span></td>
+                      <td data-label="Remarks"><input type="text" data-att-field="notes" value="${esc(r.notes || '')}" placeholder="Note…" style="width:140px;padding:4px 7px;font-size:12px" /></td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        `}
+      ` : s.tab === 'leaves' ? `
+        <!-- TAB 2: LEAVE REGISTER & CL BALANCES -->
+        <div class="att-kpi-grid att-kpi-grid-4">
+          <div class="att-kpi-card att-kpi-emerald">
+            <div class="att-kpi-lbl">Approved Leaves</div>
+            <div class="att-kpi-val">${approvedLeaves.length}</div>
+            <div class="att-kpi-sub">${approvedDays} total approved days</div>
+          </div>
+          <div class="att-kpi-card att-kpi-amber">
+            <div class="att-kpi-lbl">Pending Review</div>
+            <div class="att-kpi-val">${pendingLeaves.length}</div>
+            <div class="att-kpi-sub">Waiting for approve / reject</div>
+          </div>
+          <div class="att-kpi-card att-kpi-rose">
+            <div class="att-kpi-lbl">Rejected Leaves</div>
+            <div class="att-kpi-val">${rejectedLeaves.length}</div>
+            <div class="att-kpi-sub">Logged in history</div>
+          </div>
+          <div class="att-kpi-card att-kpi-violet">
+            <div class="att-kpi-lbl">Avg Remaining CL</div>
+            <div class="att-kpi-val">${avgClBal}d <span class="att-kpi-unit">/ ${clQuota}d</span></div>
+            <div class="att-kpi-sub">Across ${activeEmpsForCl.length} active staff</div>
+          </div>
+        </div>
+
+        <div class="pay-control-card">
+          <div class="pay-control-bar">
+            <div class="pay-status-pills" role="group" aria-label="Filter leaves by status">
+              <button type="button" class="att-pill ${s.leaveStatus === 'ALL' ? 'active' : ''}" data-leave-status-pill="ALL">All <span>${allLeaves.length}</span></button>
+              <button type="button" class="att-pill att-pill-emerald ${s.leaveStatus === 'approved' ? 'active' : ''}" data-leave-status-pill="approved">Approved <span>${approvedLeaves.length}</span></button>
+              <button type="button" class="att-pill att-pill-amber ${s.leaveStatus === 'pending' ? 'active' : ''}" data-leave-status-pill="pending">Pending <span>${pendingLeaves.length}</span></button>
+              <button type="button" class="att-pill att-pill-rose ${s.leaveStatus === 'rejected' ? 'active' : ''}" data-leave-status-pill="rejected">Rejected <span>${rejectedLeaves.length}</span></button>
+            </div>
+            <div class="pay-control-right">
+              <input type="text" id="att-search" class="pay-search-input" placeholder="Search employee, reason, type…" value="${esc(s.search)}" aria-label="Search leaves" />
+              <button type="button" class="btn btn-sm ${filtersOpen ? 'btn-primary' : ''}" id="btn-att-toggle-filters">
+                Filters &amp; Sort${drawerCount > 0 ? ` (${drawerCount})` : ''}
+              </button>
+              ${attActiveFilters > 0 ? `<button type="button" class="btn btn-sm" id="btn-att-reset">Reset (${attActiveFilters})</button>` : ''}
+            </div>
+          </div>
+
+          <div class="pay-filter-drawer ${filtersOpen ? 'open' : ''}">
+            <div class="filter-grid filter-grid-4">
               <div class="filter-item">
                 <label for="att-branch">Branch</label>
                 <select id="att-branch">
@@ -2964,88 +3178,27 @@ function renderAttendance() {
                     <option value="days" ${s.leaveSortBy === 'days' ? 'selected' : ''}>Duration (Days)</option>
                     <option value="status" ${s.leaveSortBy === 'status' ? 'selected' : ''}>Status</option>
                   </select>
-                  <button class="btn btn-sm" id="btn-leave-sort-dir">${s.leaveSortDir === 'asc' ? '▲ Asc' : '▼ Desc'}</button>
+                  <button type="button" class="btn btn-sm" id="btn-leave-sort-dir">${s.leaveSortDir === 'asc' ? '▲' : '▼'}</button>
                 </div>
               </div>
             </div>
           </div>
-        ` : ''}
-      </div>
-
-      ${s.tab === 'sheet' ? `
-        <div class="summary-strip" style="margin-top:14px">
-          <div>
-            <div class="summary-item-label">Staff in ${monthLabel(ym)}</div>
-            <div class="summary-item-val">${sheetRows.length}</div>
-          </div>
-          <div>
-            <div class="summary-item-label">Target / Cal Days</div>
-            <div class="summary-item-val">${mobj.target_days} / ${mobj.calendar_days}</div>
-          </div>
-          <div>
-            <div class="summary-item-label">Avg Present Days</div>
-            <div class="summary-item-val accent">${avgPresent}d</div>
-          </div>
-          <div>
-            <div class="summary-item-label">Total CL / Late Ded</div>
-            <div class="summary-item-val">${sumCl} CL · ${sumLateDed}d Late</div>
-          </div>
-          <div>
-            <div class="summary-item-label">Extra Days Worked</div>
-            <div class="summary-item-val accent">+${sumExtraDays}d</div>
-          </div>
         </div>
 
-        <div class="table-wrap" style="margin-top:14px">
-          <table class="responsive-table emp-table">
-            <thead>
-              <tr>
-                ${attSortTh('name', 'Employee')}
-                ${attSortTh('branch', 'Branch / Dept')}
-                ${attSortTh('present', 'Present', true)}
-                ${attSortTh('cl_used', 'CL Used', true)}
-                ${attSortTh('late_count', 'Late Count', true)}
-                ${attSortTh('late_ded', 'Late Ded (d)', true)}
-                ${attSortTh('delta', 'Att. Delta', true)}
-                ${attSortTh('payable_days', 'Payable Days', true)}
-                ${attSortTh('balance_cl', 'CL Bal', true)}
-                <th>Remarks</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${sheetRows.map((r) => {
-                const e = emap.get(r.employee_id) || {};
-                const delta = Number(r.attendance_delta || 0);
-                return `
-                  <tr data-att-row="${r.employee_id}">
-                    <td data-label="Employee" class="col-sticky-emp">
-                      <div class="emp-name">${esc(e.name || r.employee_id)}</div>
-                      <div class="emp-sub">${esc(e.code || '')}</div>
-                    </td>
-                    <td data-label="Branch / Dept">
-                      <div class="dept-main">${esc(r.branch)}</div>
-                      <div class="dept-sub">${esc(r.department)}</div>
-                    </td>
-                    <td data-label="Present" class="num"><input class="cell-input input-days" type="number" step="0.5" data-att-field="present_from_system" value="${r.present_from_system}" /></td>
-                    <td data-label="CL Used" class="num"><input class="cell-input input-days" type="number" step="0.5" data-att-field="cl_used" value="${r.cl_used}" /></td>
-                    <td data-label="Late Count" class="num"><input class="cell-input input-days" type="number" step="1" min="0" data-att-field="late_count" value="${r.late_count || 0}" title="Auto-calculates Late Ded using ${p.lates_per_half_day || 3} lates = 0.5d" /></td>
-                    <td data-label="Late Ded (d)" class="num"><input class="cell-input input-days" type="number" step="0.5" min="0" data-att-field="late_deduction_days" value="${r.late_deduction_days}" /></td>
-                    <td data-label="Att. Delta" class="num">
-                      <span class="badge ${delta > 0 ? 'badge-pass' : delta < 0 ? 'badge-risk' : 'badge-info'}">${delta > 0 ? '+' : ''}${delta}</span>
-                    </td>
-                    <td data-label="Payable Days" class="num pay-days-val">${r.payable_days}</td>
-                    <td data-label="CL Bal" class="num"><span class="badge ${(e.balance_cl ?? 12) <= 2 ? 'badge-warn' : 'badge-pass'}">${e.balance_cl ?? 12}</span></td>
-                    <td data-label="Remarks"><input type="text" data-att-field="notes" value="${esc(r.notes || '')}" placeholder="Note…" style="width:140px;padding:4px 7px;font-size:12px" /></td>
-                  </tr>
-                `;
-              }).join('')}
-            </tbody>
-          </table>
-        </div>
-      ` : s.tab === 'leaves' ? `
-        <div class="card" style="margin-top:14px">
-          <h2>Leave Applications &amp; History Log</h2>
-          <p class="sub">Approved CL leaves automatically deduct from CL Balance and update that month's Payroll.</p>
+        <div class="rule-card">
+          <div class="rule-card-head">
+            <div>
+              <h3>Leave Applications &amp; History Log</h3>
+              <p class="rule-help">Approved CL leaves automatically deduct from CL Balance and update that month's Payroll.</p>
+            </div>
+            <div class="lv-legend">
+              <span class="lv-type-badge lv-type-cl">CL</span>
+              <span class="lv-type-badge lv-type-sl">SL</span>
+              <span class="lv-type-badge lv-type-el">EL</span>
+              <span class="lv-type-badge lv-type-lop">LOP</span>
+              <span class="lv-type-badge lv-type-co">CO</span>
+            </div>
+          </div>
           <div class="table-wrap">
             <table class="responsive-table">
               <thead>
@@ -3061,15 +3214,15 @@ function renderAttendance() {
               </thead>
               <tbody>
                 ${leaves.length === 0 ? `
-                  <tr><td colspan="7" style="text-align:center;padding:24px;color:var(--muted)">No leave records yet. Click <strong>+ Apply / Record Leave</strong> to log a CL, SL, EL, LOP, or Comp-Off.</td></tr>
+                  <tr><td colspan="7" style="text-align:center;padding:24px;color:var(--muted)">No leave records match this view. Click <strong>+ Apply / Record Leave</strong> to log a CL, SL, EL, LOP, or Comp-Off.</td></tr>
                 ` : leaves.map((lv) => {
                   const e = emap.get(lv.employee_id) || {};
                   return `
                     <tr>
                       <td data-label="Employee"><div class="emp-name">${esc(e.name || lv.employee_id)}</div><div class="emp-sub">${esc(e.code || '')} · ${esc(e.branch || '')}</div></td>
-                      <td data-label="Type"><span class="badge badge-info">${esc(lv.type)}</span></td>
+                      <td data-label="Type">${leaveTypeBadge(lv.type)}</td>
                       <td data-label="Dates" class="mono">${esc(lv.from_date)}${lv.to_date && lv.to_date !== lv.from_date ? ' → ' + esc(lv.to_date) : ''}</td>
-                      <td data-label="Days" class="num"><strong>${lv.days}</strong></td>
+                      <td data-label="Days" class="num"><strong>${lv.days}d</strong></td>
                       <td data-label="Reason">${esc(lv.reason || '—')}</td>
                       <td data-label="Status">
                         <select class="status-select ${lv.status === 'approved' ? 'st-paid' : lv.status === 'rejected' ? 'st-hold' : 'st-pending'}" data-leave-status="${lv.id}">
@@ -3078,7 +3231,7 @@ function renderAttendance() {
                           <option value="rejected" ${lv.status === 'rejected' ? 'selected' : ''}>Rejected</option>
                         </select>
                       </td>
-                      <td data-label="Action"><button class="btn btn-danger btn-sm" data-leave-del="${lv.id}">Delete</button></td>
+                      <td data-label="Action"><button type="button" class="btn btn-danger btn-sm" data-leave-del="${lv.id}">Delete</button></td>
                     </tr>
                   `;
                 }).join('')}
@@ -3087,35 +3240,60 @@ function renderAttendance() {
           </div>
         </div>
 
-        <div class="card" style="margin-top:14px">
-          <div class="toolbar" style="margin-bottom:10px">
+        <div class="rule-card">
+          <div class="rule-card-head">
             <div>
-              <h2 style="margin-bottom:2px">Casual Leave (CL) Balances</h2>
-              <p class="sub" style="margin-bottom:0">Edit any employee's remaining CL balance directly — saves automatically.</p>
+              <h3>Casual Leave (CL) Balances</h3>
+              <p class="rule-help">Visual progress bars show each employee's remaining CL quota. Edit any number directly — saves automatically.</p>
             </div>
-            <button class="btn btn-sm" id="btn-reset-cl-all">Reset All Active to ${p.default_annual_cl || 12}d</button>
+            <button type="button" class="btn btn-sm" id="btn-reset-cl-all">Reset All Active to ${clQuota}d</button>
           </div>
           <div class="table-wrap">
             <table class="responsive-table">
-              <thead><tr><th>Employee</th><th>Branch / Dept</th><th class="num">Annual Quota</th><th class="num">Balance CL</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Branch / Dept</th>
+                  <th style="min-width:160px">Remaining Meter</th>
+                  <th class="num">Annual Quota</th>
+                  <th class="num">Balance CL</th>
+                </tr>
+              </thead>
               <tbody>
-                ${state.store.employees.filter((e) => e.status === 'active' && (s.branch === 'ALL' || e.branch === s.branch)).map((e) => `
-                  <tr>
-                    <td data-label="Employee"><strong>${esc(e.name)}</strong> <span class="emp-sub mono">${esc(e.code)}</span></td>
-                    <td data-label="Branch / Dept">${esc(e.branch)} · ${esc(e.department)}</td>
-                    <td data-label="Annual Quota" class="num">${p.default_annual_cl || 12}</td>
-                    <td data-label="Balance CL" class="num"><input class="cell-input input-days" type="number" step="0.5" data-cl-emp="${e.id}" value="${e.balance_cl ?? 12}" /></td>
-                  </tr>
-                `).join('')}
+                ${activeEmpsForCl.map((e) => {
+                  const bal = Number(e.balance_cl ?? clQuota);
+                  const pct = clQuota > 0 ? Math.min(100, Math.max(0, Math.round((bal / clQuota) * 100))) : 0;
+                  const tone = pct > 50 ? 'fill-emerald' : pct > 20 ? 'fill-amber' : 'fill-rose';
+                  return `
+                    <tr>
+                      <td data-label="Employee"><strong>${esc(e.name)}</strong> <span class="emp-sub mono">${esc(e.code)}</span></td>
+                      <td data-label="Branch / Dept">${esc(e.branch)} · ${esc(e.department)}</td>
+                      <td data-label="Remaining Meter">
+                        <div class="cl-meter-wrap">
+                          <div class="att-mini-bar" style="flex:1"><div class="att-mini-fill ${tone}" style="width:${pct}%"></div></div>
+                          <span class="cl-meter-pct">${pct}%</span>
+                        </div>
+                      </td>
+                      <td data-label="Annual Quota" class="num">${clQuota}d</td>
+                      <td data-label="Balance CL" class="num"><input class="cell-input input-days" type="number" step="0.5" data-cl-emp="${e.id}" value="${bal}" /></td>
+                    </tr>
+                  `;
+                }).join('')}
               </tbody>
             </table>
           </div>
         </div>
       ` : `
-        <div class="grid-2" style="margin-top:14px">
-          <div class="card">
-            <h2>Branch Shift Reporting Times &amp; Extra-Work Caps</h2>
-            <p class="sub">Edit any shift time or extra-day cap — changes apply immediately to payroll.</p>
+        <!-- TAB 3: SHIFT RULES & BIOMETRIC DUTY CODES -->
+        <div class="grid-2">
+          <div class="rule-card att-card-teal">
+            <div class="rule-card-head">
+              <div>
+                <h3>Branch Shift Reporting Times &amp; Caps</h3>
+                <p class="rule-help">Edit shift start times or extra-work caps — changes apply immediately to attendance &amp; payroll.</p>
+              </div>
+              <span class="badge badge-pass">Live Rules</span>
+            </div>
             <div class="table-wrap">
               <table class="responsive-table">
                 <thead><tr><th>Branch</th><th>Sales In</th><th>Service In</th><th>Cap?</th><th>Max Extra</th></tr></thead>
@@ -3132,35 +3310,60 @@ function renderAttendance() {
                 </tbody>
               </table>
             </div>
-            <div class="grid-2" style="margin-top:12px">
-              <div class="field"><label>Late Grace Minutes</label><input type="number" value="${p.grace_minutes}" data-pol="grace_minutes" /></div>
-              <div class="field"><label>Lates per Half-Day Ded.</label><input type="number" value="${p.lates_per_half_day}" data-pol="lates_per_half_day" /></div>
+            <div class="grid-2" style="margin-top:14px">
+              <div class="field">
+                <label>Late Grace Window</label>
+                <div class="input-unit-wrap">
+                  <input type="number" value="${p.grace_minutes}" data-pol="grace_minutes" />
+                  <span class="input-unit">min</span>
+                </div>
+              </div>
+              <div class="field">
+                <label>Lates per Half-Day Cut</label>
+                <div class="input-unit-wrap">
+                  <input type="number" value="${p.lates_per_half_day}" data-pol="lates_per_half_day" />
+                  <span class="input-unit">lates</span>
+                </div>
+              </div>
+            </div>
+            <div class="rule-live-preview" style="margin-top:12px">
+              <strong>Active Rule:</strong> Up to <strong>${p.grace_minutes || 10} min</strong> grace after shift time; every <strong>${p.lates_per_half_day || 3} lates</strong> triggers a <strong>0.5-day</strong> salary deduction.
             </div>
           </div>
 
-          <div class="card">
-            <h2>Biometric Duty Codes (Editable)</h2>
-            <p class="sub">Configure which biometric punch codes count as present days.</p>
+          <div class="rule-card att-card-violet">
+            <div class="rule-card-head">
+              <div>
+                <h3>Biometric Duty Codes</h3>
+                <p class="rule-help">Define which punch codes from your biometric device count toward Present days.</p>
+              </div>
+              <span class="badge badge-info">${dutyCodes.length} Codes</span>
+            </div>
             <div class="table-wrap">
               <table class="responsive-table">
-                <thead><tr><th>Code</th><th>Meaning</th><th>Present?</th><th></th></tr></thead>
+                <thead><tr><th>Code</th><th>Meaning</th><th>Counts Present?</th><th></th></tr></thead>
                 <tbody>
                   ${dutyCodes.map((d, i) => `
                     <tr>
                       <td data-label="Code"><input type="text" value="${esc(d.code)}" data-dc-idx="${i}" data-dc-key="code" style="width:68px" class="mono" /></td>
-                      <td data-label="Meaning"><input type="text" value="${esc(d.label)}" data-dc-idx="${i}" data-dc-key="label" style="width:165px" /></td>
-                      <td data-label="Present?"><input type="checkbox" ${d.counts_as_present ? 'checked' : ''} data-dc-idx="${i}" data-dc-key="counts_as_present" /></td>
-                      <td data-label="Delete"><button class="btn btn-danger btn-sm" data-dc-del="${i}">×</button></td>
+                      <td data-label="Meaning"><input type="text" value="${esc(d.label)}" data-dc-idx="${i}" data-dc-key="label" style="width:155px" /></td>
+                      <td data-label="Counts Present?">
+                        <label class="check" style="margin:0">
+                          <input type="checkbox" ${d.counts_as_present ? 'checked' : ''} data-dc-idx="${i}" data-dc-key="counts_as_present" />
+                          <span class="badge ${d.counts_as_present ? 'badge-pass' : 'badge-risk'}">${d.counts_as_present ? 'Present' : 'Absent'}</span>
+                        </label>
+                      </td>
+                      <td data-label="Delete"><button type="button" class="btn btn-danger btn-sm" data-dc-del="${i}">×</button></td>
                     </tr>
                   `).join('')}
                 </tbody>
               </table>
             </div>
-            <div class="toolbar" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
+            <div class="toolbar" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
               <input type="text" id="new-dc-code" placeholder="Code (e.g. WO)" style="width:95px" />
               <input type="text" id="new-dc-label" placeholder="Meaning (e.g. Weekly Off)" style="flex:1;min-width:130px" />
               <label class="check" style="font-size:12px"><input type="checkbox" id="new-dc-present" checked /> Present</label>
-              <button class="btn btn-primary btn-sm" id="btn-add-duty-code">+ Add</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-add-duty-code">+ Add</button>
             </div>
           </div>
         </div>
@@ -4496,7 +4699,7 @@ function bindEvents() {
     state.attState.leaveSortDir = state.attState.leaveSortDir === 'asc' ? 'desc' : 'asc';
     render();
   });
-  bind('btn-att-reset', 'onclick', () => {
+  const resetAttendanceFilters = () => {
     state.attState.branch = 'ALL';
     state.attState.dept = 'ALL';
     state.attState.search = '';
@@ -4507,6 +4710,26 @@ function bindEvents() {
     state.attState.leaveType = 'ALL';
     state.attState.leaveSortBy = 'date';
     state.attState.leaveSortDir = 'desc';
+    render();
+  };
+  bind('btn-att-reset', 'onclick', resetAttendanceFilters);
+  bind('btn-att-reset-empty', 'onclick', resetAttendanceFilters);
+
+  // v2.11 Attendance & Leave Hub: Quick Flag Pills, Leave Status Pills & Filter Drawer
+  document.querySelectorAll('[data-att-flag-pill]').forEach((pill) => {
+    pill.onclick = () => {
+      state.attState.attFlag = pill.dataset.attFlagPill;
+      render();
+    };
+  });
+  document.querySelectorAll('[data-leave-status-pill]').forEach((pill) => {
+    pill.onclick = () => {
+      state.attState.leaveStatus = pill.dataset.leaveStatusPill;
+      render();
+    };
+  });
+  bind('btn-att-toggle-filters', 'onclick', () => {
+    state.attState.filtersOpen = !state.attState.filtersOpen;
     render();
   });
   bind('att-search', 'oninput', (e) => {

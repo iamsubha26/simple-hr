@@ -346,8 +346,8 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=36') && html.includes('modules_extra.js?v=36') && html.includes('app.js?v=36'));
-    return 'All 3 assets aligned on ?v=36';
+    assert.ok(html.includes('styles.css?v=37') && html.includes('modules_extra.js?v=37') && html.includes('app.js?v=37'));
+    return 'All 3 assets aligned on ?v=37';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
@@ -529,24 +529,24 @@ function listJsFiles(dir, out = []) {
     return 'Per-company workspace isolation, instant switching, inactive-company branch CRUD & global sidebar switcher verified';
   });
 
-  await check('qc', 'Simple HR v2.10 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
+  await check('qc', 'Simple HR v2.11 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'favicon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'icon-192.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=36') && html.includes('icon-192.png?v=36') && html.includes('manifest.json?v=36') && html.includes('v2.10'));
+    assert.ok(html.includes('favicon.png?v=37') && html.includes('icon-192.png?v=37') && html.includes('manifest.json?v=37') && html.includes('v2.11'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
     assert.ok(lic.includes('MIT License') && lic.includes('Subhabrata Maity'));
     assert.ok(gi.includes('data/') && gi.includes('vendor/'));
-    assert.ok(rd.includes('Simple HR') && rd.includes('v2.10') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
-    return 'v2.10 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
+    assert.ok(rd.includes('Simple HR') && rd.includes('v2.11') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
+    return 'v2.11 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
   });
 
-  await check('qc', 'v2.10 4-Tab Customize Rules Hub UI, % inputs, P.Tax tester & visual CTC split bar present', () => {
+  await check('qc', 'v2.11 4-Tab Customize Rules Hub UI, % inputs, P.Tax tester & visual CTC split bar present', () => {
     const appJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'app.js'), 'utf8');
     const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
     for (const token of [
@@ -562,7 +562,7 @@ function listJsFiles(dir, out = []) {
     return '4-tab beginner-friendly Rules Hub, % inputs, P.Tax quick tester & visual CTC bar verified';
   });
 
-  await check('qc', 'v2.10 Monthly Payroll Hub (Hero, Payout Progress, 4-Card KPI, Status Pills, Simple/Full Toggle & Filter Drawer)', () => {
+  await check('qc', 'v2.11 Monthly Payroll Hub (Hero, Payout Progress, 4-Card KPI, Status Pills, Simple/Full Toggle & Filter Drawer)', () => {
     const appJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'app.js'), 'utf8');
     const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
     for (const token of [
@@ -575,6 +575,21 @@ function listJsFiles(dir, out = []) {
       assert.ok(css.includes(token), 'Missing styles.css token: ' + token);
     }
     return 'Sleek 4-zone Monthly Payroll Hub, Simple/Full column toggle & Payout Progress bar verified';
+  });
+
+  await check('qc', 'v2.11 Colorful Attendance & Leave Hub (3-Tab Hero, 5 Color KPIs, Flag Pills, Leave Type Badges & CL Meters)', () => {
+    const appJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'app.js'), 'utf8');
+    const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
+    for (const token of [
+      'att-hero', 'att-tab-nav', 'att-kpi-grid', 'data-att-flag-pill',
+      'data-leave-status-pill', 'btn-att-toggle-filters', 'lv-type-badge', 'cl-meter-wrap'
+    ]) {
+      assert.ok(appJs.includes(token), 'Missing app.js token: ' + token);
+    }
+    for (const token of ['.att-hero', '.att-kpi-emerald', '.att-kpi-violet', '.lv-type-cl', '.att-delta-badge']) {
+      assert.ok(css.includes(token), 'Missing styles.css token: ' + token);
+    }
+    return 'Colorful 3-tab Attendance & Leave Hub, 5 color KPIs, Leave Type badges & CL meters verified';
   });
 
   await check('qc', 'Simple HR branding & copyright (Subhabrata Maity) present in UI, metadata & COPYRIGHT.md', () => {
