@@ -346,8 +346,8 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=39') && html.includes('modules_extra.js?v=39') && html.includes('app.js?v=39'));
-    return 'All 3 assets aligned on ?v=39';
+    assert.ok(html.includes('styles.css?v=40') && html.includes('modules_extra.js?v=40') && html.includes('app.js?v=40'));
+    return 'All 3 assets aligned on ?v=40';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
@@ -529,21 +529,21 @@ function listJsFiles(dir, out = []) {
     return 'Per-company workspace isolation, instant switching, inactive-company branch CRUD & global sidebar switcher verified';
   });
 
-  await check('qc', 'Simple HR v2.12 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
+  await check('qc', 'Simple HR v2.13 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'favicon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'icon-192.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=39') && html.includes('icon-192.png?v=39') && html.includes('manifest.json?v=39') && html.includes('v2.12'));
+    assert.ok(html.includes('favicon.png?v=40') && html.includes('icon-192.png?v=40') && html.includes('manifest.json?v=40') && html.includes('v2.13'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
     assert.ok(lic.includes('MIT License') && lic.includes('Subhabrata Maity'));
     assert.ok(gi.includes('data/') && gi.includes('vendor/'));
-    assert.ok(rd.includes('Simple HR') && rd.includes('v2.12') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
-    return 'v2.12 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
+    assert.ok(rd.includes('Simple HR') && rd.includes('v2.13') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
+    return 'v2.13 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
   });
 
   await check('qc', 'v2.12 Reports Studio (8 reports, custom column picker/ordering, Excel .xlsx / PDF / CSV / JSON exports & UI)', async () => {
@@ -661,6 +661,49 @@ function listJsFiles(dir, out = []) {
     assert.ok(appJs.includes('function enhanceWideTables(') && appJs.includes('enhanceWideTables(root)') && appJs.includes('enhanceWideTables(dc)'));
     assert.ok(appJs.includes('col-sticky-emp') && css.includes('.tw-bar') && css.includes('.col-sticky-emp'));
     return 'Top synced scrollbar, header wheel, Shift+Wheel, drag-pan & sticky Employee columns verified';
+  });
+
+  await check('qc', 'v2.13 Universal Active Period Switcher & Multi-Year Bulk Reports (1Y–5Y / FY / All-Time / Custom Range)', async () => {
+    const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
+    const appJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'app.js'), 'utf8');
+    const modJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'modules_extra.js'), 'utf8');
+    const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
+    const repEngine = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'report_engine.js'));
+    assert.ok(html.includes('id="global-period-switcher-box"') && html.includes('id="global-period-month"') && html.includes('id="global-period-year"') && html.includes('id="btn-global-current-month"'));
+    assert.ok(appJs.includes('window.setGlobalActiveMonth = setGlobalActiveMonth') && appJs.includes('renderUninitializedPeriodCard'));
+    assert.ok(modJs.includes('function syncGlobalPeriodSwitcher') && modJs.includes('rep-f-period-mode') && modJs.includes('Synced to Sidebar'));
+    assert.ok(css.includes('.rail-period-switcher') && css.includes('.rep-period-badge'));
+    assert.equal(repEngine.PERIOD_MODES.length, 9, 'Expected 9 report period modes');
+    const store = db.readRawStore();
+    const months = Object.keys(store.payroll_months || {}).sort();
+    const latestYm = months[months.length - 1] || '2026-11';
+    // Verify uninitialized single active_month returns 0 rows cleanly instead of silently falling back
+    const emptyDs = repEngine.buildReportDataset(store, { report_id: 'payroll_register', filters: { period_mode: 'active_month', month: '2099-12' } });
+    assert.equal(emptyDs.row_count, 0, 'Uninitialized active_month should return 0 rows');
+    assert.equal(emptyDs.months_included.length, 0);
+    // Verify multi-year bulk modes & auto-prepended period column
+    for (const pm of ['fy', 'last_1y', 'last_2y', 'last_3y', 'last_4y', 'last_5y', 'all_time', 'custom_range']) {
+      const ds = repEngine.buildReportDataset(store, {
+        report_id: 'payroll_register',
+        filters: { period_mode: pm, month: latestYm, from_month: months[0] || latestYm, to_month: latestYm }
+      });
+      assert.equal(ds.ok, true, `Period mode ${pm} failed`);
+      assert.equal(ds.period_mode, pm);
+      assert.equal(ds.columns[0].key, 'period', `Expected Payroll Month column prepended for ${pm}`);
+    }
+    // Verify multi-year JSON export includes period_mode & months_included via HTTP API
+    const bulkRes = await invokeServer({
+      method: 'POST',
+      path: '/api/reports/export',
+      headers: { Cookie: adminCookie, 'X-CSRF-Token': adminCsrf },
+      body: { report_id: 'payroll_register', format: 'json', filters: { period_mode: 'last_5y', month: latestYm } }
+    });
+    assert.equal(bulkRes.status, 200);
+    const parsed = bulkRes.json || JSON.parse(String(bulkRes.body || '{}'));
+    assert.equal(parsed.software, 'Simple HR v2.13');
+    assert.equal(parsed.period_mode, 'last_5y');
+    assert.ok(Array.isArray(parsed.months_included));
+    return 'Sidebar Month+Year switcher, uninitialized-month UX & 9 multi-year report modes (1Y–5Y/FY/All-Time/Custom) verified';
   });
 
   await check('qc', 'Single portable data/ folder rule — all persistent DB/auth/audit/key files live strictly inside data/', () => {

@@ -23,6 +23,137 @@ function monthLabel(ym) {
   return `${names[(Number(m) || 1) - 1] || m} ${y || ''}`.trim();
 }
 
+const PERIOD_MODES = [
+  { id: 'active_month', label: 'Active Month (Synced)', short: 'Active Month', desc: 'Follows the global sidebar Month & Year' },
+  { id: 'fy', label: 'Full Financial Year (Apr–Mar)', short: 'Full FY', desc: 'All payroll runs within the selected Indian Financial Year' },
+  { id: 'last_1y', label: 'Bulk 1 Year (12 Months)', short: '1 Year', desc: 'Rolling 12-month bulk report ending at Active Month' },
+  { id: 'last_2y', label: 'Bulk 2 Years (24 Months)', short: '2 Years', desc: 'Rolling 24-month bulk report ending at Active Month' },
+  { id: 'last_3y', label: 'Bulk 3 Years (36 Months)', short: '3 Years', desc: 'Rolling 36-month bulk report ending at Active Month' },
+  { id: 'last_4y', label: 'Bulk 4 Years (48 Months)', short: '4 Years', desc: 'Rolling 48-month bulk report ending at Active Month' },
+  { id: 'last_5y', label: 'Bulk 5 Years (60 Months)', short: '5 Years', desc: 'Rolling 60-month bulk report ending at Active Month' },
+  { id: 'all_time', label: 'All-Time History', short: 'All Time', desc: 'Every initialized payroll month in this company workspace' },
+  { id: 'custom_range', label: 'Custom Month Range', short: 'Custom Range', desc: 'Pick any From Month and To Month range' }
+];
+
+function shiftYm(ym, deltaMonths) {
+  if (!/^\d{4}-\d{2}$/.test(String(ym || ''))) return '';
+  const [y, m] = String(ym).split('-').map(Number);
+  const total = (y * 12 + (m - 1)) + deltaMonths;
+  const ny = Math.floor(total / 12);
+  const nm = ((total % 12) + 12) % 12 + 1;
+  return `${ny}-${String(nm).padStart(2, '0')}`;
+}
+
+function inferFyFromYm(ym) {
+  if (!/^\d{4}-\d{2}$/.test(String(ym || ''))) {
+    const now = new Date();
+    const y = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+    return `FY ${y}-${String((y + 1) % 100).padStart(2, '0')}`;
+  }
+  const [y, m] = String(ym).split('-').map(Number);
+  const startY = m >= 4 ? y : y - 1;
+  return `FY ${startY}-${String((startY + 1) % 100).padStart(2, '0')}`;
+}
+
+function fyToRange(fyStr) {
+  const m = String(fyStr || '').match(/(\d{4})\s*-\s*(\d{2,4})/);
+  if (!m) return null;
+  const startY = Number(m[1]);
+  const endY = startY + 1;
+  return { start: `${startY}-04`, end: `${endY}-03` };
+}
+
+function resolveReportPeriod(store, def, filters = {}) {
+  const allMonths = Object.keys(store.payroll_months || {}).sort();
+  const rawMode = String(filters.period_mode || '').trim();
+  const validModes = new Set(PERIOD_MODES.map((p) => p.id));
+  const mode = validModes.has(rawMode)
+    ? rawMode
+    : (def.uses_month ? 'active_month' : (def.uses_fy ? 'fy' : 'all_time'));
+
+  const explicitMonth = /^\d{4}-\d{2}$/.test(String(filters.month || '')) ? String(filters.month) : '';
+  const anchorYm = explicitMonth || allMonths[allMonths.length - 1] || new Date().toISOString().slice(0, 7);
+
+  if (mode === 'active_month') {
+    const targetYm = explicitMonth || (allMonths[allMonths.length - 1] || anchorYm);
+    const exists = Boolean(targetYm && store.payroll_months?.[targetYm]);
+    return {
+      mode,
+      ym: targetYm,
+      months_included: exists ? [targetYm] : [],
+      range_start: targetYm,
+      range_end: targetYm,
+      fy: inferFyFromYm(targetYm),
+      period_label: targetYm ? monthLabel(targetYm) : 'No Payroll Run',
+      period_slug: targetYm || 'No_Run'
+    };
+  }
+
+  if (mode === 'fy') {
+    const fyStr = (filters.fy && filters.fy !== 'ALL') ? String(filters.fy) : inferFyFromYm(anchorYm);
+    const rng = fyToRange(fyStr);
+    const included = rng ? allMonths.filter((m) => m >= rng.start && m <= rng.end) : [...allMonths];
+    return {
+      mode,
+      ym: anchorYm,
+      months_included: included,
+      range_start: rng ? rng.start : (allMonths[0] || ''),
+      range_end: rng ? rng.end : (allMonths[allMonths.length - 1] || ''),
+      fy: fyStr,
+      period_label: `${fyStr} (${included.length} mo)`,
+      period_slug: fyStr.replace(/[^A-Za-z0-9-]+/g, '_')
+    };
+  }
+
+  if (/^last_[1-5]y$/.test(mode)) {
+    const years = Number(mode.slice(5, 6)) || 1;
+    const rangeEnd = anchorYm;
+    const rangeStart = shiftYm(rangeEnd, -(years * 12 - 1));
+    const included = allMonths.filter((m) => m >= rangeStart && m <= rangeEnd);
+    return {
+      mode,
+      ym: anchorYm,
+      months_included: included,
+      range_start: rangeStart,
+      range_end: rangeEnd,
+      fy: 'ALL',
+      period_label: `Bulk ${years} Year${years > 1 ? 's' : ''} (${monthLabel(rangeStart)} – ${monthLabel(rangeEnd)} · ${included.length} mo)`,
+      period_slug: `Bulk_${years}Y_${rangeStart}_to_${rangeEnd}`
+    };
+  }
+
+  if (mode === 'custom_range') {
+    let s = /^\d{4}-\d{2}$/.test(String(filters.from_month || '')) ? String(filters.from_month) : (allMonths[0] || anchorYm);
+    let e = /^\d{4}-\d{2}$/.test(String(filters.to_month || '')) ? String(filters.to_month) : anchorYm;
+    if (s > e) { const tmp = s; s = e; e = tmp; }
+    const included = allMonths.filter((m) => m >= s && m <= e);
+    return {
+      mode,
+      ym: anchorYm,
+      months_included: included,
+      range_start: s,
+      range_end: e,
+      fy: 'ALL',
+      period_label: `${monthLabel(s)} – ${monthLabel(e)} (${included.length} mo)`,
+      period_slug: `${s}_to_${e}`
+    };
+  }
+
+  // all_time
+  const first = allMonths[0] || '';
+  const last = allMonths[allMonths.length - 1] || '';
+  return {
+    mode: 'all_time',
+    ym: anchorYm,
+    months_included: [...allMonths],
+    range_start: first,
+    range_end: last,
+    fy: 'ALL',
+    period_label: allMonths.length ? `All-Time (${monthLabel(first)} – ${monthLabel(last)} · ${allMonths.length} mo)` : 'All-Time',
+    period_slug: 'All_Time'
+  };
+}
+
 // ---------- 8 Enterprise Report Definitions & Full Column Catalogs ----------
 const REPORT_CATALOG = [
   {
@@ -31,11 +162,12 @@ const REPORT_CATALOG = [
     short_title: 'Payroll Register',
     category: 'Payroll',
     color: 'emerald',
-    description: 'Complete monthly salary sheet with attendance, earnings, PF/ESI/P.Tax, advances, in-hand bank pay & CTC.',
+    description: 'Complete monthly or multi-year salary sheet with attendance, earnings, PF/ESI/P.Tax, advances, in-hand bank pay & CTC.',
     uses_month: true,
     uses_fy: false,
     has_pii: false,
     columns: [
+      { key: 'period', label: 'Payroll Month', type: 'text', default: false, group: 'Identity' },
       { key: 'code', label: 'Emp Code', type: 'text', default: true, group: 'Identity' },
       { key: 'name', label: 'Employee Name', type: 'text', default: true, group: 'Identity' },
       { key: 'branch', label: 'Branch', type: 'text', default: true, group: 'Identity' },
@@ -76,6 +208,7 @@ const REPORT_CATALOG = [
     uses_fy: false,
     has_pii: true,
     columns: [
+      { key: 'period', label: 'Payroll Month', type: 'text', default: false, group: 'Identity' },
       { key: 'code', label: 'Emp Code', type: 'text', default: true, group: 'Identity' },
       { key: 'name', label: 'Beneficiary Name', type: 'text', default: true, group: 'Identity' },
       { key: 'branch', label: 'Branch', type: 'text', default: true, group: 'Identity' },
@@ -133,6 +266,7 @@ const REPORT_CATALOG = [
     uses_fy: false,
     has_pii: true,
     columns: [
+      { key: 'period', label: 'Payroll Month', type: 'text', default: false, group: 'Identity' },
       { key: 'code', label: 'Emp Code', type: 'text', default: true, group: 'Identity' },
       { key: 'name', label: 'Employee Name', type: 'text', default: true, group: 'Identity' },
       { key: 'branch', label: 'Branch', type: 'text', default: true, group: 'Identity' },
@@ -161,6 +295,7 @@ const REPORT_CATALOG = [
     uses_fy: false,
     has_pii: false,
     columns: [
+      { key: 'period', label: 'Payroll Month', type: 'text', default: false, group: 'Identity' },
       { key: 'code', label: 'Emp Code', type: 'text', default: true, group: 'Identity' },
       { key: 'name', label: 'Employee Name', type: 'text', default: true, group: 'Identity' },
       { key: 'branch', label: 'Branch', type: 'text', default: true, group: 'Identity' },
@@ -237,6 +372,7 @@ const REPORT_CATALOG = [
     uses_fy: false,
     has_pii: false,
     columns: [
+      { key: 'period', label: 'Payroll Month', type: 'text', default: false, group: 'Cost Center' },
       { key: 'branch', label: 'Branch', type: 'text', default: true, group: 'Cost Center' },
       { key: 'department', label: 'Department', type: 'text', default: true, group: 'Cost Center' },
       { key: 'staff_count', label: 'Staff Count', type: 'number', default: true, group: 'Headcount' },
@@ -280,6 +416,7 @@ function getReportCatalog(store) {
     departments,
     fys,
     latest_fy: fys[fys.length - 1] || 'FY 2026-27',
+    period_modes: PERIOD_MODES,
     reports: REPORT_CATALOG
   };
 }
@@ -288,11 +425,9 @@ function getReportCatalog(store) {
 function buildReportDataset(store, options = {}) {
   const def = getReportDef(options.report_id);
   const filters = options.filters || {};
-  const months = Object.keys(store.payroll_months || {}).sort();
-  const ym = (filters.month && store.payroll_months?.[filters.month])
-    ? filters.month
-    : (months[months.length - 1] || '');
-  const mobj = ym ? store.payroll_months[ym] : null;
+  const periodInfo = resolveReportPeriod(store, def, filters);
+  const ym = periodInfo.ym;
+  const monthsIncluded = periodInfo.months_included;
   const unmaskPii = Boolean(options.unmask_pii);
 
   const empList = (store.employees || []).map((e) => (unmaskPii ? decryptEmployeePII(e) : maskEmployeePII(e)));
@@ -300,8 +435,12 @@ function buildReportDataset(store, options = {}) {
 
   let rows = [];
 
-  if (def.id === 'payroll_register' && mobj) {
-    for (const r of (mobj.records || [])) {
+  if (def.id === 'payroll_register') {
+    for (const curYm of monthsIncluded) {
+      const mobj = store.payroll_months?.[curYm];
+      if (!mobj) continue;
+      const pLabel = monthLabel(curYm);
+      for (const r of (mobj.records || [])) {
       const e = empMap.get(r.employee_id) || {};
       const pfEmp = Math.round(Number(r.pf_deduction || 0));
       const esiEmp = Math.round(Number(r.esi_deduction || 0));
@@ -310,6 +449,7 @@ function buildReportDataset(store, options = {}) {
       const adv = Math.round(Number(r.advance_deduction || 0));
       const extras = Math.round(Number(r.inc_25_26 || 0) + Number(r.inc_26_27 || 0) + Number(r.extra_h || 0) + Number(r.extra_cl || 0));
       rows.push({
+        period: pLabel,
         code: e.code || '',
         name: e.name || r.employee_id,
         branch: r.branch || e.branch || '',
@@ -339,9 +479,14 @@ function buildReportDataset(store, options = {}) {
         notes: r.notes || '',
         _status: String(r.payment_status || 'pending').toLowerCase()
       });
+      }
     }
-  } else if (def.id === 'bank_payout' && mobj) {
-    for (const r of (mobj.records || [])) {
+  } else if (def.id === 'bank_payout') {
+    for (const curYm of monthsIncluded) {
+      const mobj = store.payroll_months?.[curYm];
+      if (!mobj) continue;
+      const pLabel = monthLabel(curYm);
+      for (const r of (mobj.records || [])) {
       const e = empMap.get(r.employee_id) || {};
       const rawEmp = decryptEmployeePII((store.employees || []).find((x) => x.id === r.employee_id) || {});
       const ifscRaw = String(rawEmp.ifsc || '').trim().toUpperCase();
@@ -349,6 +494,7 @@ function buildReportDataset(store, options = {}) {
       const amt = Math.round(Number(r.in_hand_bank || 0));
       const mode = amt >= 200000 ? 'RTGS' : 'NEFT';
       rows.push({
+        period: pLabel,
         code: e.code || '',
         name: e.name || r.employee_id,
         branch: r.branch || e.branch || '',
@@ -360,9 +506,10 @@ function buildReportDataset(store, options = {}) {
         in_hand_bank: amt,
         payment_status: String(r.payment_status || 'pending').toUpperCase(),
         utr_number: r.utr_number || '',
-        narration: `SALARY ${ym}`,
+        narration: `SALARY ${curYm}`,
         _status: String(r.payment_status || 'pending').toLowerCase()
       });
+      }
     }
   } else if (def.id === 'employee_master') {
     for (const e of empList) {
@@ -389,8 +536,12 @@ function buildReportDataset(store, options = {}) {
         _status: String(e.status || 'active').toLowerCase()
       });
     }
-  } else if (def.id === 'statutory_register' && mobj) {
-    for (const r of (mobj.records || [])) {
+  } else if (def.id === 'statutory_register') {
+    for (const curYm of monthsIncluded) {
+      const mobj = store.payroll_months?.[curYm];
+      if (!mobj) continue;
+      const pLabel = monthLabel(curYm);
+      for (const r of (mobj.records || [])) {
       const e = empMap.get(r.employee_id) || {};
       const pfEmp = Math.round(Number(r.pf_deduction || 0));
       const pfOrg = Math.round(Number(r.com_pf || 0));
@@ -399,6 +550,7 @@ function buildReportDataset(store, options = {}) {
       const ptax = Math.round(Number(r.ptax_deduction || 0));
       const tds = Math.round(Number(r.tds_deduction || 0));
       rows.push({
+        period: pLabel,
         code: e.code || '',
         name: e.name || r.employee_id,
         branch: r.branch || e.branch || '',
@@ -417,12 +569,18 @@ function buildReportDataset(store, options = {}) {
         total_govt_deposit: pfEmp + pfOrg + esiEmp + esiOrg + ptax + tds,
         _status: String(r.payment_status || 'pending').toLowerCase()
       });
+      }
     }
-  } else if (def.id === 'attendance_monthly' && mobj) {
-    const targetDays = Number(mobj.target_days || 26);
-    for (const r of (mobj.records || [])) {
+  } else if (def.id === 'attendance_monthly') {
+    for (const curYm of monthsIncluded) {
+      const mobj = store.payroll_months?.[curYm];
+      if (!mobj) continue;
+      const pLabel = monthLabel(curYm);
+      const targetDays = Number(mobj.target_days || 26);
+      for (const r of (mobj.records || [])) {
       const e = empMap.get(r.employee_id) || {};
       rows.push({
+        period: pLabel,
         code: e.code || '',
         name: e.name || r.employee_id,
         branch: r.branch || e.branch || '',
@@ -438,9 +596,15 @@ function buildReportDataset(store, options = {}) {
         notes: r.notes || '',
         _status: Number(r.attendance_delta || 0) < 0 ? 'short' : (Number(r.attendance_delta || 0) > 0 ? 'extra' : 'normal')
       });
+      }
     }
   } else if (def.id === 'leave_register') {
     for (const lv of (store.leaves || [])) {
+      if (periodInfo.mode !== 'all_time' && periodInfo.range_start && periodInfo.range_end) {
+        const fromYm = String(lv.from_date || '').slice(0, 7);
+        const toYm = String(lv.to_date || lv.from_date || '').slice(0, 7);
+        if (fromYm && toYm && (toYm < periodInfo.range_start || fromYm > periodInfo.range_end)) continue;
+      }
       const e = empMap.get(lv.employee_id) || {};
       rows.push({
         code: e.code || '',
@@ -460,7 +624,20 @@ function buildReportDataset(store, options = {}) {
   } else if (def.id === 'increments_yoy') {
     const fyFilter = String(filters.fy || 'ALL');
     for (const inc of (store.increments || [])) {
-      if (fyFilter !== 'ALL' && inc.fy !== fyFilter) continue;
+      if (periodInfo.mode === 'fy') {
+        const targetFy = fyFilter !== 'ALL' ? fyFilter : periodInfo.fy;
+        if (targetFy && targetFy !== 'ALL' && inc.fy !== targetFy) continue;
+      } else if (periodInfo.mode !== 'all_time' && periodInfo.range_start && periodInfo.range_end) {
+        const effYm = /^\d{4}-\d{2}/.test(String(inc.effective_month || '')) ? String(inc.effective_month).slice(0, 7) : '';
+        if (effYm) {
+          if (effYm < periodInfo.range_start || effYm > periodInfo.range_end) continue;
+        } else {
+          const incRng = fyToRange(inc.fy);
+          if (incRng && (incRng.end < periodInfo.range_start || incRng.start > periodInfo.range_end)) continue;
+        }
+      } else if (fyFilter !== 'ALL' && inc.fy !== fyFilter) {
+        continue;
+      }
       const e = empMap.get(inc.employee_id) || {};
       rows.push({
         fy: inc.fy || '',
@@ -479,14 +656,20 @@ function buildReportDataset(store, options = {}) {
         _status: inc.applied_to_ctc ? 'applied' : 'legacy'
       });
     }
-  } else if (def.id === 'branch_cost_summary' && mobj) {
+  } else if (def.id === 'branch_cost_summary') {
     const buckets = new Map();
-    for (const r of (mobj.records || [])) {
+    const multiPeriod = monthsIncluded.length > 1;
+    for (const curYm of monthsIncluded) {
+      const mobj = store.payroll_months?.[curYm];
+      if (!mobj) continue;
+      const pLabel = monthLabel(curYm);
+      for (const r of (mobj.records || [])) {
       const br = r.branch || 'Head Office';
       const dp = r.department || 'General';
-      const key = `${br}|||${dp}`;
+      const key = multiPeriod ? `${curYm}|||${br}|||${dp}` : `${br}|||${dp}`;
       if (!buckets.has(key)) {
         buckets.set(key, {
+          period: pLabel,
           branch: br,
           department: dp,
           staff_count: 0,
@@ -511,6 +694,7 @@ function buildReportDataset(store, options = {}) {
       b.org_statutory += Math.round(Number(r.com_pf || 0) + Number(r.com_esi || 0));
       b.in_hand_bank += Math.round(Number(r.in_hand_bank || 0));
       b.total_ctc += Math.round(Number(r.total_company_cost || 0));
+      }
     }
     for (const b of buckets.values()) {
       b.avg_ctc = b.staff_count > 0 ? Math.round(b.total_ctc / b.staff_count) : 0;
@@ -542,6 +726,9 @@ function buildReportDataset(store, options = {}) {
     ? options.columns.map((k) => colByKey.get(k)).filter(Boolean)
     : def.columns.filter((c) => c.default);
   if (selectedCols.length === 0) selectedCols = def.columns.slice(0, 6);
+  if (def.uses_month && (monthsIncluded.length > 1 || periodInfo.mode !== 'active_month') && colByKey.has('period') && !selectedCols.some((c) => c.key === 'period')) {
+    selectedCols = [colByKey.get('period'), ...selectedCols];
+  }
 
   // Sort
   const sortBy = colByKey.has(options.sort_by) ? options.sort_by : selectedCols[0].key;
@@ -597,9 +784,9 @@ function buildReportDataset(store, options = {}) {
     });
   });
 
-  const periodLabel = def.uses_month && ym
-    ? monthLabel(ym)
-    : (def.uses_fy && filters.fy && filters.fy !== 'ALL' ? filters.fy : 'All Time');
+  const periodLabel = def.id === 'employee_master'
+    ? 'Master Directory'
+    : periodInfo.period_label;
 
   const cleanRows = rows.map((r) => {
     const obj = {};
@@ -612,10 +799,16 @@ function buildReportDataset(store, options = {}) {
     report: def,
     company_name: store.meta?.company_name || 'Simple HR',
     period_label: periodLabel,
+    period_mode: periodInfo.mode,
+    period_slug: def.id === 'employee_master' ? 'Master' : periodInfo.period_slug,
+    months_included: monthsIncluded,
     ym,
     filters: {
+      period_mode: periodInfo.mode,
       month: ym,
-      fy: filters.fy || 'ALL',
+      from_month: periodInfo.range_start,
+      to_month: periodInfo.range_end,
+      fy: periodInfo.fy || filters.fy || 'ALL',
       branch: brFilter,
       department: dpFilter,
       status: filters.status || 'ALL',
@@ -929,11 +1122,13 @@ function exportReportPdf(dataset, { includeTotals = true } = {}) {
 // ---------- Format 4: Structured JSON (.json) ----------
 function exportReportJson(dataset) {
   return Buffer.from(JSON.stringify({
-    software: 'Simple HR v2.12',
+    software: 'Simple HR v2.13',
     company: dataset.company_name,
     report_id: dataset.report.id,
     report_title: dataset.report.title,
+    period_mode: dataset.period_mode,
     period: dataset.period_label,
+    months_included: dataset.months_included || [],
     filters: dataset.filters,
     generated_at: dataset.generated_at,
     row_count: dataset.row_count,
@@ -944,6 +1139,7 @@ function exportReportJson(dataset) {
 }
 
 module.exports = {
+  PERIOD_MODES,
   REPORT_CATALOG,
   getReportCatalog,
   buildReportDataset,

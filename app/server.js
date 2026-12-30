@@ -165,7 +165,7 @@ const server = http.createServer(async (req, res) => {
       const epfoRule = getEpfoRuleForMonth(new Date().toISOString().slice(0, 7));
       return sendJson(res, 200, {
         ok: true,
-        version: '2.12.0',
+        version: '2.13.0',
         platform: process.platform,
         arch: process.arch,
         node_version: process.version,
@@ -1346,6 +1346,8 @@ const server = http.createServer(async (req, res) => {
         report: ds.report,
         company_name: ds.company_name,
         period_label: ds.period_label,
+        period_mode: ds.period_mode,
+        months_included: ds.months_included || [],
         ym: ds.ym,
         columns: ds.columns,
         rows: ds.rows.slice(0, maxPreview),
@@ -1380,7 +1382,7 @@ const server = http.createServer(async (req, res) => {
       if (!ds.ok) return sendJson(res, 400, ds);
       const includeTotals = body.include_totals !== false;
       const safeComp = String(ds.company_name || 'Company').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 28) || 'Company';
-      const safePeriod = String(ds.ym || ds.period_label || new Date().toISOString().slice(0, 10)).replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 20);
+      const safePeriod = String(ds.period_slug || ds.ym || ds.period_label || new Date().toISOString().slice(0, 10)).replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 28);
       const baseName = `SimpleHR_${ds.report.id}_${safeComp}_${safePeriod}`;
       let buf;
       let mime;

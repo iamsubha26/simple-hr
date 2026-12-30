@@ -535,14 +535,76 @@ document.getElementById('drawer-backdrop').addEventListener('click', (e) => {
   if (e.target.id === 'drawer-backdrop') closeDrawer();
 });
 
+// ---------- Global Active Period Helpers ----------
+function getCurrentRealYm() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function resolveStartupActiveMonth(store) {
+  const months = Object.keys(store?.payroll_months || {}).sort();
+  const cmpId = store?.meta?.active_company_id || 'default';
+  try {
+    const saved = JSON.parse(localStorage.getItem('simplehr_active_period_v1') || '{}');
+    if (saved[cmpId] && /^\d{4}-\d{2}$/.test(saved[cmpId])) return saved[cmpId];
+  } catch (_) {}
+  const realNow = getCurrentRealYm();
+  if (store?.payroll_months?.[realNow]) return realNow;
+  if (months.length) return months[months.length - 1];
+  return realNow;
+}
+
+async function setGlobalActiveMonth(ym, opts = {}) {
+  if (!ym || !/^\d{4}-\d{2}$/.test(String(ym))) return;
+  state.selectedMonth = String(ym);
+  const cmpId = state.store?.meta?.active_company_id || 'default';
+  try {
+    const saved = JSON.parse(localStorage.getItem('simplehr_active_period_v1') || '{}');
+    saved[cmpId] = state.selectedMonth;
+    localStorage.setItem('simplehr_active_period_v1', JSON.stringify(saved));
+  } catch (_) {}
+  window.HRMS_V2?.syncGlobalPeriodSwitcher?.(state.store);
+  if (window.HRMS_V2?.onGlobalPeriodChanged) {
+    await window.HRMS_V2.onGlobalPeriodChanged(state.selectedMonth);
+  }
+  if (!opts.silent) render();
+  if (!opts.quiet) {
+    const exists = Boolean(state.store?.payroll_months?.[state.selectedMonth]);
+    showToast(`Active Period: ${monthLabel(state.selectedMonth)}${exists ? '' : ' (Not initialized yet)'}`);
+  }
+}
+window.setGlobalActiveMonth = setGlobalActiveMonth;
+
+function renderUninitializedPeriodCard(ym, sectionTitle) {
+  const months = Object.keys(state.store?.payroll_months || {}).sort();
+  const latestExisting = months[months.length - 1] || '';
+  const compName = state.store?.company?.name || state.store?.meta?.company_name || 'Active Company';
+  const activeStaff = (state.store?.employees || []).filter((e) => e.status === 'active').length;
+  return `
+    <div class="view">
+      <div class="empty-state-card">
+        <div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:rgba(37,99,235,.1);color:#1d4ed8;font-size:11.5px;font-weight:700;margin-bottom:10px">Active Period · ${esc(monthLabel(ym))}</div>
+        <h3>${esc(monthLabel(ym))} is not initialized yet</h3>
+        <p>${esc(sectionTitle)} for <strong>${esc(compName)}</strong> has no payroll run for <strong>${esc(monthLabel(ym))}</strong> yet (${activeStaff} active employee${activeStaff === 1 ? '' : 's'} ready). Initialize it in 1 click or switch to an existing month.</p>
+        <div class="empty-state-actions">
+          <button class="btn btn-primary" data-init-ym="${esc(ym)}">+ Initialize ${esc(monthLabel(ym))}</button>
+          ${latestExisting ? `<button class="btn" data-jump-ym="${esc(latestExisting)}">Jump to ${esc(monthLabel(latestExisting))}</button>` : ''}
+          <button class="btn" id="btn-empty-add-emp">+ Add Employee</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 // ---------- Render Views ----------
 function renderDashboard() {
   const months = Object.keys(state.store.payroll_months).sort();
-  const latestYm = state.selectedMonth && state.store.payroll_months[state.selectedMonth]
+  const activeYm = state.selectedMonth && /^\d{4}-\d{2}$/.test(state.selectedMonth)
     ? state.selectedMonth
-    : months[months.length - 1];
-  const mobj = state.store.payroll_months[latestYm];
+    : (months[months.length - 1] || '');
+  const mobj = activeYm ? state.store.payroll_months[activeYm] : null;
   if (!mobj) {
+    if (activeYm && months.length > 0) return renderUninitializedPeriodCard(activeYm, 'Overview Dashboard');
     return `
       <div class="view">
         <div class="empty-state-card">
@@ -550,13 +612,14 @@ function renderDashboard() {
           <p>This company workspace is clean and isolated (${(state.store.employees || []).length} employee(s) · ${getActiveBranches().length} branch(es) · 0 payroll months). Add staff or start your first monthly payroll run.</p>
           <div class="empty-state-actions">
             <button class="btn btn-primary" id="btn-empty-add-emp">+ Add First Employee</button>
-            <button class="btn" id="btn-new-month">+ Start First Payroll Month</button>
+            <button class="btn" data-init-ym="${esc(activeYm || getCurrentRealYm())}">+ Initialize ${esc(monthLabel(activeYm || getCurrentRealYm()))}</button>
             <button class="btn" id="btn-empty-go-company">Manage Branches &amp; Profile</button>
           </div>
         </div>
       </div>
     `;
   }
+  const latestYm = activeYm;
   const recs = mobj.records;
   const totalBank = recs.reduce((s, r) => s + Number(r.in_hand_bank || 0), 0);
   const totalComp = recs.reduce((s, r) => s + Number(r.total_company_cost || 0), 0);
@@ -688,18 +751,21 @@ function statusClass(s) {
 
 function renderPayroll() {
   const months = Object.keys(state.store.payroll_months).sort();
-  const ym = state.selectedMonth && state.store.payroll_months[state.selectedMonth] ? state.selectedMonth : months[months.length - 1];
-  const mobj = state.store.payroll_months[ym];
+  const ym = state.selectedMonth && /^\d{4}-\d{2}$/.test(state.selectedMonth)
+    ? state.selectedMonth
+    : (months[months.length - 1] || '');
+  const mobj = ym ? state.store.payroll_months[ym] : null;
   const compName = state.store.company?.name || state.store?.meta?.company_name || 'Active Company';
 
   if (!mobj) {
+    if (ym && months.length > 0) return renderUninitializedPeriodCard(ym, 'Monthly Payroll');
     return `
       <div class="view">
         <div class="empty-state-card">
           <h3>No Payroll Months Yet</h3>
           <p>Start your first monthly payroll run for <strong>${esc(compName)}</strong> (${(state.store.employees || []).length} staff ready).</p>
           <div class="empty-state-actions">
-            <button class="btn btn-primary" id="btn-new-month-2">+ Start First Payroll Month</button>
+            <button class="btn btn-primary" data-init-ym="${esc(ym || getCurrentRealYm())}">+ Initialize ${esc(monthLabel(ym || getCurrentRealYm()))}</button>
             <button class="btn" id="btn-empty-add-emp">+ Add Employee</button>
           </div>
         </div>
@@ -2740,8 +2806,13 @@ function renderAttendance() {
   ensureAttendanceStore();
   const s = state.attState;
   const months = Object.keys(state.store.payroll_months || {}).sort();
-  const ym = state.selectedMonth && state.store.payroll_months[state.selectedMonth] ? state.selectedMonth : months[months.length - 1];
-  const mobj = state.store.payroll_months[ym];
+  const ym = state.selectedMonth && /^\d{4}-\d{2}$/.test(state.selectedMonth)
+    ? state.selectedMonth
+    : (months[months.length - 1] || '');
+  const mobj = ym ? state.store.payroll_months[ym] : null;
+  if (!mobj && s.tab === 'sheet' && ym) {
+    return renderUninitializedPeriodCard(ym, 'Attendance & Leaves Sheet');
+  }
   const emap = getEmpMap();
   const branches = state.store.policies.branches || [];
   const dutyCodes = state.store.policies.duty_codes || [];
@@ -4317,11 +4388,13 @@ async function downloadPayslipPDF(empId) {
   }
 }
 
-function createNewMonth() {
+function createNewMonth(explicitYm) {
   const months = Object.keys(state.store.payroll_months || {}).sort();
   const last = months[months.length - 1];
   let y, m;
-  if (!last) {
+  if (typeof explicitYm === 'string' && /^\d{4}-\d{2}$/.test(explicitYm)) {
+    [y, m] = explicitYm.split('-').map(Number);
+  } else if (!last) {
     const now = new Date();
     y = now.getFullYear();
     m = now.getMonth() + 1;
@@ -4331,9 +4404,8 @@ function createNewMonth() {
   }
   const nextYm = `${y}-${String(m).padStart(2, '0')}`;
   if (state.store.payroll_months[nextYm]) {
-    state.selectedMonth = nextYm;
-    state.view = 'payroll';
-    return render();
+    setGlobalActiveMonth(nextYm, { quiet: true });
+    return;
   }
   const calDays = new Date(y, m, 0).getDate();
   const targetDays = calDays - 4;
@@ -4357,11 +4429,14 @@ function createNewMonth() {
     month: nextYm, calendar_days: calDays, target_days: targetDays,
     status: 'draft', source_file: 'Generated in HRMS', records
   };
-  state.selectedMonth = nextYm;
-  state.view = 'payroll';
+  if (!['dashboard', 'payroll', 'attendance', 'reports'].includes(state.view)) {
+    state.view = 'payroll';
+  }
+  setGlobalActiveMonth(nextYm, { quiet: true, silent: true });
   render();
   scheduleAutosave(`Created ${monthLabel(nextYm)} payroll run`);
 }
+window.createNewMonth = createNewMonth;
 
 // ---------- Main Render & Event Wiring ----------
 function render() {
@@ -4419,14 +4494,20 @@ function render() {
 
 function bindEvents() {
   const bind = (id, ev, fn) => { const el = document.getElementById(id); if (el) el[ev] = fn; };
-  bind('dash-month', 'onchange', (e) => { state.selectedMonth = e.target.value; render(); });
+  bind('dash-month', 'onchange', (e) => { setGlobalActiveMonth(e.target.value); });
   bind('btn-go-payroll', 'onclick', () => { state.view = 'payroll'; render(); });
-  bind('btn-new-month', 'onclick', createNewMonth);
-  bind('btn-new-month-2', 'onclick', createNewMonth);
+  bind('btn-new-month', 'onclick', () => createNewMonth());
+  bind('btn-new-month-2', 'onclick', () => createNewMonth());
   bind('btn-empty-add-emp', 'onclick', () => openEmployeeDrawer(null));
   bind('btn-empty-go-company', 'onclick', () => { state.view = 'company'; render(); });
+  document.querySelectorAll('[data-init-ym]').forEach((btn) => {
+    btn.onclick = () => createNewMonth(btn.dataset.initYm);
+  });
+  document.querySelectorAll('[data-jump-ym]').forEach((btn) => {
+    btn.onclick = () => setGlobalActiveMonth(btn.dataset.jumpYm);
+  });
 
-  bind('pay-month', 'onchange', (e) => { state.selectedMonth = e.target.value; render(); });
+  bind('pay-month', 'onchange', (e) => { setGlobalActiveMonth(e.target.value); });
   const resetPayrollFilters = () => {
     state.branchFilter = 'ALL';
     state.deptFilter = 'ALL';
@@ -4675,7 +4756,7 @@ function bindEvents() {
   document.querySelectorAll('[data-att-tab]').forEach((btn) => {
     btn.onclick = () => { state.attState.tab = btn.dataset.attTab; render(); };
   });
-  bind('att-month', 'onchange', (e) => { state.selectedMonth = e.target.value; render(); });
+  bind('att-month', 'onchange', (e) => { setGlobalActiveMonth(e.target.value); });
   bind('att-branch', 'onchange', (e) => { state.attState.branch = e.target.value; render(); });
   bind('att-dept', 'onchange', (e) => { state.attState.dept = e.target.value; render(); });
   bind('att-flag', 'onchange', (e) => { state.attState.attFlag = e.target.value; render(); });
@@ -5118,8 +5199,10 @@ async function loadAuthenticatedStore() {
     qp.className = g.status === 'PASS' ? 'badge badge-pass' : 'badge badge-risk';
     qp.textContent = `QA/QC ${g.score_total}/100 (${g.status})`;
   }
+  state.selectedMonth = resolveStartupActiveMonth(state.store);
   if (window.HRMS_V2) {
     window.HRMS_V2.applyCompanyBranding?.(state.store);
+    window.HRMS_V2.syncGlobalPeriodSwitcher?.(state.store);
     window.HRMS_V2.checkFirstTimeCompanySetup?.(state.store);
   }
   if (window.HRMS_V2 && (state.view === 'compliance' || state.view === 'qa' || state.view === 'operations' || state.view === 'reports')) {

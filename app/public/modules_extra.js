@@ -51,7 +51,10 @@ window.HRMS_V2 = (() => {
     repSelectedId: 'payroll_register',
     repColumns: {},
     repFilters: {
+      periodMode: 'active_month',
       month: '',
+      fromMonth: '',
+      toMonth: '',
       fy: 'ALL',
       branch: 'ALL',
       department: 'ALL',
@@ -1744,9 +1747,9 @@ window.HRMS_V2 = (() => {
       b.onclick = () => { v2State.govTab = b.dataset.govTab; window.render(); };
     });
     const compM = document.getElementById('comp-month');
-    if (compM) compM.onchange = async (e) => { window.state.selectedMonth = e.target.value; await loadViewData('compliance'); window.render(); };
+    if (compM) compM.onchange = async (e) => { await window.setGlobalActiveMonth?.(e.target.value); };
     const opsM = document.getElementById('ops-month');
-    if (opsM) opsM.onchange = (e) => { window.state.selectedMonth = e.target.value; window.render(); };
+    if (opsM) opsM.onchange = async (e) => { await window.setGlobalActiveMonth?.(e.target.value); };
 
     const opsBulkBtn = document.getElementById('btn-ops-bulk-hub');
     if (opsBulkBtn) opsBulkBtn.onclick = () => openEmployeeBulkHub();
@@ -2772,7 +2775,7 @@ window.HRMS_V2 = (() => {
       if (authSub) {
         authSub.textContent = d.setup_completed
           ? (d.tagline || 'Simple HR v2.12 · Portable ACID · 2026 India Compliance')
-          : 'Simple HR v2.12 · Sign in to set up your company';
+          : 'Simple HR v2.13 · Sign in to set up your company';
       }
     } catch (_) {}
   }
@@ -2794,9 +2797,82 @@ window.HRMS_V2 = (() => {
     v2State.liveBoard = null;
     v2State.repCatalog = null;
     v2State.repPreview = null;
+    v2State.repFilters.month = '';
     v2State.selectedOrgCompanyId = companyId;
     showToast(`Switched to ${r.data.company.name} — workspace loaded`);
     await window.HRMS_LOAD_STORE();
+  }
+
+  const GLOBAL_MONTH_NAMES = [
+    ['01', 'Jan'], ['02', 'Feb'], ['03', 'Mar'], ['04', 'Apr'],
+    ['05', 'May'], ['06', 'Jun'], ['07', 'Jul'], ['08', 'Aug'],
+    ['09', 'Sep'], ['10', 'Oct'], ['11', 'Nov'], ['12', 'Dec']
+  ];
+
+  function syncGlobalPeriodSwitcher(store) {
+    const box = document.getElementById('global-period-switcher-box');
+    const mSel = document.getElementById('global-period-month');
+    const ySel = document.getElementById('global-period-year');
+    const nowBtn = document.getElementById('btn-global-current-month');
+    const statusEl = document.getElementById('global-period-status');
+    if (!box || !mSel || !ySel) return;
+    box.style.display = 'block';
+
+    const now = new Date();
+    const realYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const activeYm = (window.state?.selectedMonth && /^\d{4}-\d{2}$/.test(window.state.selectedMonth))
+      ? window.state.selectedMonth
+      : realYm;
+    const [activeY, activeM] = activeYm.split('-');
+
+    const months = Object.keys(store?.payroll_months || {}).sort();
+    const yearSet = new Set();
+    for (let dy = -3; dy <= 2; dy++) yearSet.add(String(now.getFullYear() + dy));
+    months.forEach((ym) => yearSet.add(ym.slice(0, 4)));
+    yearSet.add(activeY);
+    const years = [...yearSet].sort();
+
+    mSel.innerHTML = GLOBAL_MONTH_NAMES.map(([mm, label]) => {
+      const hasRun = Boolean(store?.payroll_months?.[`${activeY}-${mm}`]);
+      return `<option value="${mm}" ${mm === activeM ? 'selected' : ''}>${label}${hasRun ? ' ●' : ''}</option>`;
+    }).join('');
+    ySel.innerHTML = years.map((yy) => `<option value="${yy}" ${yy === activeY ? 'selected' : ''}>${yy}</option>`).join('');
+
+    const triggerChange = () => {
+      const nextYm = `${ySel.value}-${mSel.value}`;
+      window.setGlobalActiveMonth?.(nextYm);
+    };
+    mSel.onchange = triggerChange;
+    ySel.onchange = triggerChange;
+    if (nowBtn) {
+      nowBtn.classList.toggle('is-current', activeYm === realYm);
+      nowBtn.onclick = () => window.setGlobalActiveMonth?.(realYm);
+    }
+    if (statusEl) {
+      const mobj = store?.payroll_months?.[activeYm];
+      if (mobj) {
+        const cnt = (mobj.records || []).length;
+        statusEl.innerHTML = `<span class="rail-period-dot ok"></span><span>Run Ready · ${cnt} staff</span>`;
+      } else {
+        statusEl.innerHTML = `<span class="rail-period-dot warn"></span><span>Not initialized</span><button type="button" class="rail-period-init" id="btn-global-init-month">+ Init</button>`;
+        const initBtn = document.getElementById('btn-global-init-month');
+        if (initBtn) initBtn.onclick = () => window.createNewMonth?.(activeYm);
+      }
+    }
+  }
+
+  async function onGlobalPeriodChanged(ym) {
+    v2State.repFilters.month = ym;
+    const view = window.state?.view;
+    if (view === 'compliance') {
+      await loadViewData('compliance');
+    } else if (view === 'reports') {
+      if (!v2State.repCatalog) {
+        await loadReportsCatalogAndPreview();
+      } else {
+        await fetchReportPreview(false);
+      }
+    }
   }
 
   function applyCompanyBranding(store) {
@@ -2810,7 +2886,7 @@ window.HRMS_V2 = (() => {
     const railSub = document.getElementById('rail-company-sub');
     if (railLogo) railLogo.src = logoSrc;
     if (railTitle) railTitle.textContent = cmpName;
-    if (railSub) railSub.textContent = active ? `Simple HR v2.12 · ${(active.branches || []).length} Branch${(active.branches || []).length === 1 ? '' : 'es'}` : 'v2.12 · Portable SSD';
+    if (railSub) railSub.textContent = active ? `Simple HR v2.13 · ${(active.branches || []).length} Branch${(active.branches || []).length === 1 ? '' : 'es'}` : 'v2.13 · Portable SSD';
     const authLogo = document.getElementById('auth-logo-img');
     const authTitle = document.getElementById('auth-title');
     if (authLogo) authLogo.src = logoSrc;
@@ -3594,11 +3670,11 @@ window.HRMS_V2 = (() => {
     if (r.ok && r.data.ok) {
       v2State.repCatalog = r.data;
       v2State.repCanUnmask = Boolean(r.data.can_unmask_pii);
-      if (!v2State.repFilters.month || (r.data.months?.length && !r.data.months.includes(v2State.repFilters.month))) {
-        v2State.repFilters.month = window.state?.selectedMonth && r.data.months?.includes(window.state.selectedMonth)
-          ? window.state.selectedMonth
-          : (r.data.latest_month || '');
-      }
+      v2State.repFilters.month = (window.state?.selectedMonth && /^\d{4}-\d{2}$/.test(window.state.selectedMonth))
+        ? window.state.selectedMonth
+        : (r.data.latest_month || '');
+      if (!v2State.repFilters.fromMonth) v2State.repFilters.fromMonth = r.data.months?.[0] || v2State.repFilters.month || '';
+      if (!v2State.repFilters.toMonth) v2State.repFilters.toMonth = v2State.repFilters.month || r.data.latest_month || '';
       if (v2State.repFilters.fy === 'ALL' && r.data.latest_fy) {
         v2State.repFilters.fy = r.data.latest_fy;
       }
@@ -3621,11 +3697,16 @@ window.HRMS_V2 = (() => {
     if (rerender) window.render();
     const cols = getSelectedColumnsFor(rep);
     const f = v2State.repFilters;
+    const activeMonth = (window.state?.selectedMonth && /^\d{4}-\d{2}$/.test(window.state.selectedMonth)) ? window.state.selectedMonth : f.month;
+    f.month = activeMonth;
     const payload = {
       report_id: rep.id,
       columns: cols,
       filters: {
-        month: f.month,
+        period_mode: f.periodMode || 'active_month',
+        month: activeMonth,
+        from_month: f.fromMonth,
+        to_month: f.toMonth,
         fy: f.fy,
         branch: f.branch,
         department: f.department,
@@ -3662,6 +3743,7 @@ window.HRMS_V2 = (() => {
     window.render();
     try {
       const f = v2State.repFilters;
+      const activeMonth = (window.state?.selectedMonth && /^\d{4}-\d{2}$/.test(window.state.selectedMonth)) ? window.state.selectedMonth : f.month;
       const res = await fetch('/api/reports/export', {
         method: 'POST',
         credentials: 'same-origin',
@@ -3674,7 +3756,10 @@ window.HRMS_V2 = (() => {
           format,
           columns: cols,
           filters: {
-            month: f.month,
+            period_mode: f.periodMode || 'active_month',
+            month: activeMonth,
+            from_month: f.fromMonth,
+            to_month: f.toMonth,
             fy: f.fy,
             branch: f.branch,
             department: f.department,
@@ -3764,9 +3849,10 @@ window.HRMS_V2 = (() => {
           <div class="rep-hero-top">
             <div>
               <div class="rep-hero-eyebrow">
-                <span class="rep-eyebrow-pill">Reports Studio · v2.12</span>
+                <span class="rep-eyebrow-pill">Reports Studio · v2.13</span>
                 <span class="rep-eyebrow-company">${esc(cat.company_name || 'Active Company')}</span>
                 ${prev?.period_label ? `<span class="rep-eyebrow-period">${esc(prev.period_label)}</span>` : ''}
+                ${rep?.id !== 'employee_master' ? `<span class="rep-period-badge">${f.periodMode === 'active_month' ? 'Synced to Sidebar' : `${(prev?.months_included || []).length} mo matched`}</span>` : ''}
               </div>
               <h2 class="rep-hero-title">Custom Reports &amp; Instant Export Center</h2>
               <p class="rep-hero-sub">Pick any report below, toggle &amp; reorder the exact columns you want, preview live numbers, and download in Excel, PDF, CSV, or JSON.</p>
@@ -3829,21 +3915,52 @@ window.HRMS_V2 = (() => {
           </div>
 
           <div class="rep-filters-bar">
-            ${rep?.uses_month ? `
+            ${rep?.id !== 'employee_master' ? `
               <label class="rep-filter-field">
-                <span>Payroll Month</span>
-                <select id="rep-f-month">
-                  ${(cat.months || []).length ? cat.months.map((m) => `<option value="${esc(m)}" ${m === f.month ? 'selected' : ''}>${esc(m)}</option>`).join('') : '<option value="">No runs yet</option>'}
+                <span>Report Period Scope</span>
+                <select id="rep-f-period-mode">
+                  ${(cat.period_modes || [
+                    { id: 'active_month', label: 'Active Month (Synced)' },
+                    { id: 'fy', label: 'Full Financial Year (Apr–Mar)' },
+                    { id: 'last_1y', label: 'Bulk 1 Year (12 Months)' },
+                    { id: 'last_2y', label: 'Bulk 2 Years (24 Months)' },
+                    { id: 'last_3y', label: 'Bulk 3 Years (36 Months)' },
+                    { id: 'last_4y', label: 'Bulk 4 Years (48 Months)' },
+                    { id: 'last_5y', label: 'Bulk 5 Years (60 Months)' },
+                    { id: 'all_time', label: 'All-Time History' },
+                    { id: 'custom_range', label: 'Custom Month Range' }
+                  ]).map((pm) => `<option value="${esc(pm.id)}" ${(f.periodMode || 'active_month') === pm.id ? 'selected' : ''}>${esc(pm.label)}</option>`).join('')}
                 </select>
               </label>
             ` : ''}
-            ${rep?.uses_fy ? `
+            ${rep?.id !== 'employee_master' && (f.periodMode || 'active_month') === 'active_month' ? `
+              <label class="rep-filter-field">
+                <span>Active Month</span>
+                <select id="rep-f-month">
+                  ${(() => {
+                    const opts = [...new Set([...(cat.months || []), f.month].filter(Boolean))].sort();
+                    return opts.length ? opts.map((m) => `<option value="${esc(m)}" ${m === f.month ? 'selected' : ''}>${esc(m)}${(cat.months || []).includes(m) ? '' : ' (Not init)'}</option>`).join('') : '<option value="">No runs yet</option>';
+                  })()}
+                </select>
+              </label>
+            ` : ''}
+            ${rep?.id !== 'employee_master' && f.periodMode === 'fy' ? `
               <label class="rep-filter-field">
                 <span>Financial Year</span>
                 <select id="rep-f-fy">
                   <option value="ALL" ${f.fy === 'ALL' ? 'selected' : ''}>All Financial Years</option>
                   ${(cat.fys || []).map((fy) => `<option value="${esc(fy)}" ${fy === f.fy ? 'selected' : ''}>${esc(fy)}</option>`).join('')}
                 </select>
+              </label>
+            ` : ''}
+            ${rep?.id !== 'employee_master' && f.periodMode === 'custom_range' ? `
+              <label class="rep-filter-field rep-filter-sm">
+                <span>From Month</span>
+                <input type="month" id="rep-f-from" value="${esc(f.fromMonth || '')}" />
+              </label>
+              <label class="rep-filter-field rep-filter-sm">
+                <span>To Month</span>
+                <input type="month" id="rep-f-to" value="${esc(f.toMonth || '')}" />
               </label>
             ` : ''}
             <label class="rep-filter-field">
@@ -4107,7 +4224,11 @@ window.HRMS_V2 = (() => {
       const el = document.getElementById(id);
       if (el) el.onchange = () => { v2State.repFilters[key] = el.value; fetchReportPreview(true); };
     };
-    bindSel('rep-f-month', 'month');
+    bindSel('rep-f-period-mode', 'periodMode');
+    const repM = document.getElementById('rep-f-month');
+    if (repM) repM.onchange = () => { v2State.repFilters.month = repM.value; window.setGlobalActiveMonth?.(repM.value, { quiet: true }); };
+    bindSel('rep-f-from', 'fromMonth');
+    bindSel('rep-f-to', 'toMonth');
     bindSel('rep-f-fy', 'fy');
     bindSel('rep-f-branch', 'branch');
     bindSel('rep-f-dept', 'department');
@@ -4155,6 +4276,8 @@ window.HRMS_V2 = (() => {
     applyUserChrome,
     loadPublicBranding,
     applyCompanyBranding,
+    syncGlobalPeriodSwitcher,
+    onGlobalPeriodChanged,
     checkFirstTimeCompanySetup,
     renderCompanyView,
     openCreateCompanyDrawer,

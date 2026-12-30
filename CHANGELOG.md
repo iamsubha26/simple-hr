@@ -2,6 +2,17 @@
 
 All notable releases of **Simple HR** (by **Subhabrata Maity**) are documented here. Every release passes `node tests/full_enterprise_audit.js` at **100 / 100 PASS (0 P0/P1 defects)**.
 
+## [v2.13] — 2026-12-30
+
+### Highlights
+- **Universal Active Period (Month & Year) Switcher in Sidebar:**
+  - Mirrors the Global Company Switcher right below it in the sidebar — pick any **Month** (`Jan`–`Dec`) and **Year**, or click **Now** to jump directly to the real-world current month.
+  - Switching the Active Period immediately reacts across the entire software: **Overview Dashboard**, **Monthly Payroll**, **Attendance & Leaves**, **Compliance & Exports**, **Biometric & Ops Hub**, and **Reports Studio**, with per-company persistence in browser storage.
+  - Selecting an uninitialized month shows a clean **Initialize Month** card (and a sidebar `+ Init` button) to create that exact `YYYY-MM` payroll run in 1 click without silently falling back to an older month.
+- **Multi-Year & Bulk Period Engine in Reports Studio:**
+  - Added 9 period scopes across **Excel (`.xlsx`)**, **PDF (`.pdf`)**, **CSV (`.csv`)**, and **JSON (`.json`)**: **Active Month (Synced to Sidebar)**, **Full Financial Year (Apr–Mar)**, **Bulk 1 Year (12m)**, **Bulk 2 Years (24m)**, **Bulk 3 Years (36m)**, **Bulk 4 Years (48m)**, **Bulk 5 Years (60m)**, **All-Time History**, and **Custom Month Range (`From` – `To`)**.
+  - Automatically prepends the **Payroll Month (`period`)** column on multi-month / multi-year payroll, bank payout, statutory, attendance, and branch cost reports, and filters Leave Register & FY Increments cleanly by period scope.
+
 ## [v2.12] — 2026-12-30
 
 ### Highlights
