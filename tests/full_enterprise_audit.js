@@ -346,8 +346,79 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=32') && html.includes('modules_extra.js?v=32') && html.includes('app.js?v=32'));
-    return 'All 3 assets aligned on ?v=32';
+    assert.ok(html.includes('styles.css?v=33') && html.includes('modules_extra.js?v=33') && html.includes('app.js?v=33'));
+    return 'All 3 assets aligned on ?v=33';
+  });
+
+  await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
+    const os = require('node:os');
+    const dte = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'data_transfer_engine.js'));
+    const tmpA = fs.mkdtempSync(path.join(os.tmpdir(), 'simplehr-a-'));
+    const tmpB = fs.mkdtempSync(path.join(os.tmpdir(), 'simplehr-b-'));
+    try {
+      const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+      const sampleStore = {
+        meta: { company_name: 'Portable Co', company_logo: tinyPng, setup_completed: true, active_company_id: 'cmp-1' },
+        companies: [{ id: 'cmp-1', name: 'Portable Co', logo_data_url: tinyPng, branches: [{ id: 'br-1', name: 'Kolkata HQ', is_hq: true }] }],
+        policies: { branches: [{ name: 'Kolkata HQ' }] },
+        employees: [{ id: 'emp-1', code: 'E001', name: 'Test Staff', branch: 'Kolkata HQ', status: 'active' }],
+        payroll_months: { '2026-12': { status: 'draft', records: [] } },
+        increments: [],
+        biometric_devices: []
+      };
+      fs.writeFileSync(path.join(tmpA, 'hrms_store.json'), JSON.stringify(sampleStore));
+      fs.writeFileSync(path.join(tmpA, 'users_auth.json'), JSON.stringify({ users: [{ username: 'admin', role: 'super_admin' }] }));
+      fs.writeFileSync(path.join(tmpA, '.hrms_secret.key'), JSON.stringify({ aesKey: 'a'.repeat(64), hmacKey: 'b'.repeat(64) }));
+      fs.writeFileSync(path.join(tmpA, 'audit_log.jsonl'), '{"action":"INIT"}\n');
+
+      // 1. Export single portable .zip bundle from Device A
+      const exported = dte.exportUnifiedBundle({ actor: 'admin', dataDir: tmpA });
+      assert.ok(Buffer.isBuffer(exported.buffer) && exported.buffer.length > 100);
+      assert.ok(exported.filename.endsWith('.zip') && exported.filename.includes('Portable_Co'));
+
+      // 2. Inspect & verify SHA-256 checksums
+      const preview = dte.inspectUnifiedBundle(exported.buffer);
+      assert.strictEqual(preview.checksums_verified, true);
+      assert.strictEqual(preview.company_name, 'Portable Co');
+      assert.strictEqual(preview.has_logo, true);
+      assert.strictEqual(preview.employees_count, 1);
+      assert.strictEqual(preview.includes_pii_key, true);
+      assert.strictEqual(preview.includes_auth, true);
+
+      // 3. Tamper 1 byte inside hrms_store.json payload and confirm SHA-256 rejects it
+      const { buildZip, readZip } = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'xlsx_engine.js'));
+      const entriesMap = readZip(exported.buffer);
+      const tamperedEntries = [];
+      for (const [name, buf] of entriesMap.entries()) {
+        if (name === 'hrms_store.json') {
+          const mod = Buffer.from(buf);
+          mod[mod.length - 2] = mod[mod.length - 2] === 0x20 ? 0x0a : 0x20;
+          tamperedEntries.push({ name, data: mod });
+        } else {
+          tamperedEntries.push({ name, data: buf });
+        }
+      }
+      assert.throws(() => dte.inspectUnifiedBundle(buildZip(tamperedEntries)), /SHA-256 mismatch/i);
+
+      // 4. Import into brand-new Device B folder and verify 100% parity
+      const imported = dte.importUnifiedBundle(exported.buffer, { actor: 'admin', dataDir: tmpB, skipBackup: true });
+      assert.strictEqual(imported.ok, true);
+      const restoredStore = JSON.parse(fs.readFileSync(path.join(tmpB, 'hrms_store.json'), 'utf8'));
+      assert.strictEqual(restoredStore.meta.company_name, 'Portable Co');
+      assert.strictEqual(restoredStore.companies[0].logo_data_url, tinyPng);
+      assert.strictEqual(restoredStore.employees.length, 1);
+      assert.ok(fs.existsSync(path.join(tmpB, 'users_auth.json')));
+      assert.ok(fs.existsSync(path.join(tmpB, '.hrms_secret.key')));
+      assert.ok(fs.existsSync(path.join(tmpB, 'audit_log.jsonl')));
+
+      // 5. UI controls exist in Company & First-Time Setup
+      const modJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'modules_extra.js'), 'utf8');
+      assert.ok(modJs.includes('btn-unified-export') && modJs.includes('unified-import-file') && modJs.includes('onb-import-file'));
+      return '1-file .zip export, SHA-256 tamper rejection, full Device-A->B restore & UI controls verified';
+    } finally {
+      fs.rmSync(tmpA, { recursive: true, force: true });
+      fs.rmSync(tmpB, { recursive: true, force: true });
+    }
   });
 
   await check('qc', 'Company Creation, Branch Manager, Logo Upload & First-Time Onboarding Gate verified end-to-end', () => {
@@ -382,21 +453,21 @@ function listJsFiles(dir, out = []) {
     return 'First-time company gate, SVG XSS guard, logo upload & branch CRUD passed';
   });
 
-  await check('qc', 'Simple HR v2.6 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
+  await check('qc', 'Simple HR v2.7 app icons, manifest, CHANGELOG, MIT LICENSE, SEO README & .gitignore data/ guard present', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'favicon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'icon-192.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=32') && html.includes('icon-192.png?v=32') && html.includes('manifest.json?v=32') && html.includes('v2.6'));
+    assert.ok(html.includes('favicon.png?v=33') && html.includes('icon-192.png?v=33') && html.includes('manifest.json?v=33') && html.includes('v2.7'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
     assert.ok(lic.includes('MIT License') && lic.includes('Subhabrata Maity'));
     assert.ok(gi.includes('data/') && gi.includes('vendor/'));
-    assert.ok(rd.includes('Simple HR') && rd.includes('v2.6') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
-    return 'v2.6 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
+    assert.ok(rd.includes('Simple HR') && rd.includes('v2.7') && rd.includes('Subhabrata Maity') && rd.includes('simple-hr-icon.png'));
+    return 'v2.7 release assets, icons, CHANGELOG, MIT License, SEO README & .gitignore privacy guard verified';
   });
 
   await check('qc', 'Simple HR branding & copyright (Subhabrata Maity) present in UI, metadata & COPYRIGHT.md', () => {

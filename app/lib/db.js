@@ -530,6 +530,11 @@ function restoreBackupSnapshot(filename, actor = 'system', role = 'super_admin')
   return { ...res, restored_file: safe };
 }
 
+function invalidateStoreCache() {
+  _storeCache = null;
+  _storeCacheMtime = 0;
+}
+
 module.exports = {
   PAYROLL_ROOT,
   DATA_DIR,
@@ -540,6 +545,7 @@ module.exports = {
   VALID_TRANSITIONS,
   checkPostgres,
   readRawStore,
+  invalidateStoreCache,
   ensureStoreDefaults,
   getStoreForClient,
   saveStoreACID,

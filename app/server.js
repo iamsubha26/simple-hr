@@ -62,6 +62,10 @@ const {
   activateCompany, deleteCompany, addBranch, updateBranch, deleteBranch
 } = require('./lib/company_engine');
 
+const {
+  exportUnifiedBundle, inspectUnifiedBundle, importUnifiedBundle
+} = require('./lib/data_transfer_engine');
+
 const { generatePayslipPDF, generateForm130PDF, generateFnfPDF } = require('./payslip_pdf');
 
 const HOST = process.env.HRMS_HOST || '127.0.0.1';
@@ -73,7 +77,10 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml'
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.webp': 'image/webp'
 };
 
 function sendJson(res, status, data, extraHeaders = {}) {
@@ -150,7 +157,7 @@ const server = http.createServer(async (req, res) => {
       const epfoRule = getEpfoRuleForMonth(new Date().toISOString().slice(0, 7));
       return sendJson(res, 200, {
         ok: true,
-        version: '2.6.0',
+        version: '2.7.0',
         platform: process.platform,
         arch: process.arch,
         node_version: process.version,
@@ -279,7 +286,7 @@ const server = http.createServer(async (req, res) => {
       const sess = requireAuth(req, res, 'edit_employees');
       if (!sess) return;
       if (!verifyCsrf(req, sess)) return sendJson(res, 403, { ok: false, error: 'Invalid CSRF token' });
-      const body = await readJsonBody(req);
+      const body = await readBody(req);
       const store = ensureCompaniesModel(readRawStore());
       try {
         const company = createCompany(store, body);
@@ -310,7 +317,7 @@ const server = http.createServer(async (req, res) => {
       if (!sess) return;
       if (!verifyCsrf(req, sess)) return sendJson(res, 403, { ok: false, error: 'Invalid CSRF token' });
       const cid = decodeURIComponent(pathname.slice('/api/companies/'.length, -'/branches'.length));
-      const body = await readJsonBody(req);
+      const body = await readBody(req);
       const store = ensureCompaniesModel(readRawStore());
       try {
         const branch = addBranch(store, cid, body);
@@ -331,7 +338,7 @@ const server = http.createServer(async (req, res) => {
       const store = ensureCompaniesModel(readRawStore());
       try {
         if (req.method === 'PUT') {
-          const body = await readJsonBody(req);
+          const body = await readBody(req);
           const branch = updateBranch(store, cid, bid, body);
           saveStoreACID(store, { actor: sess.user.username, action: 'BRANCH_UPDATED', entity: `${cid}:${branch.id}`, details: `Updated branch ${branch.name}` });
           return sendJson(res, 200, { ok: true, branch, companies: store.companies, active_company: getActiveCompany(store) });
@@ -353,7 +360,7 @@ const server = http.createServer(async (req, res) => {
       const store = ensureCompaniesModel(readRawStore());
       try {
         if (req.method === 'PUT') {
-          const body = await readJsonBody(req);
+          const body = await readBody(req);
           const company = updateCompany(store, cid, body);
           saveStoreACID(store, { actor: sess.user.username, action: 'COMPANY_UPDATED', entity: company.id, details: `Updated company ${company.name}` });
           return sendJson(res, 200, { ok: true, company, companies: store.companies, active_company: getActiveCompany(store) });
@@ -361,6 +368,64 @@ const server = http.createServer(async (req, res) => {
         const removed = deleteCompany(store, cid);
         saveStoreACID(store, { actor: sess.user.username, action: 'COMPANY_DELETED', entity: removed.id, details: `Deleted company ${removed.name}` });
         return sendJson(res, 200, { ok: true, removed, companies: store.companies, active_company: getActiveCompany(store) });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    // 3c. Unified Full Data Export & Import Bundle APIs (v2.7)
+    if (req.method === 'GET' && pathname === '/api/data-bundle/export') {
+      const sess = requireAuth(req, res, 'edit_employees');
+      if (!sess) return;
+      try {
+        const { buffer, filename, manifest } = exportUnifiedBundle({ actor: sess.user.username });
+        appendAudit({ actor: sess.user.username, action: 'UNIFIED_DATA_EXPORTED', entity: manifest.company_name, details: `Exported ${filename} (${manifest.employees_count} employees, ${manifest.payroll_months_count} months)` });
+        res.writeHead(200, applySecurityHeaders({
+          'Content-Type': 'application/zip',
+          'Content-Disposition': `attachment; filename="${filename}"`,
+          'Cache-Control': 'no-store'
+        }));
+        return res.end(buffer);
+      } catch (err) {
+        return sendJson(res, 500, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/data-bundle/preview') {
+      const sess = requireAuth(req, res, 'edit_employees');
+      if (!sess) return;
+      if (!verifyCsrf(req, sess)) return sendJson(res, 403, { ok: false, error: 'Invalid CSRF token' });
+      const body = await readBody(req, 35 * 1024 * 1024);
+      try {
+        const rawB64 = body.file_base64 || body.base64;
+        if (!rawB64) return sendJson(res, 400, { ok: false, error: 'Missing file payload' });
+        const buf = Buffer.from(String(rawB64), 'base64');
+        const inspected = inspectUnifiedBundle(buf);
+        delete inspected._extracted;
+        return sendJson(res, 200, { ok: true, preview: inspected });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/data-bundle/import') {
+      const sess = requireAuth(req, res, 'edit_employees');
+      if (!sess) return;
+      if (!verifyCsrf(req, sess)) return sendJson(res, 403, { ok: false, error: 'Invalid CSRF token' });
+      const body = await readBody(req, 35 * 1024 * 1024);
+      try {
+        const rawB64 = body.file_base64 || body.base64;
+        if (!rawB64) return sendJson(res, 400, { ok: false, error: 'Missing file payload' });
+        const buf = Buffer.from(String(rawB64), 'base64');
+        const result = importUnifiedBundle(buf, { actor: sess.user.username });
+        // Re-issue session cookie with newly imported HMAC key so user stays smoothly signed in
+        const activeUser = findUser(sess.user.username) || sess.user;
+        const { session, cookieHeader } = createSession(activeUser);
+        return sendJson(res, 200, {
+          ok: true,
+          ...result,
+          csrfToken: session.csrfToken
+        }, { 'Set-Cookie': cookieHeader });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err.message });
       }

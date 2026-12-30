@@ -552,6 +552,8 @@ function parseSpreadsheetBuffer(buf, filename = '') {
 }
 
 module.exports = {
+  buildZip,
+  readZip,
   writeXlsxBuffer,
   readXlsxBuffer,
   parseSpreadsheetBuffer,

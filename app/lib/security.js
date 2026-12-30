@@ -34,6 +34,13 @@ function loadOrCreateKeys() {
 
 const KEYS = loadOrCreateKeys();
 
+function reloadSecurityKeys() {
+  const next = loadOrCreateKeys();
+  KEYS.hmacKey = next.hmacKey;
+  KEYS.aesKey = next.aesKey;
+  return KEYS;
+}
+
 // ---------- Password Hashing (scrypt) ----------
 function hashPassword(plain) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -347,5 +354,8 @@ module.exports = {
   decryptEmployeePII,
   encryptEmployeePII,
   PII_FIELDS,
-  applySecurityHeaders
+  applySecurityHeaders,
+  reloadSecurityKeys,
+  KEY_PATH,
+  USERS_PATH
 };

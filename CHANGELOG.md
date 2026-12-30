@@ -2,6 +2,14 @@
 
 All notable releases of **Simple HR** (by **Subhabrata Maity**) are documented here. Every release passes `node tests/full_enterprise_audit.js` at **100 / 100 PASS (0 P0/P1 defects)**.
 
+## [v2.7] — 2026-12-30
+
+### Highlights
+- **Unified Full Data Export & Import System (1-File Device-to-Device Migration):** Export 100% of your company setup (company profile, logo, branches, employees, monthly payroll runs, increments, attendance, biometric devices/PINs, AES-256 PII encryption key `.hrms_secret.key`, 5-role RBAC accounts `users_auth.json`, and `audit_log.jsonl`) into **one SHA-256-verified `.zip` bundle** (`SimpleHR-FullData-<Company>-<Date>.zip`).
+- **1-Click Restore Anywhere (Including First-Time Setup Screen):** Import that single `.zip` file on any fresh Windows 11, macOS, or Linux machine — either right from the **First-Time Company Setup Wizard** or inside **Company & Branches** — to automatically restore everything identically with zero restart required (live security key reload + session refresh + automatic pre-import safety backup).
+- **Tamper-Proof Integrity Verification:** Every exported file carries a SHA-256 digest in `manifest.json`; corrupted or modified bundles are rejected before touching `data/`.
+- **Enterprise QA/QC Certification:** **100 / 100 PASS** including automated end-to-end Unified Export/Import round-trip, SHA-256 tamper rejection, and fresh-directory restore verification.
+
 ## [v2.6] — 2026-12-30
 
 ### Highlights

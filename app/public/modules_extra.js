@@ -61,7 +61,7 @@ window.HRMS_V2 = (() => {
       showAuthGate();
       throw new Error(data.error || 'Session expired');
     }
-    return { status: res.status, data };
+    return { ok: res.ok, status: res.status, data };
   }
 
   function fileToBase64(file) {
@@ -198,6 +198,7 @@ window.HRMS_V2 = (() => {
       { label: 'Attendance & Leaves', sub: 'Monthly sheet, Leave register & shifts', act: () => jumpView('attendance') },
       { label: '2026 Compliance & Exports', sub: 'EPFO ECR, ESIC MC, WB P.Tax, Bank, GL, ZIP, TDS, FnF', act: () => jumpView('compliance') },
       { label: 'Biometric & Operations Hub', sub: 'Excel Auto-Arrange, Live Biometric, Arrears/Loans, Bank UTR Matcher', act: () => jumpView('operations') },
+      { label: 'Company, Branches & Unified Data Transfer', sub: 'Company profile, logo, branches & 1-file full data Export/Import', act: () => jumpView('company') },
       { label: 'Security, Audit & Backups', sub: 'Append-only Audit Log, RBAC Users & pg_dump Backups', act: () => jumpView('qa') },
       { label: 'Toggle Dark / Light Theme', sub: 'Switch Fintech color mode', act: () => document.getElementById('btn-theme-toggle')?.click() }
     ];
@@ -1579,8 +1580,13 @@ window.HRMS_V2 = (() => {
           </div>
         ` : v2State.govTab === 'backups' ? `
           <div class="card" style="margin-top:14px">
-            <h2>Point-in-Time Backups &amp; One-Click Restore</h2>
-            <p class="sub">Stored strictly inside <code>${esc(h.payroll_root || 'PAYROLL_ROOT')}/data/backups/</code>. Restoring automatically creates a pre-restore safety snapshot.</p>
+            <div class="toolbar" style="margin-bottom:8px">
+              <div>
+                <h2 style="margin:0">Point-in-Time Backups &amp; One-Click Restore</h2>
+                <p class="sub" style="margin:2px 0 0">Stored strictly inside <code>${esc(h.payroll_root || 'PAYROLL_ROOT')}/data/backups/</code>. Restoring automatically creates a pre-restore safety snapshot.</p>
+              </div>
+              <a class="btn btn-primary btn-sm" href="/api/data-bundle/export" download>Export Full Data Bundle (.zip)</a>
+            </div>
             <div class="table-wrap">
               <table>
                 <thead><tr><th>Snapshot File</th><th>Type</th><th class="num">Size</th><th>Modified</th><th>Action</th></tr></thead>
@@ -2579,9 +2585,92 @@ window.HRMS_V2 = (() => {
   }
 
   // ==========================================================================
-  // COMPANY CREATION, LOGO UPLOAD, BRANCH MANAGER & FIRST-TIME SETUP (v2.6)
+  // COMPANY CREATION, LOGO UPLOAD, BRANCH MANAGER & UNIFIED DATA TRANSFER (v2.7)
   // ==========================================================================
-  const DEFAULT_APP_ICON = '/favicon.png?v=32';
+  const DEFAULT_APP_ICON = '/favicon.png?v=33';
+
+  async function handleUnifiedBundleFile(file, previewContainerId, opts = {}) {
+    const box = document.getElementById(previewContainerId);
+    if (!file || !box) return;
+    box.innerHTML = '<div style="padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:12.5px;color:var(--muted)">Verifying SHA-256 checksums &amp; inspecting data bundle…</div>';
+    try {
+      const b64 = await fileToBase64(file);
+      const r = await apiFetch('/api/data-bundle/preview', {
+        method: 'POST',
+        body: { file_base64: b64, filename: file.name }
+      });
+      if (!r.ok || !r.data.ok) {
+        box.innerHTML = `<div class="auth-error" style="display:block">${esc(r.data.error || 'Could not inspect bundle')}</div>`;
+        return;
+      }
+      const p = r.data.preview;
+      const prefix = previewContainerId;
+      const expDate = p.exported_at ? new Date(p.exported_at).toLocaleString('en-IN') : 'Unknown';
+      box.innerHTML = `
+        <div style="padding:12px 14px;border:1.5px solid #0f766e;background:var(--surface-2);border-radius:10px;display:grid;gap:10px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div>
+              <div style="font-weight:800;font-size:14px">${esc(p.company_name)}</div>
+              <div style="font-size:11.5px;color:var(--muted)">File: <code>${esc(file.name)}</code> · Exported: ${esc(expDate)} · Source OS: ${esc(p.source_platform || 'portable')}</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <span class="badge badge-pass">${p.checksums_verified ? 'SHA-256 Verified ✓' : 'JSON Validated ✓'}</span>
+              ${p.has_logo ? '<span class="badge badge-info">Logo ✓</span>' : ''}
+              ${p.includes_pii_key ? '<span class="badge badge-info">PII Key ✓</span>' : ''}
+              ${p.includes_auth ? '<span class="badge badge-info">Accounts ✓</span>' : ''}
+            </div>
+          </div>
+          <div class="summary-strip" style="margin:0">
+            <div><div class="summary-item-label">Companies</div><div class="summary-item-val">${p.companies_count}</div></div>
+            <div><div class="summary-item-label">Branches</div><div class="summary-item-val">${p.branches_count}</div></div>
+            <div><div class="summary-item-label">Employees</div><div class="summary-item-val accent">${p.employees_count}</div></div>
+            <div><div class="summary-item-label">Payroll Months</div><div class="summary-item-val">${p.payroll_months_count}</div></div>
+            <div><div class="summary-item-label">Increments</div><div class="summary-item-val">${p.increments_count}</div></div>
+            <div><div class="summary-item-label">Biometric Dev</div><div class="summary-item-val">${p.biometric_devices_count}</div></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <span style="font-size:11.5px;color:var(--muted)">Importing replaces current data on this device (an automatic safety backup is saved in <code>data/backups/</code> first).</span>
+            <div style="display:flex;gap:8px">
+              <button type="button" class="btn btn-sm" id="${prefix}-cancel">Cancel</button>
+              <button type="button" class="btn btn-primary btn-sm" id="${prefix}-confirm">Confirm &amp; Restore Everything Now</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.getElementById(`${prefix}-cancel`).onclick = () => { box.innerHTML = ''; };
+      document.getElementById(`${prefix}-confirm`).onclick = async () => {
+        const btn = document.getElementById(`${prefix}-confirm`);
+        btn.disabled = true;
+        btn.textContent = 'Restoring Full Setup…';
+        try {
+          const ir = await apiFetch('/api/data-bundle/import', {
+            method: 'POST',
+            body: { file_base64: b64, filename: file.name }
+          });
+          if (!ir.ok || !ir.data.ok) {
+            showToast(ir.data.error || 'Import failed');
+            btn.disabled = false;
+            btn.textContent = 'Confirm & Restore Everything Now';
+            return;
+          }
+          if (ir.data.csrfToken) v2State.csrfToken = ir.data.csrfToken;
+          box.innerHTML = '';
+          if (opts.isOnboarding) {
+            const gate = document.getElementById('company-onboarding-gate');
+            if (gate) { gate.style.display = 'none'; gate.innerHTML = ''; }
+          }
+          showToast(`Full setup restored for ${ir.data.summary?.company_name || 'your company'}!`);
+          await window.HRMS_LOAD_STORE();
+        } catch (err) {
+          showToast(err.message || 'Import error');
+          btn.disabled = false;
+          btn.textContent = 'Confirm & Restore Everything Now';
+        }
+      };
+    } catch (err) {
+      box.innerHTML = `<div class="auth-error" style="display:block">${esc(err.message || 'Failed to read file')}</div>`;
+    }
+  }
 
   function readLogoFileAsDataUrl(file) {
     return new Promise((resolve, reject) => {
@@ -2642,8 +2731,8 @@ window.HRMS_V2 = (() => {
       if (authTitle && d.setup_completed && d.company_name) authTitle.textContent = d.company_name;
       if (authSub) {
         authSub.textContent = d.setup_completed
-          ? (d.tagline || 'Simple HR v2.6 · Portable ACID · 2026 India Compliance')
-          : 'Simple HR v2.6 · Sign in to set up your company';
+          ? (d.tagline || 'Simple HR v2.7 · Portable ACID · 2026 India Compliance')
+          : 'Simple HR v2.7 · Sign in to set up your company';
       }
     } catch (_) {}
   }
@@ -2659,7 +2748,7 @@ window.HRMS_V2 = (() => {
     const railSub = document.getElementById('rail-company-sub');
     if (railLogo) railLogo.src = logoSrc;
     if (railTitle) railTitle.textContent = cmpName;
-    if (railSub) railSub.textContent = active ? `Simple HR v2.6 · ${(active.branches || []).length} Branch${(active.branches || []).length === 1 ? '' : 'es'}` : 'v2.6 · Portable SSD';
+    if (railSub) railSub.textContent = active ? `Simple HR v2.7 · ${(active.branches || []).length} Branch${(active.branches || []).length === 1 ? '' : 'es'}` : 'v2.7 · Portable SSD';
     const authLogo = document.getElementById('auth-logo-img');
     const authTitle = document.getElementById('auth-title');
     if (authLogo) authLogo.src = logoSrc;
@@ -2683,10 +2772,20 @@ window.HRMS_V2 = (() => {
         <div class="auth-brand" style="margin-bottom:14px">
           <div class="brand-mark brand-mark-icon"><img id="onb-logo-preview" src="${DEFAULT_APP_ICON}" alt="Company Logo" class="brand-mark-img" style="width:48px;height:48px" /></div>
           <div>
-            <span class="badge badge-info" style="margin-bottom:4px">First-Time Setup · Simple HR v2.6</span>
+            <span class="badge badge-info" style="margin-bottom:4px">First-Time Setup · Simple HR v2.7</span>
             <h1 id="onboard-title" style="margin:0;font-size:20px;font-weight:800">Create Your Company Profile</h1>
-            <div style="font-size:12.5px;color:var(--muted)">Set up your company name, optional logo, and first branch to start using Simple HR. All data stays strictly inside your portable <code>data/</code> folder.</div>
+            <div style="font-size:12.5px;color:var(--muted)">Set up your company name, optional logo, and first branch — or import a Full Data Bundle (<code>.zip</code>) from another device.</div>
           </div>
+        </div>
+        <div style="padding:11px 13px;border:1px solid var(--border-strong);border-left:4px solid #0f766e;background:var(--surface-2);border-radius:10px;margin-bottom:14px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <div>
+              <strong style="font-size:13px">Moving from another device? Restore everything in 1 click</strong>
+              <div style="font-size:11.5px;color:var(--muted)">Upload your exported <code>SimpleHR-FullData-*.zip</code> file to set up company, logo, branches, employees, payroll &amp; accounts automatically.</div>
+            </div>
+            <label class="btn btn-primary btn-sm" style="cursor:pointer">Import Full Data File (.zip)<input id="onb-import-file" type="file" accept=".zip,.json" style="display:none" /></label>
+          </div>
+          <div id="onb-import-preview" style="margin-top:8px"></div>
         </div>
         <form id="onb-company-form" style="display:grid;gap:14px">
           <div class="logo-upload-row">
@@ -2751,6 +2850,15 @@ window.HRMS_V2 = (() => {
         btn.onclick = () => { extraBranches.splice(Number(btn.dataset.onbRmBr), 1); renderExtraChips(); };
       });
     };
+
+    const onbImp = document.getElementById('onb-import-file');
+    if (onbImp) {
+      onbImp.onchange = (e) => {
+        const f = e.target.files?.[0];
+        if (f) handleUnifiedBundleFile(f, 'onb-import-preview', { isOnboarding: true });
+        e.target.value = '';
+      };
+    }
 
     document.getElementById('onb-add-branch-btn').onclick = () => {
       const inp = document.getElementById('onb-extra-branch');
@@ -3005,6 +3113,37 @@ window.HRMS_V2 = (() => {
             `).join('')}
           </div>
         </div>
+
+        <div class="card" style="margin-top:14px;border-left:4px solid #0f766e">
+          <div class="toolbar" style="margin-bottom:10px">
+            <div>
+              <h3 style="margin:0">Unified Full Data Export &amp; Import (Device-to-Device Migration)</h3>
+              <p class="sub" style="margin:2px 0 0">Export 100% of your company setup into <strong>one portable <code>.zip</code> file</strong> (company profile, logo, branches, employees, payroll, increments, biometric devices, encrypted PII key, user accounts &amp; audit log). Upload that single file on any other Windows, macOS, or Linux device to set up everything identically.</p>
+            </div>
+            <span class="badge badge-pass">SHA-256 Verified · Cross-OS</span>
+          </div>
+          <div class="grid-2" style="gap:12px">
+            <div style="padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);display:flex;flex-direction:column;justify-content:space-between;gap:10px">
+              <div>
+                <strong style="font-size:13.5px">1. Export Full Company Data (1 File)</strong>
+                <div style="font-size:12px;color:var(--muted);margin-top:4px">Packages ${companies.length} company, ${branches.length} branch(es), ${emps.length} employee(s), ${Object.keys(st.payroll_months || {}).length} payroll month(s), logo, PII encryption key &amp; accounts into one verified file.</div>
+              </div>
+              <div>
+                <a class="btn btn-primary btn-sm" id="btn-unified-export" href="/api/data-bundle/export" download>Export Full Data Bundle (.zip)</a>
+              </div>
+            </div>
+            <div style="padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);display:flex;flex-direction:column;justify-content:space-between;gap:10px">
+              <div>
+                <strong style="font-size:13.5px">2. Import Full Company Data (Restore Setup)</strong>
+                <div style="font-size:12px;color:var(--muted);margin-top:4px">Select a <code>SimpleHR-FullData-*.zip</code> (or <code>hrms_store.json</code>) exported from another device. Verifies checksums before restoring &amp; saves an automatic backup first.</div>
+              </div>
+              <div>
+                <label class="btn btn-sm" style="cursor:pointer">Choose Data File (.zip / .json)<input id="unified-import-file" type="file" accept=".zip,.json" style="display:none" /></label>
+              </div>
+            </div>
+          </div>
+          <div id="unified-import-preview" style="margin-top:10px"></div>
+        </div>
       </div>
     `;
   }
@@ -3139,6 +3278,14 @@ window.HRMS_V2 = (() => {
 
   function bindCompanyEvents() {
     const active = getActiveCompanyClient();
+    const uniImp = document.getElementById('unified-import-file');
+    if (uniImp) {
+      uniImp.onchange = (e) => {
+        const f = e.target.files?.[0];
+        if (f) handleUnifiedBundleFile(f, 'unified-import-preview', { isOnboarding: false });
+        e.target.value = '';
+      };
+    }
     const createBtn = document.getElementById('btn-cmp-create-new');
     if (createBtn) createBtn.onclick = () => openCreateCompanyDrawer();
     const addBr1 = document.getElementById('btn-br-add-new');
