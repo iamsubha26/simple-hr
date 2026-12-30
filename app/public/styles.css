@@ -2683,3 +2683,343 @@ tfoot td {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* v2.10 Monthly Payroll Hub — Sleek, Uncluttered, Executive-Grade Layout */
+.pay-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pay-hero {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 20px 22px 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.pay-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.pay-hero-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 260px;
+}
+
+.pay-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+
+.pay-month-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pay-month-select {
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 30px 6px 12px;
+  cursor: pointer;
+}
+
+.pay-month-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.pay-stage-hint {
+  margin: 0;
+  font-size: 12.8px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.pay-hero-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.pay-hero-subactions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pay-hero-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.pay-completion-box {
+  min-width: 210px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pay-completion-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.pay-completion-top strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.pay-progress-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.pay-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+.pay-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pay-kpi-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 15px 17px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pay-kpi-primary {
+  border-color: var(--accent);
+  background: linear-gradient(180deg, var(--accent-tint) 0%, var(--surface) 100%);
+}
+
+.pay-kpi-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.pay-kpi-val {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.pay-kpi-primary .pay-kpi-val {
+  color: var(--accent);
+}
+
+.pay-val-ded {
+  color: var(--risk-ink);
+}
+
+.pay-val-org {
+  color: var(--info-ink);
+}
+
+.pay-kpi-sub {
+  font-size: 11.8px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.pay-control-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px 12px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pay-control-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pay-status-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pay-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 12.2px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.pay-pill span {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.pay-pill:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.pay-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.pay-pill.active span {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.pay-control-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pay-search-input {
+  min-width: 200px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.pay-search-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
+.pay-filter-drawer {
+  display: none;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.pay-filter-drawer.open {
+  display: block;
+}
+
+.filter-grid-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pay-tip-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.pay-tip-strip strong {
+  color: var(--ink-2);
+}
+
+.payroll-table-simple {
+  min-width: 960px;
+}
+
+[data-theme="dark"] .pay-kpi-primary {
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.14) 0%, var(--surface) 100%);
+}
+
+@media (max-width: 1120px) {
+  .pay-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .filter-grid-5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .pay-kpi-grid,
+  .filter-grid-5 {
+    grid-template-columns: 1fr;
+  }
+  .pay-hero-actions {
+    align-items: flex-start;
+  }
+  .pay-search-input {
+    width: 100%;
+  }
+}

@@ -8,6 +8,8 @@ const state = {
   branchFilter: 'ALL',
   deptFilter: 'ALL',
   payrollViewMode: 'auto', // 'auto' | 'table' | 'cards'
+  payrollDensity: 'simple', // 'simple' | 'full'
+  payrollFiltersOpen: false,
   payrollStatusFilter: 'ALL',
   payrollStatFilter: 'ALL',
   payrollSortBy: 'name',
@@ -687,12 +689,14 @@ function renderPayroll() {
   const months = Object.keys(state.store.payroll_months).sort();
   const ym = state.selectedMonth && state.store.payroll_months[state.selectedMonth] ? state.selectedMonth : months[months.length - 1];
   const mobj = state.store.payroll_months[ym];
+  const compName = state.store.company?.name || state.store?.meta?.company_name || 'Active Company';
+
   if (!mobj) {
     return `
       <div class="view">
         <div class="empty-state-card">
           <h3>No Payroll Months Yet</h3>
-          <p>Start your first monthly payroll run for <strong>${esc(state.store?.meta?.company_name || 'this company')}</strong> (${(state.store.employees || []).length} staff ready).</p>
+          <p>Start your first monthly payroll run for <strong>${esc(compName)}</strong> (${(state.store.employees || []).length} staff ready).</p>
           <div class="empty-state-actions">
             <button class="btn btn-primary" id="btn-new-month-2">+ Start First Payroll Month</button>
             <button class="btn" id="btn-empty-add-emp">+ Add Employee</button>
@@ -703,8 +707,15 @@ function renderPayroll() {
   }
   const empMap = getEmpMap();
 
+  const allRecords = mobj.records || [];
+  const allCount = allRecords.length;
+  const allPaidCount = allRecords.filter((r) => r.payment_status === 'paid').length;
+  const allPendingCount = allRecords.filter((r) => r.payment_status === 'pending').length;
+  const allHoldCount = allRecords.filter((r) => r.payment_status === 'hold').length;
+  const paidPct = allCount > 0 ? Math.round((allPaidCount / allCount) * 100) : 0;
+
   const tokens = String(state.search || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const filtered = mobj.records.filter((r) => {
+  const filtered = allRecords.filter((r) => {
     const e = empMap.get(r.employee_id) || {};
     const mode = getSalaryMode(r, e);
     if (state.branchFilter !== 'ALL' && r.branch !== state.branchFilter) return false;
@@ -721,7 +732,6 @@ function renderPayroll() {
     return true;
   });
 
-  // Sort everything cleanly
   const dir = state.payrollSortDir === 'desc' ? -1 : 1;
   const strCmp = (a, b) => String(a || '').localeCompare(String(b || ''), 'en', { sensitivity: 'base', numeric: true });
   const getExtras = (r) => Number(r.inc_25_26 || 0) + Number(r.inc_26_27 || 0) + Number(r.extra_h || 0) + Number(r.extra_cl || 0);
@@ -769,6 +779,8 @@ function renderPayroll() {
 
   const totalEmpStat = totals.pfEmp + totals.esiEmp + totals.ptax;
   const totalOrgStat = totals.pfOrg + totals.esiOrg;
+  const totalAllDed = totalEmpStat + totals.adv;
+  const totalGovtDeposit = totalEmpStat + totalOrgStat;
 
   const pSortTh = (key, label, extraCls = '') => {
     const isActive = state.payrollSortBy === key;
@@ -784,49 +796,131 @@ function renderPayroll() {
     String(state.search || '').trim() !== ''
   ].filter(Boolean).length;
 
+  const drawerFiltersCount = [
+    state.branchFilter !== 'ALL',
+    state.deptFilter !== 'ALL',
+    state.payrollStatFilter !== 'ALL'
+  ].filter(Boolean).length;
+
   const runStatus = mobj.status || 'draft';
   const isLockedMonth = runStatus === 'locked' || runStatus === 'paid';
   const stepStages = ['draft', 'reviewed', 'approved', 'locked', 'paid'];
+  const stageLabels = {
+    draft: 'Draft — Edit attendance, extras or advances below. Changes autosave.',
+    reviewed: 'Reviewed — Ready for final approval and lock via the 4-Step Wizard.',
+    approved: 'Approved — Lock this month before exporting final bank payouts.',
+    locked: 'Locked (Read-Only) — Ready for bank transfer & payslip distribution.',
+    paid: 'Paid & Closed — Payroll cycle complete for this month.'
+  };
   const curStageIdx = stepStages.indexOf(runStatus);
+  const density = state.payrollDensity || 'simple';
+  const filtersOpen = Boolean(state.payrollFiltersOpen) || drawerFiltersCount > 0;
 
   return `
-    <div class="view view-mode-${state.payrollViewMode}">
-      <div class="card">
-        <div class="state-stepper">
-          <div class="state-steps">
-            ${stepStages.map((st, idx) => `<span class="state-step ${idx < curStageIdx ? 'done' : (idx === curStageIdx ? 'current' : '')}">${idx + 1}. ${st}</span>`).join('')}
-          </div>
-          <div class="toolbar-group">
-            ${isLockedMonth ? '<span class="badge badge-warn">LOCKED (Read-Only)</span>' : ''}
-            <button class="btn btn-primary btn-sm" id="btn-open-wizard">4-Step Guided Wizard &amp; Lock →</button>
-          </div>
-        </div>
-        <div class="toolbar">
-          <div class="toolbar-group">
-            <select id="pay-month" aria-label="Month" style="font-weight:600">
-              ${months.map((m) => `<option value="${m}" ${m === ym ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}
-            </select>
-            <div class="seg-group" role="group" aria-label="Layout mode">
-              <button class="seg-btn ${state.payrollViewMode === 'auto' ? 'active' : ''}" data-pmode="auto" title="Table on wide screens, Cards on small screens">Auto</button>
-              <button class="seg-btn ${state.payrollViewMode === 'table' ? 'active' : ''}" data-pmode="table" title="Spreadsheet table view">Table</button>
-              <button class="seg-btn ${state.payrollViewMode === 'cards' ? 'active' : ''}" data-pmode="cards" title="Card grid view">Cards</button>
+    <div class="view view-mode-${state.payrollViewMode} pay-hub">
+      <!-- ZONE 1: SLEEK PAYROLL COMMAND HERO -->
+      <div class="pay-hero">
+        <div class="pay-hero-top">
+          <div class="pay-hero-title-wrap">
+            <div class="rules-eyebrow">
+              <span class="rules-company-pill">${esc(compName)}</span>
+              ${isLockedMonth
+                ? '<span class="badge badge-warn">Locked · Read-Only</span>'
+                : '<span class="rules-autosave-pill"><span class="rules-dot"></span>Autosaves Live</span>'}
+              <span class="pay-meta-pill">${mobj.calendar_days} Cal Days · ${mobj.target_days} Target Days</span>
             </div>
+            <div class="pay-month-heading">
+              <select id="pay-month" class="pay-month-select" aria-label="Select Payroll Month">
+                ${months.map((m) => `<option value="${m}" ${m === ym ? 'selected' : ''}>${monthLabel(m)} Payroll</option>`).join('')}
+              </select>
+              <button type="button" class="btn btn-sm" id="btn-new-month-2" title="Create a new payroll month">+ New Month</button>
+            </div>
+            <p class="pay-stage-hint">${stageLabels[runStatus] || stageLabels.draft}</p>
           </div>
-          <div class="toolbar-group">
-            ${payActiveFilters > 0 ? `<button class="btn btn-sm" id="btn-pay-reset">Reset Filters (${payActiveFilters})</button>` : ''}
-            <button class="btn btn-sm" id="btn-recalc-all" ${isLockedMonth ? 'disabled title="Reopen locked month via Wizard first"' : 'title="Apply your custom rules to every row in this month"'}>Recalc Rules</button>
-            <a class="btn btn-sm" href="/api/exports/pack/${ym}" download>Compliance ZIP</a>
-            <a class="btn btn-sm" href="/api/export/${ym}" download>Export CSV</a>
-            <button class="btn btn-primary btn-sm" id="btn-new-month-2">+ New Month</button>
+
+          <div class="pay-hero-actions">
+            <button type="button" class="btn btn-primary" id="btn-open-wizard">4-Step Guided Wizard &amp; Lock →</button>
+            <div class="pay-hero-subactions">
+              <button type="button" class="btn btn-sm" id="btn-recalc-all" ${isLockedMonth ? 'disabled title="Reopen locked month via Wizard first"' : 'title="Recalculate all rows using your current Rules"'}>Recalc Rules</button>
+              <a class="btn btn-sm" href="/api/export/${ym}" download>Export CSV</a>
+              <a class="btn btn-sm" href="/api/exports/pack/${ym}" download>Compliance ZIP</a>
+            </div>
           </div>
         </div>
 
-        <div class="filter-tray">
-          <div class="filter-grid filter-grid-6">
-            <div class="filter-item">
-              <label for="pay-search">Search Staff</label>
-              <input type="text" id="pay-search" placeholder="Name, code, note…" value="${esc(state.search)}" />
+        <div class="pay-hero-progress-row">
+          <div class="state-steps" aria-label="Payroll run stage">
+            ${stepStages.map((st, idx) => `<span class="state-step ${idx < curStageIdx ? 'done' : (idx === curStageIdx ? 'current' : '')}">${idx + 1}. ${st}</span>`).join('')}
+          </div>
+          <div class="pay-completion-box">
+            <div class="pay-completion-top">
+              <span>Payout Progress</span>
+              <strong>${allPaidCount} / ${allCount} Paid (${paidPct}%)</strong>
             </div>
+            <div class="pay-progress-track">
+              <div class="pay-progress-fill" style="width:${paidPct}%"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ZONE 2: 4-CARD EXECUTIVE FINANCIAL SUMMARY -->
+      <div class="pay-kpi-grid">
+        <div class="pay-kpi-card pay-kpi-primary">
+          <div class="pay-kpi-lbl">Total In-Hand Bank Payout</div>
+          <div class="pay-kpi-val">${fmtINR(totals.bank)}</div>
+          <div class="pay-kpi-sub">Net transfer for <strong>${filtered.length}</strong> shown staff · ${allPendingCount} pending</div>
+        </div>
+        <div class="pay-kpi-card">
+          <div class="pay-kpi-lbl">Total Company CTC Cost</div>
+          <div class="pay-kpi-val">${fmtINR(totals.comp)}</div>
+          <div class="pay-kpi-sub">Earned Gross ${fmtINR(totals.goa)} · Extra/Inc +${fmtINR(totals.extra)}</div>
+        </div>
+        <div class="pay-kpi-card">
+          <div class="pay-kpi-lbl">Employee Deductions</div>
+          <div class="pay-kpi-val pay-val-ded">-${fmtINR(totalAllDed)}</div>
+          <div class="pay-kpi-sub">PF ${fmtINR(totals.pfEmp)} · ESI ${fmtINR(totals.esiEmp)} · PT ${fmtINR(totals.ptax)} · Adv ${fmtINR(totals.adv)}</div>
+        </div>
+        <div class="pay-kpi-card">
+          <div class="pay-kpi-lbl">Employer Statutory (Org)</div>
+          <div class="pay-kpi-val pay-val-org">${fmtINR(totalOrgStat)}</div>
+          <div class="pay-kpi-sub">Org PF ${fmtINR(totals.pfOrg)} · Org ESI ${fmtINR(totals.esiOrg)} · Govt Total ${fmtINR(totalGovtDeposit)}</div>
+        </div>
+      </div>
+
+      <!-- ZONE 3: CLEAN ACTION, STATUS PILLS & ON-DEMAND FILTER BAR -->
+      <div class="pay-control-card">
+        <div class="pay-control-bar">
+          <div class="pay-status-pills" role="group" aria-label="Filter by payment status">
+            <button type="button" class="pay-pill ${state.payrollStatusFilter === 'ALL' ? 'active' : ''}" data-pay-status-pill="ALL">All <span>${allCount}</span></button>
+            <button type="button" class="pay-pill pill-paid ${state.payrollStatusFilter === 'paid' ? 'active' : ''}" data-pay-status-pill="paid">Paid <span>${allPaidCount}</span></button>
+            <button type="button" class="pay-pill pill-pending ${state.payrollStatusFilter === 'pending' ? 'active' : ''}" data-pay-status-pill="pending">Pending <span>${allPendingCount}</span></button>
+            <button type="button" class="pay-pill pill-hold ${state.payrollStatusFilter === 'hold' ? 'active' : ''}" data-pay-status-pill="hold">Hold <span>${allHoldCount}</span></button>
+          </div>
+
+          <div class="pay-control-right">
+            <input type="text" id="pay-search" class="pay-search-input" placeholder="Search staff, code, branch…" value="${esc(state.search)}" aria-label="Search staff" />
+
+            <div class="seg-group" role="group" aria-label="Table detail level">
+              <button type="button" class="seg-btn ${density === 'simple' ? 'active' : ''}" data-pay-density="simple" title="Clean 10-column view — fits on screen">Simple</button>
+              <button type="button" class="seg-btn ${density === 'full' ? 'active' : ''}" data-pay-density="full" title="All 20 detailed PF, ESI, P.Tax &amp; Org columns">Full Detail</button>
+            </div>
+
+            <div class="seg-group" role="group" aria-label="Layout mode">
+              <button type="button" class="seg-btn ${state.payrollViewMode === 'auto' ? 'active' : ''}" data-pmode="auto" title="Table on wide screens, Cards on small screens">Auto</button>
+              <button type="button" class="seg-btn ${state.payrollViewMode === 'table' ? 'active' : ''}" data-pmode="table" title="Spreadsheet table view">Table</button>
+              <button type="button" class="seg-btn ${state.payrollViewMode === 'cards' ? 'active' : ''}" data-pmode="cards" title="Card grid view">Cards</button>
+            </div>
+
+            <button type="button" class="btn btn-sm ${filtersOpen ? 'btn-primary' : ''}" id="btn-pay-toggle-filters">
+              Filters &amp; Sort${drawerFiltersCount > 0 ? ` (${drawerFiltersCount})` : ''}
+            </button>
+            ${payActiveFilters > 0 ? `<button type="button" class="btn btn-sm" id="btn-pay-reset">Reset (${payActiveFilters})</button>` : ''}
+          </div>
+        </div>
+
+        <div class="pay-filter-drawer ${filtersOpen ? 'open' : ''}">
+          <div class="filter-grid filter-grid-5">
             <div class="filter-item">
               <label for="pay-branch">Branch</label>
               <select id="pay-branch">
@@ -880,250 +974,311 @@ function renderPayroll() {
                   <option value="total_company_cost" ${state.payrollSortBy === 'total_company_cost' ? 'selected' : ''}>Total CTC</option>
                   <option value="status" ${state.payrollSortBy === 'status' ? 'selected' : ''}>Status</option>
                 </select>
-                <button class="btn btn-sm" id="btn-pay-sort-dir" title="Toggle ascending or descending">${state.payrollSortDir === 'asc' ? '▲ Asc' : '▼ Desc'}</button>
+                <button type="button" class="btn btn-sm" id="btn-pay-sort-dir" title="Toggle ascending or descending">${state.payrollSortDir === 'asc' ? '▲' : '▼'}</button>
               </div>
             </div>
           </div>
         </div>
 
-        <div class="payroll-meta">
-          <span>Calendar Days: <strong>${mobj.calendar_days}</strong></span>
-          <span>Target Working Days: <strong>${mobj.target_days}</strong></span>
-          <span>Showing: <strong>${filtered.length}</strong> staff</span>
-          <span>Click any column header to sort · Edit any box to <strong>autosave</strong></span>
-          <span class="scroll-hint"><span class="badge-ctc" style="margin-left:0">CTC</span> = Reverse All-Inclusive Band</span>
+        <div class="pay-tip-strip">
+          <span>Showing <strong>${filtered.length}</strong> of <strong>${allCount}</strong> staff · Edit any box to <strong>autosave &amp; recalculate</strong> instantly</span>
+          <span>${density === 'simple' ? 'Viewing <strong>Simple</strong> (10 key columns) · Switch to <strong>Full Detail</strong> for all 20 PF/ESI/P.Tax columns' : 'Viewing <strong>Full Detail</strong> (all 20 columns) · Scroll horizontally or switch to <strong>Simple</strong>'}</span>
         </div>
       </div>
 
-      <!-- 6-Card Summary Totals Strip (with complete PF, ESI & P.Tax visibility) -->
-      <div class="summary-strip summary-strip-6" style="margin-top:14px">
-        <div>
-          <div class="summary-item-label">Earned Gross</div>
-          <div class="summary-item-val">${fmtINR(totals.goa)}</div>
-          <div class="summary-sub">Extra/Inc: +${fmtINR(totals.extra)}</div>
+      <!-- ZONE 4: PAYROLL TABLE OR EMPTY STATE -->
+      ${filtered.length === 0 ? `
+        <div class="empty-state-card">
+          <h3>No Matching Staff Found</h3>
+          <p>Try clearing your search or status filter to view all ${allCount} employees for ${monthLabel(ym)}.</p>
+          <div class="empty-state-actions">
+            <button type="button" class="btn btn-primary" id="btn-pay-reset-empty">Clear All Filters</button>
+          </div>
         </div>
-        <div>
-          <div class="summary-item-label">Emp Statutory Ded.</div>
-          <div class="summary-item-val" style="color:#991B1B">-${fmtINR(totalEmpStat)}</div>
-          <div class="summary-sub">PF ${fmtINR(totals.pfEmp)} · ESI ${fmtINR(totals.esiEmp)} · PT ${fmtINR(totals.ptax)}</div>
+      ` : `
+        <div class="table-wrap payroll-table-only">
+          ${density === 'simple' ? `
+            <!-- SIMPLE 10-COLUMN BEGINNER-FRIENDLY TABLE -->
+            <table class="payroll-table payroll-table-simple" aria-label="Monthly Payroll Simple Table">
+              <thead>
+                <tr>
+                  ${pSortTh('name', 'Employee', 'col-emp')}
+                  ${pSortTh('branch', 'Branch / Dept', 'col-dept-head')}
+                  <th class="num col-num-tight">Present</th>
+                  ${pSortTh('payable_days', 'Pay Days', 'num col-num-tight')}
+                  ${pSortTh('gross_on_attendance', 'Earned Gross', 'num col-money-head')}
+                  ${pSortTh('extras', 'Inc / Extra', 'num col-money-head')}
+                  <th class="num col-money-head">Deductions</th>
+                  ${pSortTh('in_hand_bank', 'In-Hand Bank', 'num col-money-head col-bank-head')}
+                  ${pSortTh('status', 'Status')}
+                  <th>Payslip</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filtered.map((r) => {
+                  const e = empMap.get(r.employee_id) || {};
+                  const isCtc = getSalaryMode(r, e) === 'ctc_reverse';
+                  const extras = getExtras(r);
+                  const extraDayPay = Number(r.extra_day_pay || 0);
+                  const pfEmp = Number(r.pf_deduction || 0);
+                  const esiEmp = Number(r.esi_deduction || 0);
+                  const ptax = Number(r.ptax_deduction || 0);
+                  const adv = Number(r.advance_deduction || 0);
+                  const rowDed = pfEmp + esiEmp + ptax + adv;
+                  const dedParts = [];
+                  if (pfEmp > 0) dedParts.push(`PF ${fmtINR(pfEmp)}`);
+                  if (esiEmp > 0) dedParts.push(`ESI ${fmtINR(esiEmp)}`);
+                  if (ptax > 0) dedParts.push(`PT ${fmtINR(ptax)}`);
+                  if (adv > 0) dedParts.push(`Adv ${fmtINR(adv)}`);
+                  return `
+                    <tr data-emp-id="${r.employee_id}">
+                      <td class="col-emp">
+                        <div class="emp-name">${esc(e.name || r.employee_id)}${isCtc ? '<span class="badge-ctc" title="Reverse CTC Band">CTC</span>' : ''}</div>
+                        <div class="emp-sub">${esc(e.code || '')}${r.notes ? ' · ' + esc(r.notes) : ''}</div>
+                      </td>
+                      <td>
+                        <div class="dept-main">${esc(r.branch)}</div>
+                        <div class="dept-sub">${esc(r.department)}</div>
+                      </td>
+                      <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="present_from_system" value="${r.present_from_system}" aria-label="Present days for ${esc(e.name)}" /></td>
+                      <td class="num pay-days-val">${r.payable_days}</td>
+                      <td class="num">
+                        <div><strong>${fmtINR(r.gross_on_attendance)}</strong></div>
+                        ${extraDayPay > 0 ? `<div class="extra-day-note">+${fmtINR(extraDayPay)} (${r.extra_days_count}d extra)</div>` : `<div class="dept-sub">Base ${fmtINR(r.base_gross)}</div>`}
+                      </td>
+                      <td class="num"><input class="cell-input input-money" type="number" step="100" data-field="extra_h" value="${extras}" title="Incentives &amp; Extra Pay" aria-label="Increments and extra pay for ${esc(e.name)}" /></td>
+                      <td class="num">
+                        <div class="${rowDed > 0 ? 'col-ded' : 'money-muted'}">${rowDed > 0 ? '-' + fmtINR(rowDed) : '₹0'}</div>
+                        <div class="dept-sub">${dedParts.length ? dedParts.slice(0, 2).join(' · ') + (dedParts.length > 2 ? ' +' + (dedParts.length - 2) : '') : 'No deductions'}</div>
+                      </td>
+                      <td class="num col-bank">
+                        <div>${fmtINR(r.in_hand_bank)}</div>
+                        <div class="dept-sub" style="font-weight:500">CTC ${fmtINR(r.total_company_cost)}</div>
+                      </td>
+                      <td>
+                        <select class="status-select ${statusClass(r.payment_status)}" data-field="payment_status" aria-label="Payment status for ${esc(e.name)}">
+                          <option value="paid" ${r.payment_status === 'paid' ? 'selected' : ''}>Paid</option>
+                          <option value="pending" ${r.payment_status === 'pending' ? 'selected' : ''}>Pending</option>
+                          <option value="hold" ${r.payment_status === 'hold' ? 'selected' : ''}>Hold</option>
+                        </select>
+                      </td>
+                      <td style="white-space:nowrap">
+                        <button type="button" class="btn btn-sm" data-payslip="${r.employee_id}">View</button>
+                        <button type="button" class="btn btn-primary btn-sm" data-payslip-pdf="${r.employee_id}" title="One-click A4 PDF payslip download">PDF</button>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td class="col-emp-total" colspan="2">TOTAL (${filtered.length} staff)</td>
+                  <td colspan="2"></td>
+                  <td class="num">${fmtINR(totals.goa)}</td>
+                  <td class="num">${fmtINR(totals.extra)}</td>
+                  <td class="num" style="color:var(--risk-ink)">${totalAllDed > 0 ? '-' + fmtINR(totalAllDed) : '₹0'}</td>
+                  <td class="num" style="color:var(--accent);font-size:14px">${fmtINR(totals.bank)}</td>
+                  <td colspan="2" class="num" style="font-size:12.5px;color:var(--muted)">CTC ${fmtINR(totals.comp)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          ` : `
+            <!-- FULL 20-COLUMN SPREADSHEET TABLE -->
+            <table class="payroll-table" aria-label="Monthly Payroll Full Table">
+              <thead>
+                <tr class="group-row">
+                  <th class="grp-staff" colspan="2">Staff</th>
+                  <th class="grp-att col-sep" colspan="5">Attendance &amp; Leave</th>
+                  <th class="grp-sal col-sep" colspan="3">Earnings</th>
+                  <th class="grp-ded col-sep" colspan="4">Employee Deductions (PF · ESI · P.Tax · Adv)</th>
+                  <th class="grp-org col-sep" colspan="2">Employer (Org)</th>
+                  <th class="grp-pay col-sep" colspan="4">Final Payout</th>
+                </tr>
+                <tr>
+                  ${pSortTh('name', 'Employee', 'col-emp')}
+                  ${pSortTh('branch', 'Branch / Dept', 'col-dept-head')}
+                  <th class="num col-num-tight col-sep">Present</th>
+                  <th class="num col-num-tight">CL</th>
+                  <th class="num col-num-tight">Delta</th>
+                  <th class="num col-num-tight">Late</th>
+                  ${pSortTh('payable_days', 'Pay Days', 'num col-num-tight')}
+                  ${pSortTh('base_gross', 'Fixed / Base', 'num col-money-head col-sep')}
+                  ${pSortTh('gross_on_attendance', 'Earned Gross', 'num col-money-head')}
+                  ${pSortTh('extras', 'Inc / Extra', 'num col-money-head')}
+                  ${pSortTh('pf_emp', 'Emp PF', 'num col-stat-head col-sep')}
+                  ${pSortTh('esi_emp', 'Emp ESI', 'num col-stat-head')}
+                  ${pSortTh('ptax', 'P.Tax', 'num col-stat-head')}
+                  ${pSortTh('advance', 'Advance', 'num col-money-head')}
+                  ${pSortTh('pf_org', 'Org PF', 'num col-stat-head col-sep')}
+                  ${pSortTh('esi_org', 'Org ESI', 'num col-stat-head')}
+                  ${pSortTh('in_hand_bank', 'In-Hand Bank', 'num col-money-head col-bank-head col-sep')}
+                  ${pSortTh('total_company_cost', 'Total CTC', 'num col-money-head')}
+                  ${pSortTh('status', 'Status')}
+                  <th>Payslip</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filtered.map((r) => {
+                  const e = empMap.get(r.employee_id) || {};
+                  const isCtc = getSalaryMode(r, e) === 'ctc_reverse';
+                  const extras = getExtras(r);
+                  const extraDayPay = Number(r.extra_day_pay || 0);
+                  const pfEmp = Number(r.pf_deduction || 0);
+                  const esiEmp = Number(r.esi_deduction || 0);
+                  const ptax = Number(r.ptax_deduction || 0);
+                  const pfOrg = Number(r.com_pf || 0);
+                  const esiOrg = Number(r.com_esi || 0);
+                  return `
+                    <tr data-emp-id="${r.employee_id}">
+                      <td class="col-emp">
+                        <div class="emp-name">${esc(e.name || r.employee_id)}${isCtc ? '<span class="badge-ctc" title="Reverse CTC Band: All-inclusive up to fixed salary, + extra day pay">CTC</span>' : ''}</div>
+                        <div class="emp-sub">${esc(e.code || '')}${r.notes ? ' · ' + esc(r.notes) : ''}</div>
+                      </td>
+                      <td>
+                        <div class="dept-main">${esc(r.branch)}</div>
+                        <div class="dept-sub">${esc(r.department)}</div>
+                      </td>
+                      <td class="num col-sep"><input class="cell-input input-days" type="number" step="0.5" data-field="present_from_system" value="${r.present_from_system}" aria-label="Present days for ${esc(e.name)}" /></td>
+                      <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="cl_used" value="${r.cl_used}" aria-label="CL used for ${esc(e.name)}" /></td>
+                      <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="attendance_delta" value="${r.attendance_delta}" aria-label="Attendance delta for ${esc(e.name)}" /></td>
+                      <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="late_deduction_days" value="${r.late_deduction_days}" aria-label="Late deduction days for ${esc(e.name)}" /></td>
+                      <td class="num pay-days-val">${r.payable_days}</td>
+                      <td class="num col-sep">
+                        <div>${fmtINR(r.base_gross)}</div>
+                        ${isCtc ? `<div class="dept-sub">CTC Band</div>` : ''}
+                      </td>
+                      <td class="num">
+                        <div>${fmtINR(r.gross_on_attendance)}</div>
+                        ${extraDayPay > 0 ? `<div class="extra-day-note">+${fmtINR(extraDayPay)} (${r.extra_days_count}d extra)</div>` : ''}
+                      </td>
+                      <td class="num"><input class="cell-input input-money" type="number" step="100" data-field="extra_h" value="${extras}" title="Extra/H + Increments" aria-label="Increments and extra pay for ${esc(e.name)}" /></td>
+                      <td class="num col-ded col-sep">${pfEmp > 0 ? '-' + fmtINR(pfEmp) : '<span class="money-muted">₹0</span>'}</td>
+                      <td class="num col-ded">${esiEmp > 0 ? '-' + fmtINR(esiEmp) : '<span class="money-muted">₹0</span>'}</td>
+                      <td class="num col-ded">${ptax > 0 ? '-' + fmtINR(ptax) : '<span class="money-muted">₹0</span>'}</td>
+                      <td class="num"><input class="cell-input input-money" type="number" step="100" data-field="advance_deduction" value="${r.advance_deduction}" aria-label="Advance deduction for ${esc(e.name)}" /></td>
+                      <td class="num col-org col-sep">${pfOrg > 0 ? fmtINR(pfOrg) : '<span class="money-muted">₹0</span>'}</td>
+                      <td class="num col-org">${esiOrg > 0 ? fmtINR(esiOrg) : '<span class="money-muted">₹0</span>'}</td>
+                      <td class="num col-bank col-sep">${fmtINR(r.in_hand_bank)}</td>
+                      <td class="num col-ctc-pay">${fmtINR(r.total_company_cost)}</td>
+                      <td>
+                        <select class="status-select ${statusClass(r.payment_status)}" data-field="payment_status" aria-label="Payment status for ${esc(e.name)}">
+                          <option value="paid" ${r.payment_status === 'paid' ? 'selected' : ''}>Paid</option>
+                          <option value="pending" ${r.payment_status === 'pending' ? 'selected' : ''}>Pending</option>
+                          <option value="hold" ${r.payment_status === 'hold' ? 'selected' : ''}>Hold</option>
+                        </select>
+                      </td>
+                      <td style="white-space:nowrap">
+                        <button type="button" class="btn btn-sm" data-payslip="${r.employee_id}">View</button>
+                        <button type="button" class="btn btn-primary btn-sm" data-payslip-pdf="${r.employee_id}" title="One-click A4 PDF payslip download">PDF</button>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td class="col-emp-total" colspan="2">TOTAL (${filtered.length} staff)</td>
+                  <td colspan="5" class="col-sep"></td>
+                  <td class="num col-sep">${fmtINR(totals.base)}</td>
+                  <td class="num">${fmtINR(totals.goa)}</td>
+                  <td class="num">${fmtINR(totals.extra)}</td>
+                  <td class="num col-sep" style="color:#991B1B">${totals.pfEmp > 0 ? '-' + fmtINR(totals.pfEmp) : '₹0'}</td>
+                  <td class="num" style="color:#991B1B">${totals.esiEmp > 0 ? '-' + fmtINR(totals.esiEmp) : '₹0'}</td>
+                  <td class="num" style="color:#991B1B">${totals.ptax > 0 ? '-' + fmtINR(totals.ptax) : '₹0'}</td>
+                  <td class="num">${totals.adv > 0 ? '-' + fmtINR(totals.adv) : '₹0'}</td>
+                  <td class="num col-sep" style="color:#1E40AF">${fmtINR(totals.pfOrg)}</td>
+                  <td class="num" style="color:#1E40AF">${fmtINR(totals.esiOrg)}</td>
+                  <td class="num col-sep" style="color:var(--accent);font-size:14px">${fmtINR(totals.bank)}</td>
+                  <td class="num" style="font-size:13.5px">${fmtINR(totals.comp)}</td>
+                  <td colspan="2"></td>
+                </tr>
+              </tfoot>
+            </table>
+          `}
         </div>
-        <div>
-          <div class="summary-item-label">Org Contributions</div>
-          <div class="summary-item-val" style="color:#1E40AF">${fmtINR(totalOrgStat)}</div>
-          <div class="summary-sub">Org PF ${fmtINR(totals.pfOrg)} · Org ESI ${fmtINR(totals.esiOrg)}</div>
-        </div>
-        <div>
-          <div class="summary-item-label">Advance Ded.</div>
-          <div class="summary-item-val">-${fmtINR(totals.adv)}</div>
-          <div class="summary-sub">Recovered in ${monthLabel(ym)}</div>
-        </div>
-        <div>
-          <div class="summary-item-label">Total In-Hand Bank</div>
-          <div class="summary-item-val accent">${fmtINR(totals.bank)}</div>
-          <div class="summary-sub">Net bank transfer</div>
-        </div>
-        <div>
-          <div class="summary-item-label">Total Company CTC</div>
-          <div class="summary-item-val">${fmtINR(totals.comp)}</div>
-          <div class="summary-sub">Gross + Org PF/ESI + Extra</div>
-        </div>
-      </div>
 
-      <!-- TABLE VIEW WITH FULL PF / ESI / P.TAX & SORTABLE HEADERS -->
-      <div class="table-wrap payroll-table-only" style="margin-top:14px">
-        <table class="payroll-table" aria-label="Monthly Payroll Table">
-          <thead>
-            <tr class="group-row">
-              <th class="grp-staff" colspan="2">Staff</th>
-              <th class="grp-att col-sep" colspan="5">Attendance &amp; Leave</th>
-              <th class="grp-sal col-sep" colspan="3">Earnings</th>
-              <th class="grp-ded col-sep" colspan="4">Employee Deductions (PF · ESI · P.Tax · Adv)</th>
-              <th class="grp-org col-sep" colspan="2">Employer (Org)</th>
-              <th class="grp-pay col-sep" colspan="4">Final Payout</th>
-            </tr>
-            <tr>
-              ${pSortTh('name', 'Employee', 'col-emp')}
-              ${pSortTh('branch', 'Branch / Dept', 'col-dept-head')}
-              <th class="num col-num-tight col-sep">Present</th>
-              <th class="num col-num-tight">CL</th>
-              <th class="num col-num-tight">Delta</th>
-              <th class="num col-num-tight">Late</th>
-              ${pSortTh('payable_days', 'Pay Days', 'num col-num-tight')}
-              ${pSortTh('base_gross', 'Fixed / Base', 'num col-money-head col-sep')}
-              ${pSortTh('gross_on_attendance', 'Earned Gross', 'num col-money-head')}
-              ${pSortTh('extras', 'Inc / Extra', 'num col-money-head')}
-              ${pSortTh('pf_emp', 'Emp PF', 'num col-stat-head col-sep')}
-              ${pSortTh('esi_emp', 'Emp ESI', 'num col-stat-head')}
-              ${pSortTh('ptax', 'P.Tax', 'num col-stat-head')}
-              ${pSortTh('advance', 'Advance', 'num col-money-head')}
-              ${pSortTh('pf_org', 'Org PF', 'num col-stat-head col-sep')}
-              ${pSortTh('esi_org', 'Org ESI', 'num col-stat-head')}
-              ${pSortTh('in_hand_bank', 'In-Hand Bank', 'num col-money-head col-bank-head col-sep')}
-              ${pSortTh('total_company_cost', 'Total CTC', 'num col-money-head')}
-              ${pSortTh('status', 'Status')}
-              <th>Payslip</th>
-            </tr>
-          </thead>
-          <tbody>
+        <!-- CARD VIEW WITH FULL PF / ESI / P.TAX BREAKDOWN -->
+        <div class="payroll-cards-only">
+          <div class="payroll-cards">
             ${filtered.map((r) => {
               const e = empMap.get(r.employee_id) || {};
               const isCtc = getSalaryMode(r, e) === 'ctc_reverse';
               const extras = getExtras(r);
               const extraDayPay = Number(r.extra_day_pay || 0);
-              const pfEmp = Number(r.pf_deduction || 0);
-              const esiEmp = Number(r.esi_deduction || 0);
-              const ptax = Number(r.ptax_deduction || 0);
-              const pfOrg = Number(r.com_pf || 0);
-              const esiOrg = Number(r.com_esi || 0);
               return `
-                <tr data-emp-id="${r.employee_id}">
-                  <td class="col-emp">
-                    <div class="emp-name">${esc(e.name || r.employee_id)}${isCtc ? '<span class="badge-ctc" title="Reverse CTC Band: All-inclusive up to fixed salary, + extra day pay">CTC</span>' : ''}</div>
-                    <div class="emp-sub">${esc(e.code || '')}${r.notes ? ' · ' + esc(r.notes) : ''}</div>
-                  </td>
-                  <td>
-                    <div class="dept-main">${esc(r.branch)}</div>
-                    <div class="dept-sub">${esc(r.department)}</div>
-                  </td>
-                  <td class="num col-sep"><input class="cell-input input-days" type="number" step="0.5" data-field="present_from_system" value="${r.present_from_system}" aria-label="Present days for ${esc(e.name)}" /></td>
-                  <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="cl_used" value="${r.cl_used}" aria-label="CL used for ${esc(e.name)}" /></td>
-                  <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="attendance_delta" value="${r.attendance_delta}" aria-label="Attendance delta for ${esc(e.name)}" /></td>
-                  <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="late_deduction_days" value="${r.late_deduction_days}" aria-label="Late deduction days for ${esc(e.name)}" /></td>
-                  <td class="num pay-days-val">${r.payable_days}</td>
-                  <td class="num col-sep">
-                    <div>${fmtINR(r.base_gross)}</div>
-                    ${isCtc ? `<div class="dept-sub">CTC Band</div>` : ''}
-                  </td>
-                  <td class="num">
-                    <div>${fmtINR(r.gross_on_attendance)}</div>
-                    ${extraDayPay > 0 ? `<div class="extra-day-note">+${fmtINR(extraDayPay)} (${r.extra_days_count}d extra)</div>` : ''}
-                  </td>
-                  <td class="num"><input class="cell-input input-money" type="number" step="100" data-field="extra_h" value="${extras}" title="Extra/H + Increments" aria-label="Increments and extra pay for ${esc(e.name)}" /></td>
-                  <td class="num col-ded col-sep">${pfEmp > 0 ? '-' + fmtINR(pfEmp) : '<span class="money-muted">₹0</span>'}</td>
-                  <td class="num col-ded">${esiEmp > 0 ? '-' + fmtINR(esiEmp) : '<span class="money-muted">₹0</span>'}</td>
-                  <td class="num col-ded">${ptax > 0 ? '-' + fmtINR(ptax) : '<span class="money-muted">₹0</span>'}</td>
-                  <td class="num"><input class="cell-input input-money" type="number" step="100" data-field="advance_deduction" value="${r.advance_deduction}" aria-label="Advance deduction for ${esc(e.name)}" /></td>
-                  <td class="num col-org col-sep">${pfOrg > 0 ? fmtINR(pfOrg) : '<span class="money-muted">₹0</span>'}</td>
-                  <td class="num col-org">${esiOrg > 0 ? fmtINR(esiOrg) : '<span class="money-muted">₹0</span>'}</td>
-                  <td class="num col-bank col-sep">${fmtINR(r.in_hand_bank)}</td>
-                  <td class="num col-ctc-pay">${fmtINR(r.total_company_cost)}</td>
-                  <td>
-                    <select class="status-select ${statusClass(r.payment_status)}" data-field="payment_status" aria-label="Payment status for ${esc(e.name)}">
-                      <option value="paid" ${r.payment_status === 'paid' ? 'selected' : ''}>Paid</option>
-                      <option value="pending" ${r.payment_status === 'pending' ? 'selected' : ''}>Pending</option>
-                      <option value="hold" ${r.payment_status === 'hold' ? 'selected' : ''}>Hold</option>
-                    </select>
-                  </td>
-                  <td style="white-space:nowrap">
-                    <button class="btn btn-sm" data-payslip="${r.employee_id}">View</button>
-                    <button class="btn btn-primary btn-sm" data-payslip-pdf="${r.employee_id}" title="One-click A4 PDF payslip download">PDF</button>
-                  </td>
-                </tr>
+                <article class="p-card" data-emp-id="${r.employee_id}">
+                  <div class="p-card-head">
+                    <div>
+                      <div class="p-card-name">${esc(e.name || r.employee_id)}${isCtc ? '<span class="badge-ctc">CTC</span>' : ''}</div>
+                      <div class="p-card-meta">${esc(e.code || '')} · ${esc(r.branch)} · ${esc(r.department)}</div>
+                    </div>
+                    <div class="p-card-bank-wrap">
+                      <div class="p-card-bank-label">In-Hand Bank</div>
+                      <div class="p-card-bank">${fmtINR(r.in_hand_bank)}</div>
+                    </div>
+                  </div>
+
+                  <div class="p-card-grid">
+                    <div class="p-field"><span class="p-label">${isCtc ? 'Fixed CTC Band' : 'Base Gross'}</span><div class="p-val">${fmtINR(r.base_gross)}</div></div>
+                    <div class="p-field">
+                      <span class="p-label">Earned Gross (${r.payable_days}d)</span>
+                      <div class="p-val">${fmtINR(r.gross_on_attendance)}${extraDayPay > 0 ? `<div class="extra-day-note">+${fmtINR(extraDayPay)} (${r.extra_days_count}d extra)</div>` : ''}</div>
+                    </div>
+
+                    <div class="p-field">
+                      <label>Present Days</label>
+                      <input class="cell-input" type="number" step="0.5" data-field="present_from_system" value="${r.present_from_system}" />
+                    </div>
+                    <div class="p-field">
+                      <label>CL Used</label>
+                      <input class="cell-input" type="number" step="0.5" data-field="cl_used" value="${r.cl_used}" />
+                    </div>
+                    <div class="p-field">
+                      <label>Attendance Delta</label>
+                      <input class="cell-input" type="number" step="0.5" data-field="attendance_delta" value="${r.attendance_delta}" />
+                    </div>
+                    <div class="p-field">
+                      <label>Late Deduction (Days)</label>
+                      <input class="cell-input" type="number" step="0.5" data-field="late_deduction_days" value="${r.late_deduction_days}" />
+                    </div>
+                    <div class="p-field">
+                      <label>Inc / Extra (₹)</label>
+                      <input class="cell-input" type="number" step="100" data-field="extra_h" value="${extras}" />
+                    </div>
+                    <div class="p-field">
+                      <label>Advance Ded. (₹)</label>
+                      <input class="cell-input" type="number" step="100" data-field="advance_deduction" value="${r.advance_deduction}" />
+                    </div>
+                  </div>
+
+                  <div class="p-card-stat-box">
+                    <div class="p-stat-cell"><span class="p-stat-lbl">Emp PF</span><span class="p-stat-val ded">-${fmtINR(r.pf_deduction || 0)}</span></div>
+                    <div class="p-stat-cell"><span class="p-stat-lbl">Emp ESI</span><span class="p-stat-val ded">-${fmtINR(r.esi_deduction || 0)}</span></div>
+                    <div class="p-stat-cell"><span class="p-stat-lbl">P.Tax</span><span class="p-stat-val ded">-${fmtINR(r.ptax_deduction || 0)}</span></div>
+                    <div class="p-stat-cell"><span class="p-stat-lbl">Org PF</span><span class="p-stat-val org">${fmtINR(r.com_pf || 0)}</span></div>
+                    <div class="p-stat-cell"><span class="p-stat-lbl">Org ESI</span><span class="p-stat-val org">${fmtINR(r.com_esi || 0)}</span></div>
+                  </div>
+
+                  <div class="p-card-foot">
+                    <div style="display:flex;align-items:center;gap:8px">
+                      <select class="status-select ${statusClass(r.payment_status)}" data-field="payment_status">
+                        <option value="paid" ${r.payment_status === 'paid' ? 'selected' : ''}>Paid</option>
+                        <option value="pending" ${r.payment_status === 'pending' ? 'selected' : ''}>Pending</option>
+                        <option value="hold" ${r.payment_status === 'hold' ? 'selected' : ''}>Hold</option>
+                      </select>
+                      <span style="font-size:12px;color:var(--ink-2)">CTC: <strong>${fmtINR(r.total_company_cost)}</strong></span>
+                    </div>
+                    <div style="display:flex;gap:6px">
+                      <button type="button" class="btn btn-sm" data-payslip="${r.employee_id}">View</button>
+                      <button type="button" class="btn btn-primary btn-sm" data-payslip-pdf="${r.employee_id}" title="One-click A4 PDF payslip download">PDF</button>
+                    </div>
+                  </div>
+                </article>
               `;
             }).join('')}
-          </tbody>
-          <tfoot>
-            <tr>
-              <td class="col-emp-total" colspan="2">TOTAL (${filtered.length} staff)</td>
-              <td colspan="5" class="col-sep"></td>
-              <td class="num col-sep">${fmtINR(totals.base)}</td>
-              <td class="num">${fmtINR(totals.goa)}</td>
-              <td class="num">${fmtINR(totals.extra)}</td>
-              <td class="num col-sep" style="color:#991B1B">${totals.pfEmp > 0 ? '-' + fmtINR(totals.pfEmp) : '₹0'}</td>
-              <td class="num" style="color:#991B1B">${totals.esiEmp > 0 ? '-' + fmtINR(totals.esiEmp) : '₹0'}</td>
-              <td class="num" style="color:#991B1B">${totals.ptax > 0 ? '-' + fmtINR(totals.ptax) : '₹0'}</td>
-              <td class="num">${totals.adv > 0 ? '-' + fmtINR(totals.adv) : '₹0'}</td>
-              <td class="num col-sep" style="color:#1E40AF">${fmtINR(totals.pfOrg)}</td>
-              <td class="num" style="color:#1E40AF">${fmtINR(totals.esiOrg)}</td>
-              <td class="num col-sep" style="color:var(--accent);font-size:14px">${fmtINR(totals.bank)}</td>
-              <td class="num" style="font-size:13.5px">${fmtINR(totals.comp)}</td>
-              <td colspan="2"></td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-
-      <!-- CARD VIEW WITH FULL PF / ESI / P.TAX BREAKDOWN -->
-      <div class="payroll-cards-only" style="margin-top:14px">
-        <div class="payroll-cards">
-          ${filtered.map((r) => {
-            const e = empMap.get(r.employee_id) || {};
-            const isCtc = getSalaryMode(r, e) === 'ctc_reverse';
-            const extras = getExtras(r);
-            const extraDayPay = Number(r.extra_day_pay || 0);
-            return `
-              <article class="p-card" data-emp-id="${r.employee_id}">
-                <div class="p-card-head">
-                  <div>
-                    <div class="p-card-name">${esc(e.name || r.employee_id)}${isCtc ? '<span class="badge-ctc">CTC</span>' : ''}</div>
-                    <div class="p-card-meta">${esc(e.code || '')} · ${esc(r.branch)} · ${esc(r.department)}</div>
-                  </div>
-                  <div class="p-card-bank-wrap">
-                    <div class="p-card-bank-label">In-Hand Bank</div>
-                    <div class="p-card-bank">${fmtINR(r.in_hand_bank)}</div>
-                  </div>
-                </div>
-
-                <div class="p-card-grid">
-                  <div class="p-field"><span class="p-label">${isCtc ? 'Fixed CTC Band' : 'Base Gross'}</span><div class="p-val">${fmtINR(r.base_gross)}</div></div>
-                  <div class="p-field">
-                    <span class="p-label">Earned Gross (${r.payable_days}d)</span>
-                    <div class="p-val">${fmtINR(r.gross_on_attendance)}${extraDayPay > 0 ? `<div class="extra-day-note">+${fmtINR(extraDayPay)} (${r.extra_days_count}d extra)</div>` : ''}</div>
-                  </div>
-
-                  <div class="p-field">
-                    <label>Present Days</label>
-                    <input class="cell-input" type="number" step="0.5" data-field="present_from_system" value="${r.present_from_system}" />
-                  </div>
-                  <div class="p-field">
-                    <label>CL Used</label>
-                    <input class="cell-input" type="number" step="0.5" data-field="cl_used" value="${r.cl_used}" />
-                  </div>
-                  <div class="p-field">
-                    <label>Attendance Delta</label>
-                    <input class="cell-input" type="number" step="0.5" data-field="attendance_delta" value="${r.attendance_delta}" />
-                  </div>
-                  <div class="p-field">
-                    <label>Late Deduction (Days)</label>
-                    <input class="cell-input" type="number" step="0.5" data-field="late_deduction_days" value="${r.late_deduction_days}" />
-                  </div>
-                  <div class="p-field">
-                    <label>Inc / Extra (₹)</label>
-                    <input class="cell-input" type="number" step="100" data-field="extra_h" value="${extras}" />
-                  </div>
-                  <div class="p-field">
-                    <label>Advance Ded. (₹)</label>
-                    <input class="cell-input" type="number" step="100" data-field="advance_deduction" value="${r.advance_deduction}" />
-                  </div>
-                </div>
-
-                <div class="p-card-stat-box">
-                  <div class="p-stat-cell"><span class="p-stat-lbl">Emp PF</span><span class="p-stat-val ded">-${fmtINR(r.pf_deduction || 0)}</span></div>
-                  <div class="p-stat-cell"><span class="p-stat-lbl">Emp ESI</span><span class="p-stat-val ded">-${fmtINR(r.esi_deduction || 0)}</span></div>
-                  <div class="p-stat-cell"><span class="p-stat-lbl">P.Tax</span><span class="p-stat-val ded">-${fmtINR(r.ptax_deduction || 0)}</span></div>
-                  <div class="p-stat-cell"><span class="p-stat-lbl">Org PF</span><span class="p-stat-val org">${fmtINR(r.com_pf || 0)}</span></div>
-                  <div class="p-stat-cell"><span class="p-stat-lbl">Org ESI</span><span class="p-stat-val org">${fmtINR(r.com_esi || 0)}</span></div>
-                </div>
-
-                <div class="p-card-foot">
-                  <div style="display:flex;align-items:center;gap:8px">
-                    <select class="status-select ${statusClass(r.payment_status)}" data-field="payment_status">
-                      <option value="paid" ${r.payment_status === 'paid' ? 'selected' : ''}>Paid</option>
-                      <option value="pending" ${r.payment_status === 'pending' ? 'selected' : ''}>Pending</option>
-                      <option value="hold" ${r.payment_status === 'hold' ? 'selected' : ''}>Hold</option>
-                    </select>
-                    <span style="font-size:12px;color:var(--ink-2)">CTC: <strong>${fmtINR(r.total_company_cost)}</strong></span>
-                  </div>
-                  <div style="display:flex;gap:6px">
-                    <button class="btn btn-sm" data-payslip="${r.employee_id}">View</button>
-                    <button class="btn btn-primary btn-sm" data-payslip-pdf="${r.employee_id}" title="One-click A4 PDF payslip download">PDF</button>
-                  </div>
-                </div>
-              </article>
-            `;
-          }).join('')}
+          </div>
         </div>
-      </div>
+      `}
     </div>
   `;
 }
@@ -4067,7 +4222,7 @@ function bindEvents() {
   bind('btn-empty-go-company', 'onclick', () => { state.view = 'company'; render(); });
 
   bind('pay-month', 'onchange', (e) => { state.selectedMonth = e.target.value; render(); });
-  bind('btn-pay-reset', 'onclick', () => {
+  const resetPayrollFilters = () => {
     state.branchFilter = 'ALL';
     state.deptFilter = 'ALL';
     state.payrollStatusFilter = 'ALL';
@@ -4075,6 +4230,26 @@ function bindEvents() {
     state.search = '';
     state.payrollSortBy = 'name';
     state.payrollSortDir = 'asc';
+    render();
+  };
+  bind('btn-pay-reset', 'onclick', resetPayrollFilters);
+  bind('btn-pay-reset-empty', 'onclick', resetPayrollFilters);
+
+  // v2.10 Monthly Payroll Hub: Status pills, Simple/Full density toggle & Filter drawer
+  document.querySelectorAll('[data-pay-status-pill]').forEach((pill) => {
+    pill.onclick = () => {
+      state.payrollStatusFilter = pill.dataset.payStatusPill;
+      render();
+    };
+  });
+  document.querySelectorAll('[data-pay-density]').forEach((btn) => {
+    btn.onclick = () => {
+      state.payrollDensity = btn.dataset.payDensity;
+      render();
+    };
+  });
+  bind('btn-pay-toggle-filters', 'onclick', () => {
+    state.payrollFiltersOpen = !state.payrollFiltersOpen;
     render();
   });
   bind('pay-branch', 'onchange', (e) => { state.branchFilter = e.target.value; render(); });
