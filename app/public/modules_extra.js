@@ -2627,7 +2627,7 @@ window.HRMS_V2 = (() => {
   // ==========================================================================
   // COMPANY CREATION, LOGO UPLOAD, BRANCH MANAGER & UNIFIED DATA TRANSFER (v2.7)
   // ==========================================================================
-  const DEFAULT_APP_ICON = '/favicon.png?v=38';
+  const DEFAULT_APP_ICON = '/favicon.png?v=39';
 
   async function handleUnifiedBundleFile(file, previewContainerId, opts = {}) {
     const box = document.getElementById(previewContainerId);

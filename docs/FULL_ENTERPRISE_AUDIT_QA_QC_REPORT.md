@@ -1,6 +1,6 @@
 # HRMS & Payroll v2.0 — Full Enterprise Audit, QA, QC & Testing Report
 
-- **Generated:** 2026-12-30T06:12:22.208Z
+- **Generated:** 2026-12-30T06:27:12.044Z
 - **Platform Tested:** darwin (arm64) · Node v22.24.0
 - **Portable Root:** `/Volumes/Subha_NVME/payroll`
 - **Final QC Release Score:** **100 / 100** — **PASS (PRODUCTION READY)**
@@ -19,7 +19,7 @@
 
 ### Testing Team Leader (Functional, Concurrency, Stress & Crypto)
 - **[PASS]** Core 28-test Phase 1–5 + R&D regression suite passes 100% — 33/33 passed (0 failed)
-- **[PASS]** High-concurrency stress test (60 parallel HTTP reads < 2s, 0 errors) — 60 parallel requests in 297ms
+- **[PASS]** High-concurrency stress test (60 parallel HTTP reads < 2s, 0 errors) — 60 parallel requests in 275ms
 - **[PASS]** Malformed JSON body rejected cleanly with 400 (no server crash) — 400 Bad Request
 - **[PASS]** Path traversal attack (../../etc/passwd) blocked cleanly — Blocked with HTTP 403
 - **[PASS]** Biometric Token + HMAC-SHA256 replay protection & tamper rejection — Token + HMAC valid accepted; wrong token, 10m replay & tampered HMAC rejected
@@ -42,7 +42,7 @@
 - **[PASS]** macOS & Linux launchers enforce Node 18+ version gate and portable vendor/node/ auto-bootstrap — macOS (.command) + Linux (.sh) Node 18+ gates & portable bootstrap verified
 
 ### QC Team Leader (Zero-Defect Release Readiness & Data Integrity)
-- **[PASS]** index.html cache-busting version matches across styles.css, modules_extra.js & app.js — All 3 assets aligned on ?v=38
+- **[PASS]** index.html cache-busting version matches across styles.css, modules_extra.js & app.js — All 3 assets aligned on ?v=39
 - **[PASS]** Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified — 1-file .zip export, SHA-256 tamper rejection, full Device-A->B restore & UI controls verified
 - **[PASS]** Company Creation, Branch Manager, Logo Upload & First-Time Onboarding Gate verified end-to-end — First-time company gate, SVG XSS guard, logo upload & branch CRUD passed
 - **[PASS]** Multi-Company Global Switcher, Per-Company Workspace Isolation & Inactive-Company Branch CRUD verified — Per-company workspace isolation, instant switching, inactive-company branch CRUD & global sidebar switcher verified

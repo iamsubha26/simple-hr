@@ -346,8 +346,8 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=38') && html.includes('modules_extra.js?v=38') && html.includes('app.js?v=38'));
-    return 'All 3 assets aligned on ?v=38';
+    assert.ok(html.includes('styles.css?v=39') && html.includes('modules_extra.js?v=39') && html.includes('app.js?v=39'));
+    return 'All 3 assets aligned on ?v=39';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
@@ -536,7 +536,7 @@ function listJsFiles(dir, out = []) {
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=38') && html.includes('icon-192.png?v=38') && html.includes('manifest.json?v=38') && html.includes('v2.12'));
+    assert.ok(html.includes('favicon.png?v=39') && html.includes('icon-192.png?v=39') && html.includes('manifest.json?v=39') && html.includes('v2.12'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
