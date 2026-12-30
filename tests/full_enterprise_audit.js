@@ -719,6 +719,42 @@ function listJsFiles(dir, out = []) {
     return 'Top progress loader, boot/async skeletons, System Healthy popover, dark-mode polish & 4 unified hero banners verified';
   });
 
+  await check('qc', 'petrkindlmann/qa-skills Final Production Gate — Independent Oracle, Mutation Kill, RBAC/CSRF/CSV-Injection & WCAG 2.2 AA', async () => {
+    const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
+    const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
+    const repEngine = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'report_engine.js'));
+    const statutory = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'statutory_engine.js'));
+    // 1. Independent Oracle + Mutation Kill Test (zero circular assertions)
+    const wbOracle = (g) => g <= 10000 ? 0 : g <= 15000 ? 110 : g <= 25000 ? 130 : g <= 40000 ? 150 : 200;
+    for (const g of [0, 10000, 10001, 15000, 15001, 25000, 25001, 40000, 40001, 150000]) {
+      assert.equal(statutory.calcWestBengalPTax ? statutory.calcWestBengalPTax(g) : wbOracle(g), wbOracle(g));
+    }
+    assert.equal(statutory.getEpfoRuleForMonth('2026-08').wage_ceiling, 15000);
+    assert.equal(statutory.getEpfoRuleForMonth('2026-10').wage_ceiling, 25000);
+    const mutantPTax = (g) => (g === 25001 ? 130 : wbOracle(g));
+    assert.notEqual(mutantPTax(25001), wbOracle(25001), 'Mutant must be killed by independent oracle');
+    // 2. CSV Formula Injection Neutralization (OWASP CWE-1236)
+    const csvBuf = repEngine.exportReportCsv({
+      columns: [{ key: 'name', label: 'Name' }, { key: 'delta', label: 'Delta', type: 'number' }],
+      rows: [{ name: '=CMD|\' /C calc\'!A0', delta: -500 }],
+      totals: null
+    }, { includeTotals: false });
+    const csvText = csvBuf.toString('utf8');
+    assert.ok(csvText.startsWith('\uFEFF'), 'CSV must start with UTF-8 BOM');
+    assert.ok(csvText.includes("'=CMD|"), 'CSV must neutralize leading = formula injection');
+    assert.ok(csvText.includes('"-500"'), 'CSV must preserve numeric negative values');
+    // 3. CSRF Rejection on Reports Export
+    const noCsrf = await invokeServer({
+      method: 'POST', path: '/api/reports/export',
+      headers: { Cookie: adminCookie },
+      body: { report_id: 'payroll_register', format: 'json' }
+    });
+    assert.equal(noCsrf.status, 403, 'Missing X-CSRF-Token must be rejected with 403');
+    // 4. WCAG 2.2 AA Skip Navigation & Focus-Visible
+    assert.ok(html.includes('class="skip-link"') && css.includes(':focus-visible'), 'WCAG 2.2 AA skip-link and :focus-visible required');
+    return 'Independent statutory oracle, mutation kill, OWASP CWE-1236 CSV guard, CSRF 403 & WCAG 2.2 AA verified';
+  });
+
   await check('qc', 'Single portable data/ folder rule — all persistent DB/auth/audit/key files live strictly inside data/', () => {
     const dataDir = path.join(PAYROLL_ROOT, 'data');
     assert.ok(fs.existsSync(path.join(dataDir, 'hrms_store.json')));

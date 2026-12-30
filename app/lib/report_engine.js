@@ -866,7 +866,14 @@ function exportReportXlsx(dataset, { includeTotals = true } = {}) {
 
 // ---------- Format 2: Universal UTF-8 BOM CSV (.csv) ----------
 function exportReportCsv(dataset, { includeTotals = true } = {}) {
-  const escCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const escCsv = (v) => {
+    let s = String(v ?? '');
+    // OWASP CWE-1236 CSV Formula Injection guard (preserves plain negative numbers)
+    if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s) && !/^-?\d+(?:\.\d+)?$/.test(s)) {
+      s = "'" + s;
+    }
+    return `"${s.replace(/"/g, '""')}"`;
+  };
   const lines = [dataset.columns.map((c) => escCsv(c.label)).join(',')];
   for (const r of dataset.rows) {
     lines.push(dataset.columns.map((c) => escCsv(r[c.key] ?? '')).join(','));

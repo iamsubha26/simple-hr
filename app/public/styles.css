@@ -4408,3 +4408,26 @@ tfoot td {
 [data-theme="dark"] .org-company-item.selected { background: rgba(16, 185, 129, 0.14); }
 [data-theme="dark"] .sys-status-popover { box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48); }
 [data-theme="dark"] .ps-sheet { border-color: var(--border-strong); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); }
+
+/* 6. WCAG 2.2 AA Keyboard Focus & Skip Navigation */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  z-index: 10000;
+  background: var(--accent);
+  color: #ffffff;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+}
+.skip-link:focus {
+  left: 12px;
+}
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
