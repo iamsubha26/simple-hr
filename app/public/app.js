@@ -4422,6 +4422,7 @@ function render() {
     increments: 'FY Increments & Year-on-Year (YoY) Report',
     attendance: 'Attendance, Shifts & Leave Balances',
     reports: 'Reports Studio & Custom Export Center',
+    ai: 'AI Intelligence Hub — On-Device Sentinel & Insights',
     compliance: '2026 Indian Compliance & Exports Hub',
     operations: 'Biometric, Arrears/Loans & Bank UTR Ops',
     company: 'Company Profile & Branches',
@@ -4444,6 +4445,7 @@ function render() {
   else if (state.view === 'increments') root.innerHTML = renderIncrements();
   else if (state.view === 'attendance') root.innerHTML = renderAttendance();
   else if (state.view === 'reports' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderReportsView();
+  else if (state.view === 'ai' && window.AI_SENTINEL) root.innerHTML = window.AI_SENTINEL.renderHubView();
   else if (state.view === 'compliance' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderComplianceView();
   else if (state.view === 'operations' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderOperationsView();
   else if (state.view === 'company' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderCompanyView();
@@ -4453,6 +4455,7 @@ function render() {
 
   animateKPIs();
   bindEvents();
+  if (state.view === 'ai' && window.AI_SENTINEL) window.AI_SENTINEL.wireHubView();
   enhanceWideTables(root);
   if (sameView && savedScrolls.length) {
     const newWraps = root.querySelectorAll('.table-wrap');
@@ -5142,7 +5145,9 @@ document.querySelectorAll('.nav-btn').forEach((b) => {
     try {
       state.view = b.dataset.view;
       state.search = '';
-      if (window.HRMS_V2 && (state.view === 'compliance' || state.view === 'qa' || state.view === 'operations' || state.view === 'reports')) {
+      if (state.view === 'ai' && window.AI_SENTINEL) {
+        await window.AI_SENTINEL.loadHubData();
+      } else if (window.HRMS_V2 && (state.view === 'compliance' || state.view === 'qa' || state.view === 'operations' || state.view === 'reports')) {
         await window.HRMS_V2.loadViewData(state.view);
       }
       render();

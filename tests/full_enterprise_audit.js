@@ -346,8 +346,8 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=43') && html.includes('payroll_math.js?v=43') && html.includes('modules_extra.js?v=43') && html.includes('ai_sentinel_ui.js?v=43') && html.includes('app.js?v=43'));
-    return 'All 5 assets aligned on ?v=43';
+    assert.ok(html.includes('styles.css?v=44') && html.includes('payroll_math.js?v=44') && html.includes('modules_extra.js?v=44') && html.includes('ai_sentinel_ui.js?v=44') && html.includes('app.js?v=44'));
+    return 'All 5 assets aligned on ?v=44';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
@@ -536,7 +536,7 @@ function listJsFiles(dir, out = []) {
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=43') && html.includes('icon-192.png?v=43') && html.includes('manifest.json?v=43') && html.includes('v2.15'));
+    assert.ok(html.includes('favicon.png?v=44') && html.includes('icon-192.png?v=44') && html.includes('manifest.json?v=44') && html.includes('v2.15'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
@@ -913,17 +913,18 @@ function listJsFiles(dir, out = []) {
     return '7/7 isolated core engine unit tests passed';
   });
 
-  await check('testing', 'On-Device AI Sentinel Engine, Self-Learning Brain, Header Notification Center & Non-Blocking Pop-Ups', () => {
+  await check('testing', 'Superpower AI Audit: On-Device AI Intelligence Hub, Self-Learning Brain, Q&A, Zero PII Leak & ESS RBAC', async () => {
     const os = require('node:os');
     const sentinel = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'ai_sentinel_engine'));
+    const sec = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'security'));
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'simplehr-ai-'));
     try {
       const brainFile = path.join(tmpDir, 'brain.json');
       const syntheticStore = {
         meta: { active_company_id: 'cmp-1', schema_version: 3 },
         employees: [
-          { id: 'e1', code: 'E001', name: 'Asha', status: 'active', pf_enabled: true, esi_enabled: false, ptax_enabled: true, bank_account: '1234567890', ifsc: 'SBIN0001234' },
-          { id: 'e2', code: 'E002', name: 'Bikram', status: 'active', pf_enabled: true, esi_enabled: false, ptax_enabled: true, bank_account: '1234567890', ifsc: 'SBIN0001234' }
+          { id: 'e1', code: 'E001', name: 'Asha', status: 'active', pf_enabled: true, esi_enabled: false, ptax_enabled: true, pan: 'ABCDE1234F', bank_account: '987654321012', ifsc: 'SBIN0001234' },
+          { id: 'e2', code: 'E002', name: 'Bikram', status: 'active', pf_enabled: true, esi_enabled: false, ptax_enabled: true, pan: 'ABCDE1234F', bank_account: '987654321012', ifsc: 'SBIN0001234' }
         ],
         payroll_months: {
           '2026-12': {
@@ -936,23 +937,51 @@ function listJsFiles(dir, out = []) {
       };
       const scan1 = sentinel.runSentinelScan(syntheticStore, { activeMonth: '2026-12', recordLearning: true, brainPath: brainFile });
       assert.equal(scan1.ok, true);
-      assert.ok(scan1.counts.error >= 2, 'AI Sentinel must catch negative pay, math drift & duplicate bank');
+      assert.ok(scan1.counts.error >= 3, 'AI Sentinel must catch negative pay, math drift & duplicate PAN/bank');
       assert.ok(scan1.insights.length >= 1, 'AI Sentinel must produce real-time insights');
       assert.ok(scan1.scan_ms < 500, `AI scan should be ultra-fast (<500ms), got ${scan1.scan_ms}ms`);
+
+      const scanDump = JSON.stringify(scan1);
+      assert.ok(!scanDump.includes('ABCDE1234F') && !scanDump.includes('987654321012'), 'AI findings must never expose plaintext PAN or Bank Account');
+
+      const qaAns = sentinel.answerDatabaseQuestion(syntheticStore, 'Show all live errors and anomalies', { activeMonth: '2026-12', brainPath: brainFile });
+      assert.equal(qaAns.ok, true);
+      assert.ok(qaAns.bullets.length >= 1 && !JSON.stringify(qaAns).includes('ABCDE1234F'), 'Q&A must answer accurately without leaking PII');
 
       const firstErr = scan1.findings.find((f) => f.severity === 'error');
       const fb = sentinel.recordSentinelFeedback({ id: firstErr.id, code: firstErr.code, action: 'dismiss' }, brainFile);
       assert.equal(fb.ok, true);
       assert.equal(fb.brain_summary.feedback_count, 1, 'AI brain must learn from user feedback');
-
       const scan2 = sentinel.runSentinelScan(syntheticStore, { activeMonth: '2026-12', recordLearning: false, brainPath: brainFile });
       assert.ok(!scan2.findings.some((f) => f.id === firstErr.id), 'Dismissed finding must stay suppressed');
 
+      const essSess = sec.createSession({ id: 'ess-audit', username: 'ess_audit', display_name: 'ESS', role: 'ess', employee_ref: 'e1' });
+      const essCookie = essSess.cookieHeader.split(';')[0];
+      const essScanRes = await invokeServer({ method: 'GET', path: '/api/ai/sentinel/scan', headers: { cookie: essCookie } });
+      assert.equal(essScanRes.status, 403, 'ESS role must be blocked from company-wide AI Sentinel scan');
+      const essAskRes = await invokeServer({ method: 'POST', path: '/api/ai/sentinel/ask', headers: { cookie: essCookie, 'x-csrf-token': essSess.session.csrfToken }, body: { question: 'payroll' } });
+      assert.equal(essAskRes.status, 403, 'ESS role must be blocked from company-wide AI Q&A');
+      sec.destroyUserSessions('ess_audit');
+
+      const admSess = sec.createSession({ id: 'adm-audit', username: 'adm_audit', display_name: 'Admin', role: 'super_admin' });
+      const admCookie = admSess.cookieHeader.split(';')[0];
+      const noCsrfAsk = await invokeServer({ method: 'POST', path: '/api/ai/sentinel/ask', headers: { cookie: admCookie }, body: { question: 'health' } });
+      assert.equal(noCsrfAsk.status, 403, 'POST /api/ai/sentinel/ask must require CSRF token');
+      const okAsk = await invokeServer({ method: 'POST', path: '/api/ai/sentinel/ask', headers: { cookie: admCookie, 'x-csrf-token': admSess.session.csrfToken }, body: { question: 'Are my database and backups healthy?' } });
+      assert.equal(okAsk.status, 200, 'Authenticated admin AI Q&A must succeed');
+      assert.equal(okAsk.json.ok, true);
+      sec.destroyUserSessions('adm_audit');
+
+      const engSrc = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'lib', 'ai_sentinel_engine.js'), 'utf8');
+      const uiSrc = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'ai_sentinel_ui.js'), 'utf8');
+      const cloudUrlRe = new RegExp('https?://(?!127\\.0\\.0\\.1|localhost)', 'i');
+      assert.ok(!cloudUrlRe.test(engSrc + uiSrc), 'AI Sentinel must have zero external cloud URLs');
+
       const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-      assert.ok(html.includes('id="ai-sentinel-bell-btn"') && html.includes('id="ai-sentinel-popups"'), 'Header bell & non-blocking pop-up container required');
+      assert.ok(html.includes('data-view="ai"') && html.includes('id="ai-sentinel-bell-btn"') && html.includes('id="ai-sentinel-popups"'), 'Dedicated AI Hub nav, header bell & non-blocking pop-ups required');
       const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
-      assert.ok(css.includes('.ai-popup-stack') && css.includes('pointer-events: none'), 'Pop-up stack must be non-blocking');
-      return `Detected ${scan1.counts.error} errors in ${scan1.scan_ms}ms, self-learning feedback & non-blocking UI verified`;
+      assert.ok(css.includes('.ai-popup-stack') && css.includes('pointer-events: none') && css.includes('.ai-hub-kpis'), 'AI Hub & non-blocking pop-up styles required');
+      return `100% Superpower AI Audit PASS (${scan1.counts.error} errors in ${scan1.scan_ms}ms, Q&A ${okAsk.json.latency_ms}ms, ESS 403, CSRF 403, 0 PII leaks, 0 cloud URLs)`;
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

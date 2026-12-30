@@ -707,11 +707,128 @@ function recordSentinelFeedback({ id = '', code = '', action = 'read', reason = 
   return { ok: true, action, id, brain_summary: summarizeBrain(brain) };
 }
 
+// ============================================================================
+// Natural-Language On-Device Database Q&A (Zero Cloud, Zero PII Leakage)
+// ============================================================================
+function answerDatabaseQuestion(rawStore, question = '', { activeMonth = '', brainPath = BRAIN_PATH } = {}) {
+  const t0 = Date.now();
+  const q = String(question || '').trim();
+  if (!q) {
+    return {
+      ok: false,
+      error: 'Please enter a question about your payroll, employees, compliance, or database.'
+    };
+  }
+  const ql = q.toLowerCase();
+  const store = ensureStoreDefaults(rawStore ? JSON.parse(JSON.stringify(rawStore)) : {});
+  const scan = runSentinelScan(store, { activeMonth, recordLearning: false, brainPath });
+  const ym = scan.active_month;
+  const mobj = store.payroll_months?.[ym] || null;
+  const employees = Array.isArray(store.employees) ? store.employees : [];
+  const activeEmps = employees.filter((e) => (e.status || 'active') === 'active');
+  const leftEmps = employees.filter((e) => e.status === 'left');
+  const backups = listBackups();
+  const pg = checkPostgres();
+
+  let title = 'On-Device AI Database Answer';
+  let summary = '';
+  let bullets = [];
+  let target_view = 'ai';
+
+  if (/\b(error|bug|issue|problem|wrong|anomaly|anomalies|alert|fix|drift|risk)\b/.test(ql)) {
+    title = `Live Error & Anomaly Analysis (${ym})`;
+    const errs = scan.findings.filter((f) => f.severity === 'error');
+    const warns = scan.findings.filter((f) => f.severity === 'warning');
+    summary = `Detected ${errs.length} critical error(s) and ${warns.length} warning(s) with System Health Score ${scan.health_score}/100.`;
+    bullets = [...errs, ...warns].slice(0, 6).map((f) => `[${f.severity.toUpperCase()}] ${f.title} — ${f.suggestion}`);
+    if (!bullets.length) bullets = ['Zero active errors or warnings found across your live database.'];
+    target_view = errs.length ? errs[0].target_view : 'ai';
+  } else if (/\b(bank|ifsc|uan|pan|missing|kyc|aadhaar)\b/.test(ql)) {
+    title = 'Bank, IFSC & Statutory KYC Readiness';
+    const missBank = activeEmps.filter((e) => !decryptPII(e.bank_account || '') || !String(e.ifsc || '').trim());
+    const missUan = activeEmps.filter((e) => e.pf_enabled && !decryptPII(e.uan || ''));
+    summary = `Out of ${activeEmps.length} active employees, ${missBank.length} are missing Bank/IFSC and ${missUan.length} PF-covered staff are missing UAN.`;
+    bullets = [
+      ...missBank.slice(0, 5).map((e) => `Missing Bank/IFSC: ${e.name} (${e.code || e.id})`),
+      ...missUan.slice(0, 5).map((e) => `Missing UAN: ${e.name} (${e.code || e.id})`)
+    ];
+    if (!bullets.length) bullets = ['100% of active staff have valid Bank/IFSC and required UAN records.'];
+    target_view = 'employees';
+  } else if (/\b(highest|top|salary|ctc|cost|payroll|net|gross|total|payout|spend)\b/.test(ql)) {
+    title = `Payroll & Cost Breakdown (${ym})`;
+    const recs = mobj?.records || [];
+    const totalGross = recs.reduce((s, r) => s + Number(r.gross_on_attendance || 0), 0);
+    const totalNet = recs.reduce((s, r) => s + Number(r.net_pay || 0), 0);
+    const totalCost = recs.reduce((s, r) => s + Number(r.total_company_cost || 0), 0);
+    const sorted = [...recs].sort((a, b) => Number(b.gross_on_attendance || 0) - Number(a.gross_on_attendance || 0));
+    summary = `For ${ym} (${(mobj?.status || 'draft').toUpperCase()}), Total Gross is ${formatINR(totalGross)}, Net Pay is ${formatINR(totalNet)}, and Total Company Cost is ${formatINR(totalCost)} across ${recs.length} staff.`;
+    bullets = sorted.slice(0, 5).map((r) => {
+      const emp = employees.find((e) => e.id === r.employee_id) || {};
+      return `${emp.name || r.name || r.employee_id} (${emp.branch || r.branch || 'HQ'}): Gross ${formatINR(r.gross_on_attendance)} · Net ${formatINR(r.net_pay)}`;
+    });
+    if (!bullets.length) bullets = [`No payroll records initialized for ${ym} yet.`];
+    target_view = 'payroll';
+  } else if (/\b(pf|epf|esi|esic|ptax|p\.tax|tax|statutory|compliance)\b/.test(ql)) {
+    title = `2026 Indian Statutory Compliance Summary (${ym})`;
+    const recs = mobj?.records || [];
+    const pfEmp = recs.reduce((s, r) => s + Number(r.pf_deduction || 0), 0);
+    const pfCom = recs.reduce((s, r) => s + Number(r.com_pf || 0), 0);
+    const esiEmp = recs.reduce((s, r) => s + Number(r.esi_deduction || 0), 0);
+    const esiCom = recs.reduce((s, r) => s + Number(r.com_esi || 0), 0);
+    const ptax = recs.reduce((s, r) => s + Number(r.ptax_deduction || 0), 0);
+    summary = `In ${ym}: Total EPF is ${formatINR(pfEmp + pfCom)} (Emp ${formatINR(pfEmp)} + Org ${formatINR(pfCom)}), ESIC is ${formatINR(esiEmp + esiCom)}, and WB P.Tax is ${formatINR(ptax)}.`;
+    bullets = [
+      `PF Covered Active Staff: ${activeEmps.filter((e) => e.pf_enabled).length} of ${activeEmps.length}`,
+      `ESIC Covered Active Staff: ${activeEmps.filter((e) => e.esi_enabled).length} of ${activeEmps.length}`,
+      `P.Tax Enabled Active Staff: ${activeEmps.filter((e) => e.ptax_enabled).length} of ${activeEmps.length}`
+    ];
+    target_view = 'compliance';
+  } else if (/\b(backup|database|db|postgres|health|audit|schema|security)\b/.test(ql)) {
+    title = 'Database, Security & Backup Health';
+    const latest = backups[0];
+    summary = `Engine: ${pg.connected ? 'PostgreSQL 16 + Atomic JSON Mirror' : 'Portable Atomic JSON ACID'} · Schema v${store.meta?.schema_version || CURRENT_SCHEMA_VERSION} · System Health ${scan.health_score}/100.`;
+    bullets = [
+      `Total Saved Snapshots: ${backups.length}${latest ? ` (latest: ${latest.filename})` : ' (create one now)'}`,
+      `Total Payroll Months Stored: ${Object.keys(store.payroll_months || {}).length}`,
+      `AI Brain Status: ${scan.brain_summary.intelligence_level} (${scan.brain_summary.patterns_learned} patterns learned, ${scan.brain_summary.accuracy_pct}% precision)`
+    ];
+    target_view = 'qa';
+  } else if (/\b(left|exit|fnf|resign|settlement|attendance|leave|biometric)\b/.test(ql)) {
+    title = 'Workforce, Attendance & Exit Operations';
+    const fnfSet = new Set((store.fnf_settlements || []).map((f) => f.employee_id));
+    const pendingFnf = leftEmps.filter((e) => !fnfSet.has(e.id));
+    summary = `${activeEmps.length} active staff, ${leftEmps.length} exited staff (${pendingFnf.length} pending FnF), ${(store.biometric_devices || []).length} approved biometric device(s), and ${(store.biometric_pending_devices || []).length} quarantined device(s).`;
+    bullets = pendingFnf.slice(0, 5).map((e) => `Pending FnF: ${e.name} (${e.code || e.id}) — Branch: ${e.branch || 'HQ'}`);
+    if (!bullets.length) bullets = ['All exited employees have recorded FnF settlements.'];
+    target_view = 'operations';
+  } else {
+    title = `Live Executive Overview (${ym})`;
+    summary = `Health Score ${scan.health_score}/100 · ${activeEmps.length} active staff · ${scan.counts.error} error(s), ${scan.counts.warning} warning(s) · AI Level: ${scan.brain_summary.intelligence_level}.`;
+    bullets = [
+      ...scan.insights.map((i) => `${i.title}: ${i.message}`),
+      ...scan.findings.slice(0, 3).map((f) => `[${f.severity.toUpperCase()}] ${f.title}`)
+    ];
+    target_view = 'ai';
+  }
+
+  return {
+    ok: true,
+    question: q,
+    title,
+    summary,
+    bullets,
+    target_view,
+    latency_ms: Math.max(1, Date.now() - t0),
+    active_month: ym
+  };
+}
+
 module.exports = {
   BRAIN_PATH,
   loadBrain,
   saveBrain,
   runSentinelScan,
   recordSentinelFeedback,
-  summarizeBrain
+  summarizeBrain,
+  answerDatabaseQuestion
 };

@@ -57,7 +57,7 @@ const {
 } = require('./lib/employee_bulk_engine');
 
 const { detectLocalAiProviders, fixEmployeeRowsWithLocalAi } = require('./lib/local_ai_fixer');
-const { runSentinelScan, recordSentinelFeedback, loadBrain, summarizeBrain } = require('./lib/ai_sentinel_engine');
+const { runSentinelScan, recordSentinelFeedback, loadBrain, summarizeBrain, answerDatabaseQuestion } = require('./lib/ai_sentinel_engine');
 const {
   ensureCompaniesModel, getActiveCompany, getAllCompanyStats, createCompany, updateCompany,
   activateCompany, deleteCompany, addBranch, updateBranch, deleteBranch
@@ -832,9 +832,9 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, status);
     }
 
-    // 10b-2. Lightweight On-Device AI Sentinel — Real-Time Error Scanner, Insights & Self-Learning Brain
+    // 10b-2. Lightweight On-Device AI Sentinel — Real-Time Error Scanner, Insights, Q&A & Self-Learning Brain (RBAC: view_all)
     if (req.method === 'GET' && pathname === '/api/ai/sentinel/scan') {
-      const sess = requireAuth(req, res);
+      const sess = requireAuth(req, res, 'view_all');
       if (!sess) return;
       const store = readRawStore();
       const activeMonth = url.searchParams.get('month') || '';
@@ -844,7 +844,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/api/ai/sentinel/feedback') {
-      const sess = requireAuth(req, res, null, true);
+      const sess = requireAuth(req, res, 'view_all', true);
       if (!sess) return;
       const body = await readBody(req);
       const fb = recordSentinelFeedback({
@@ -858,10 +858,18 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/api/ai/sentinel/brain') {
-      const sess = requireAuth(req, res);
+      const sess = requireAuth(req, res, 'view_all');
       if (!sess) return;
       const brain = loadBrain();
       return sendJson(res, 200, { ok: true, brain_summary: summarizeBrain(brain), rule_stats: brain.rule_stats });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/ai/sentinel/ask') {
+      const sess = requireAuth(req, res, 'view_all', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const ans = answerDatabaseQuestion(readRawStore(), body.question || '', { activeMonth: body.month || '' });
+      return sendJson(res, ans.ok ? 200 : 400, ans);
     }
 
     // 10c. Secure Biometric Device Registry, LAN Auto-Discovery, Pending Quarantine & Live On-Time Board
