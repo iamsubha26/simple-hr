@@ -264,6 +264,19 @@
     const lanIp = net.primary_ip || '127.0.0.1';
     const recent = bhState.recentPunches || [];
 
+    const formatProtocolBadge = (d) => {
+      const p = String(d.protocol || '').toLowerCase();
+      const m = `${d.model || ''} ${d.firmware || ''}`.toLowerCase();
+      if (p === 'sbxpc_sfb4k' || (Number(d.port) === 5005 && /(s-?fb4k|s-?fb3k|m61|sbxpc|smack|realand)/.test(m))) {
+        return '<span class="badge badge-info">SBXPC · Live 5005 + USB/Win Bridge</span>';
+      }
+      if (p === 'fk_tcp_pull') return '<span class="badge badge-info">FKAttend TCP 5005</span>';
+      if (p === 'ebkn_ws') return '<span class="badge badge-info">EBKN WebSocket 8089</span>';
+      if (p === 'ebkn_logclient') return '<span class="badge badge-info">EBKN LogClient 5005</span>';
+      if (p === 'zkteco_adms') return '<span class="badge badge-info">ZKTeco ADMS</span>';
+      return '<span class="badge badge-info">FkWeb HTTP 8080</span>';
+    };
+
     const devRows = devs.length
       ? devs.map((d) => {
           const online = d.last_ping_ok === true;
@@ -274,7 +287,7 @@
             <tr>
               <td>
                 <strong>${esc(d.name)}</strong>
-                <div class="muted small">${esc(d.model || 'Biometric Terminal')} · ${esc(d.branch || 'HQ')}</div>
+                <div class="muted small">${esc(d.model || 'Biometric Terminal')} · ${esc(d.branch || 'HQ')} ${formatProtocolBadge(d)}</div>
               </td>
               <td><code>${esc(d.serial_number || d.id)}</code></td>
               <td><code>${esc(d.ip || 'Push Only')}${d.port ? `:${esc(d.port)}` : ''}</code></td>
@@ -358,7 +371,7 @@
           <button type="button" class="btn btn-primary" id="bh-btn-add-device">+ Register Device</button>
           <button type="button" class="btn" id="bh-btn-scan-lan">Scan LAN</button>
           <button type="button" class="btn" id="bh-btn-pin-mapper">Employee PIN Mapper${unmapped.length ? ` (${unmapped.length} Unmapped)` : ''}</button>
-          <label class="btn" style="cursor:pointer;margin:0;">⬆ Import Excel<input type="file" id="bh-import-excel-file" accept=".xlsx,.csv,.tsv,.txt" style="display:none" /></label>
+          <label class="btn" style="cursor:pointer;margin:0;">⬆ Import USB / ONtime File<input type="file" id="bh-import-excel-file" accept=".txt,.dat,.log,.xlsx,.xls,.csv,.tsv" style="display:none" /></label>
           <button type="button" class="btn ${bhState.showSetupDrawer ? 'btn-primary' : ''}" id="bh-toggle-setup">⚙ Device Settings &amp; Traffic${(bhState.trafficLog || []).length ? ` (${bhState.trafficLog.length})` : ''}</button>
         </div>
         <div class="bio-hub-toolbar-right">
@@ -415,9 +428,14 @@
             <label>From (Optional)<input type="date" id="bh-ps-from" value="${esc(bhState.pullFrom)}" /></label>
             <label>To (Optional)<input type="date" id="bh-ps-to" value="${esc(bhState.pullTo)}" /></label>
           ` : ''}
-          <div style="display:flex;align-items:flex-end;">
-            <button type="button" class="btn btn-primary" id="bh-ps-run" style="width:100%;">⬇ Pull Saved Data Now</button>
+          <div style="display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary" id="bh-ps-run">⬇ Pull Saved Data Now</button>
+            <label class="btn" style="cursor:pointer;margin:0;">⬆ Import USB / ONtime File<input type="file" id="bh-ps-import-file" accept=".txt,.dat,.log,.xlsx,.xls,.csv,.tsv" style="display:none" /></label>
+            <button type="button" class="btn" id="bh-ps-win-bridge" title="Download pre-configured Windows 11 SBXPCDLL LAN Pull Bridge">🪟 Windows SBXPC LAN Bridge</button>
           </div>
+        </div>
+        <div class="muted small" style="margin-top:8px;">
+          <strong>Secureye S-FB4K / M61 Historical Data:</strong> Live punches auto-sync over LAN port 5005. For old/historical punches already saved on the machine, either upload USB U-Disk <code>GLOG_*.txt</code> / ONtime Excel above (works on macOS, Windows &amp; Linux) or run the <strong>Windows SBXPC LAN Bridge</strong> on a Windows PC on the branch LAN.
         </div>
       </div>
 
@@ -1104,9 +1122,11 @@
         </label>
         <label>Protocol
           <select name="protocol">
-            <option value="ebkn_fkweb" ${(dev?.protocol || 'ebkn_fkweb') === 'ebkn_fkweb' ? 'selected' : ''}>Secureye / EBKN FkWeb HTTP</option>
-            <option value="ebkn_ws" ${dev?.protocol === 'ebkn_ws' ? 'selected' : ''}>EBKN F500 WebSocket</option>
-            <option value="ebkn_logclient" ${dev?.protocol === 'ebkn_logclient' ? 'selected' : ''}>EBKN TCP LogClient</option>
+            <option value="sbxpc_sfb4k" ${dev?.protocol === 'sbxpc_sfb4k' ? 'selected' : ''}>Secureye S-FB4K / M61 (SBXPC + LogClient 5005)</option>
+            <option value="ebkn_fkweb" ${(dev?.protocol || 'ebkn_fkweb') === 'ebkn_fkweb' ? 'selected' : ''}>Secureye / EBKN FkWeb HTTP (Port 8080)</option>
+            <option value="fk_tcp_pull" ${dev?.protocol === 'fk_tcp_pull' ? 'selected' : ''}>Secureye FKAttend / Witeasy TCP Pull (Port 5005)</option>
+            <option value="ebkn_ws" ${dev?.protocol === 'ebkn_ws' ? 'selected' : ''}>EBKN F500 WebSocket (Port 8089)</option>
+            <option value="ebkn_logclient" ${dev?.protocol === 'ebkn_logclient' ? 'selected' : ''}>EBKN TCP LogClient (Port 5005)</option>
             <option value="zkteco_adms" ${dev?.protocol === 'zkteco_adms' ? 'selected' : ''}>ZKTeco / eSSL ADMS</option>
           </select>
         </label>
@@ -1277,29 +1297,74 @@
       window.render();
     });
     document.getElementById('bh-dl-sample-xlsx')?.addEventListener('click', () => {
-      window.location.href = '/api/biometric/sample-excel';
+      window.location.href = `/api/biometric/sample-xlsx?month=${encodeURIComponent(getActiveMonth())}`;
     });
-    document.getElementById('bh-import-excel-file')?.addEventListener('change', (e) => {
-      const file = e.target.files && e.target.files[0];
+
+    const handleHistoryFileImport = (file, usePullStudioFilters = false) => {
       if (!file) return;
       const reader = new FileReader();
       reader.onload = async () => {
         const b64 = String(reader.result || '').split(',')[1] || '';
         if (!b64) return showToast('Unable to read selected biometric file.', 'err');
         showToast(`Importing ${file.name}...`);
-        const res = await apiJson('/api/biometric/import-excel', {
+        const mode = usePullStudioFilters ? (document.getElementById('bh-ps-mode')?.value || bhState.pullMode || 'all') : 'all';
+        const devId = document.getElementById('bh-ps-dev')?.value || bhState.pullDeviceId || 'ALL';
+        const fromDate = usePullStudioFilters ? (document.getElementById('bh-ps-from')?.value || '') : '';
+        const toDate = usePullStudioFilters ? (document.getElementById('bh-ps-to')?.value || '') : '';
+        const monthVal = usePullStudioFilters ? (document.getElementById('bh-ps-month')?.value || getActiveMonth()) : '';
+        const dateVal = usePullStudioFilters ? (document.getElementById('bh-ps-date')?.value || '') : '';
+        const empId = usePullStudioFilters && mode === 'individual' ? (document.getElementById('bh-ps-emp')?.value || '') : '';
+        const pinVal = usePullStudioFilters && mode === 'individual' ? (document.getElementById('bh-ps-pin')?.value || '').trim() : '';
+        const res = await apiJson('/api/biometric/import-history', {
           method: 'POST',
-          body: JSON.stringify({ file_name: file.name, file_base64: b64, month: getActiveMonth() })
+          body: JSON.stringify({
+            filename: file.name,
+            file_base64: b64,
+            device_id: devId,
+            mode,
+            date: dateVal,
+            month: monthVal,
+            from_date: fromDate,
+            to_date: toDate,
+            employee_id: empId,
+            pin: pinVal
+          })
         });
-        if (!res.ok) return showToast(res.data.error || 'Biometric Excel import failed', 'err');
+        if (!res.ok) return showToast(res.data.error || 'Biometric history import failed', 'err');
         showToast(res.data.message || `Imported ${res.data.imported || 0} punch(es) from ${file.name}.`);
-        bhState.tab = 'punches';
-        bhState.punchView = 'inout';
+        if (usePullStudioFilters && mode === 'individual') {
+          bhState.indEmployeeId = empId;
+          bhState.indPinQuery = empId ? '' : pinVal;
+          bhState.indMode = fromDate || toDate ? 'datewise' : 'all';
+          bhState.tab = 'individual';
+        } else {
+          bhState.summaryMode = usePullStudioFilters ? mode : 'all';
+          if (mode === 'daywise' && dateVal) bhState.summaryDate = dateVal;
+          if (mode === 'datewise') { bhState.summaryFrom = fromDate; bhState.summaryTo = toDate; }
+          if (mode === 'monthwise' && monthVal) bhState.month = monthVal;
+          bhState.punchView = 'inout';
+          bhState.tab = 'punches';
+        }
         await loadData(true);
         window.render();
       };
       reader.readAsDataURL(file);
+    };
+
+    document.getElementById('bh-import-excel-file')?.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      handleHistoryFileImport(file, false);
       e.target.value = '';
+    });
+    document.getElementById('bh-ps-import-file')?.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      handleHistoryFileImport(file, true);
+      e.target.value = '';
+    });
+    document.getElementById('bh-ps-win-bridge')?.addEventListener('click', () => {
+      const devId = document.getElementById('bh-ps-dev')?.value || bhState.pullDeviceId || 'ALL';
+      window.location.href = `/api/biometric/windows-bridge?device_id=${encodeURIComponent(devId)}`;
+      showToast('Downloading pre-configured Windows 11 SBXPCDLL LAN Pull Bridge...');
     });
     document.getElementById('bh-ps-dev')?.addEventListener('change', (e) => {
       bhState.pullDeviceId = e.target.value || 'ALL';

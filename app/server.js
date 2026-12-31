@@ -39,7 +39,7 @@ const {
 
 const {
   createBiometricDevice, updateBiometricDevice, rotateDeviceToken, updateEmployeePinMap, getUnmappedLivePins,
-  verifyDeviceAuth, ingestLivePunch, getLiveAttendanceBoard, parseBiometricExcelAuto, generateSampleBiometricXlsx,
+  verifyDeviceAuth, ingestLivePunch, getLiveAttendanceBoard, parseBiometricExcelAuto, parseAndIngestBiometricHistoryFile, generateSampleBiometricXlsx,
   listManagedPunches, addManualPunch, editManagedPunch, deleteManagedPunch,
   saveDailyCellRemark, getDailyRemarksGrid, buildAttendanceSyncPreview, syncBiometricToAttendance,
   runBiometricAiAudit, exportBiometricPunches,
@@ -1517,6 +1517,85 @@ const server = http.createServer(async (req, res) => {
         result.applied_employees = applied;
       }
       return sendJson(res, 200, result);
+    }
+
+    // 10f-1. 1-Click Historical Biometric Importer (S-FB4K USB GLOG_*.txt / .dat & ONtime Excel/CSV -> live_punches)
+    if (req.method === 'POST' && pathname === '/api/biometric/import-history') {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = readRawStore();
+      const filename = String(body.filename || body.file_name || 'GLOG_001.txt').trim();
+      const buf = body.file_base64
+        ? Buffer.from(String(body.file_base64), 'base64')
+        : Buffer.from(String(body.raw_text || ''), 'utf8');
+      const result = parseAndIngestBiometricHistoryFile(store, {
+        buffer: buf,
+        filename,
+        device_id: String(body.device_id || ''),
+        branch: String(body.branch || ''),
+        mode: String(body.mode || 'all'),
+        date: String(body.date || ''),
+        month: String(body.month || ''),
+        from_date: String(body.from_date || ''),
+        to_date: String(body.to_date || ''),
+        employee_id: String(body.employee_id || ''),
+        pin: String(body.pin || '')
+      });
+      if (!result.ok) return sendJson(res, 400, result);
+      if (result.imported > 0) {
+        saveStoreACID(store, sess.user.username, sess.user.role, {
+          bypassLockCheck: true,
+          auditAction: 'biometric_history_imported',
+          auditReason: `Imported ${result.imported} historical punch(es) from ${filename} (${result.detected_format}, branch=${result.branch})`
+        });
+      }
+      return sendJson(res, 200, {
+        ...result,
+        live_board: getLiveAttendanceBoard(store),
+        recent_punches: (store.biometric_live_punches || []).slice(0, 30),
+        unmapped_pins: getUnmappedLivePins(store)
+      });
+    }
+
+    // 10f-1b. Pre-Configured Windows 11 Native SBXPCDLL LAN Pull Bridge Download (No secrets embedded)
+    if (req.method === 'GET' && pathname === '/api/biometric/windows-bridge') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const scriptPath = path.join(PAYROLL_ROOT, 'scripts', 'sbxpc_bridge.ps1');
+      if (!fs.existsSync(scriptPath)) {
+        return sendJson(res, 404, { ok: false, error: 'Windows SBXPC bridge script not found on disk' });
+      }
+      const store = readRawStore();
+      const reqDevId = String(url.searchParams.get('device_id') || '').trim();
+      const devs = store.biometric_devices || [];
+      const dev = (reqDevId && reqDevId !== 'ALL')
+        ? devs.find((d) => d.id === reqDevId || d.serial_number === reqDevId)
+        : (devs.find((d) => d.active !== false) || devs[0] || null);
+      const netInfo = getLocalNetworkInfo();
+      const serverHost = String(netInfo.primary_ip || '127.0.0.1').replace(/[^0-9A-Za-z._-]/g, '') || '127.0.0.1';
+      const serverPort = Number(process.env.HRMS_EBKN_HTTP_PORT || 8080);
+      const devIp = String(dev?.ip || '192.168.29.224').replace(/[^0-9A-Za-z._-]/g, '') || '192.168.29.224';
+      const devPort = Number(dev?.port || 5005) || 5005;
+      const devSn = String(dev?.serial_number || dev?.id || '102022030000365').replace(/[^0-9A-Za-z_-]/g, '');
+
+      let scriptText = fs.readFileSync(scriptPath, 'utf8');
+      scriptText = scriptText
+        .replace(/\[string\]\$DeviceIp\s*=\s*"[^"]*"/, `[string]$DeviceIp = "${devIp}"`)
+        .replace(/\[int\]\$DevicePort\s*=\s*\d+/, `[int]$DevicePort = ${devPort}`)
+        .replace(/\[string\]\$DeviceSn\s*=\s*"[^"]*"/, `[string]$DeviceSn = "${devSn}"`)
+        .replace(/\[string\]\$ServerHost\s*=\s*"[^"]*"/, `[string]$ServerHost = "${serverHost}"`)
+        .replace(/\[int\]\$ServerPort\s*=\s*\d+/, `[int]$ServerPort = ${serverPort}`);
+
+      const outBuf = Buffer.from(scriptText, 'utf8');
+      const safeSn = devSn || 'Device';
+      res.writeHead(200, applySecurityHeaders({
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Disposition': `attachment; filename="SimpleHR_SBXPC_LAN_Pull_${safeSn}.ps1"`,
+        'Content-Length': outBuf.length,
+        'Cache-Control': 'no-store'
+      }));
+      return res.end(outBuf);
     }
 
     // 10f-2. Dedicated Biometric Management Hub APIs: Punch CRUD, Daily Cell Remarks, Export, AI Audit & Attendance Sync

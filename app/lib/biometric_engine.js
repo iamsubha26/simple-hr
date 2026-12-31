@@ -1881,6 +1881,253 @@ function exportFirstInLastOutReport(store, opts = {}) {
   };
 }
 
+function normalizeImportedPin(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  if (/^\d+$/.test(s)) {
+    const stripped = s.replace(/^0+/, '');
+    return stripped || '0';
+  }
+  return s;
+}
+
+function normalizeImportedDateTime(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const ymd = s.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([AP]M))?/i);
+  if (ymd) {
+    const yr = ymd[1];
+    const mo = String(ymd[2]).padStart(2, '0');
+    const dy = String(ymd[3]).padStart(2, '0');
+    let hr = Number(ymd[4]);
+    const mi = String(ymd[5]).padStart(2, '0');
+    const sc = String(ymd[6] || '00').padStart(2, '0');
+    const ap = (ymd[7] || '').toUpperCase();
+    if (ap === 'PM' && hr < 12) hr += 12;
+    if (ap === 'AM' && hr === 12) hr = 0;
+    return `${yr}-${mo}-${dy} ${String(hr).padStart(2, '0')}:${mi}:${sc}`;
+  }
+  const dmy = s.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{4})[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([AP]M))?/i);
+  if (dmy) {
+    const dy = String(dmy[1]).padStart(2, '0');
+    const mo = String(dmy[2]).padStart(2, '0');
+    const yr = dmy[3];
+    let hr = Number(dmy[4]);
+    const mi = String(dmy[5]).padStart(2, '0');
+    const sc = String(dmy[6] || '00').padStart(2, '0');
+    const ap = (dmy[7] || '').toUpperCase();
+    if (ap === 'PM' && hr < 12) hr += 12;
+    if (ap === 'AM' && hr === 12) hr = 0;
+    return `${yr}-${mo}-${dy} ${String(hr).padStart(2, '0')}:${mi}:${sc}`;
+  }
+  return '';
+}
+
+// Parses Secureye S-FB4K / Realand / SmackBio USB U-Disk GLOG_*.txt / AGL_*.txt and ZKTeco attlog.dat
+function parseSfb4kUsbGlogText(rawText) {
+  const text = String(rawText || '').replace(/^\uFEFF/, '');
+  if (!text.trim()) return { format: 'usb_glog', punches: [] };
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return { format: 'usb_glog', punches: [] };
+
+  let enNoCol = -1;
+  let ioCol = -1;
+  let modeCol = -1;
+  let dtCol = -1;
+  let startIdx = 0;
+  let detectedFormat = 'usb_glog';
+
+  for (let i = 0; i < Math.min(5, lines.length); i += 1) {
+    const cols = lines[i].split(/\t+|\s{2,}/).map((c) => c.trim().toLowerCase());
+    const idxEn = cols.findIndex((c) => /^(enno|enroll.?no|enroll.?id|user.?id|pin|emp.?code|card.?no|id)$/.test(c));
+    const idxDt = cols.findIndex((c) => /^(datetime|date.?time|time|log.?time|punch.?time)$/.test(c));
+    if (idxEn >= 0 && idxDt >= 0) {
+      enNoCol = idxEn;
+      dtCol = idxDt;
+      ioCol = cols.findIndex((c) => /^(in\/out|in.?out|status|state)$/.test(c));
+      modeCol = cols.findIndex((c) => /^(mode|verify.?mode|verif)$/.test(c));
+      startIdx = i + 1;
+      detectedFormat = 'sfb4k_usb_glog';
+      break;
+    }
+  }
+
+  const punches = [];
+  for (let i = startIdx; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^(no|tmno|enno|enroll|user|emp|pin|---)/i.test(line)) continue;
+    const cols = line.includes('\t') ? line.split('\t').map((c) => c.trim()) : line.split(/\s+/);
+
+    if (enNoCol >= 0 && dtCol >= 0 && cols.length > Math.max(enNoCol, dtCol)) {
+      const pin = normalizeImportedPin(cols[enNoCol]);
+      const dtRaw = cols.slice(dtCol).join(' ');
+      const ts = normalizeImportedDateTime(dtRaw);
+      if (pin && ts) {
+        const ioRaw = ioCol >= 0 ? String(cols[ioCol] || '').toLowerCase() : '';
+        const ioMode = /out|off|1/.test(ioRaw) ? 1 : 0;
+        const vMode = modeCol >= 0 ? String(cols[modeCol] || 'usb_glog').trim() : 'usb_glog';
+        punches.push({ pin, timestamp: ts, in_out_mode: ioMode, verify_mode: vMode || 'usb_glog' });
+      }
+      continue;
+    }
+
+    const tsMatch = line.match(/(\d{4}[-/]\d{1,2}[-/]\d{1,2}[ T]+\d{1,2}:\d{2}(?::\d{2})?|\d{1,2}[-/]\d{1,2}[-/]\d{4}[ T]+\d{1,2}:\d{2}(?::\d{2})?)/);
+    if (!tsMatch) continue;
+    const ts = normalizeImportedDateTime(tsMatch[1]);
+    if (!ts) continue;
+
+    const prefix = line.slice(0, tsMatch.index).trim();
+    const pCols = prefix ? prefix.split(/[\t,]+|\s+/).filter(Boolean) : [];
+    let pinRaw = '';
+    if (pCols.length >= 3 && /^\d+$/.test(pCols[0]) && /^\d+$/.test(pCols[1])) {
+      pinRaw = pCols[2];
+      detectedFormat = 'sfb4k_usb_glog';
+    } else if (pCols.length >= 1) {
+      pinRaw = pCols[0];
+      detectedFormat = 'attlog_dat';
+    }
+    const pin = normalizeImportedPin(pinRaw);
+    if (pin) {
+      punches.push({ pin, timestamp: ts, in_out_mode: 0, verify_mode: detectedFormat });
+    }
+  }
+
+  return { format: detectedFormat, punches };
+}
+
+// Unified 1-Click Historical Importer for S-FB4K USB U-Disk (GLOG_*.txt / .dat) & ONtime Excel/CSV Exports
+function parseAndIngestBiometricHistoryFile(
+  store,
+  { buffer, filename = 'GLOG_001.txt', device_id = '', branch = '', mode = 'all', date = '', month = '', from_date = '', to_date = '', employee_id = '', pin = '' } = {}
+) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    return { ok: false, error: 'Uploaded biometric file is empty.' };
+  }
+  const devices = Array.isArray(store.biometric_devices) ? store.biometric_devices : [];
+  const dev = device_id && device_id !== 'ALL'
+    ? devices.find((d) => d.id === device_id || d.serial_number === device_id) || null
+    : (devices.find((d) => d.active !== false) || devices[0] || null);
+  const targetBranch = String(branch || dev?.branch || '').trim();
+  const effectiveDev = dev || (targetBranch ? { id: 'USB-IMPORT', name: 'USB / ONtime Import', branch: targetBranch } : { id: 'USB-IMPORT', name: 'USB / ONtime Import', branch: '' });
+
+  const ext = String(filename || '').toLowerCase().split('.').pop();
+  let extracted = [];
+  let detectedFormat = 'unknown';
+
+  if (['txt', 'dat', 'log'].includes(ext)) {
+    const usbRes = parseSfb4kUsbGlogText(buffer.toString('utf8'));
+    if (usbRes.punches.length > 0) {
+      extracted = usbRes.punches;
+      detectedFormat = usbRes.format;
+    }
+  }
+
+  if (extracted.length === 0) {
+    const autoRes = parseBiometricExcelAuto({ buffer, filename, store, targetMonth: month || '' });
+    if (autoRes.ok && Array.isArray(autoRes.daily_summary) && autoRes.daily_summary.length > 0) {
+      detectedFormat = `excel_${autoRes.detected_layout || 'auto'}`;
+      for (const d of autoRes.daily_summary) {
+        const pPin = normalizeImportedPin(d.code || '');
+        if (!pPin || !d.date) continue;
+        if (d.in_time && d.in_time !== '—') {
+          extracted.push({ pin: pPin, timestamp: `${d.date} ${d.in_time}:00`, in_out_mode: 0, verify_mode: 'ontime_import' });
+        }
+        if (d.out_time && d.out_time !== '—' && d.out_time !== d.in_time) {
+          extracted.push({ pin: pPin, timestamp: `${d.date} ${d.out_time}:00`, in_out_mode: 1, verify_mode: 'ontime_import' });
+        }
+      }
+    } else if (!['xlsx', 'xls'].includes(ext)) {
+      const usbFallback = parseSfb4kUsbGlogText(buffer.toString('utf8'));
+      if (usbFallback.punches.length > 0) {
+        extracted = usbFallback.punches;
+        detectedFormat = usbFallback.format;
+      }
+    }
+  }
+
+  if (extracted.length === 0) {
+    return {
+      ok: false,
+      error: `No readable biometric punches found in "${filename}". Supported formats: Secureye S-FB4K USB U-Disk (GLOG_*.txt / AGL_*.txt), ZKTeco attlog.dat, and ONtime Excel/CSV exports.`
+    };
+  }
+
+  const pullMode = String(mode || 'all').toLowerCase();
+  const targetEmp = employee_id ? (store.employees || []).find((e) => e.id === employee_id) : null;
+  const targetPin = targetEmp
+    ? normalizeImportedPin(targetEmp.biometric_pin || targetEmp.code || '').toUpperCase()
+    : normalizeImportedPin(pin || '').toUpperCase();
+
+  const existingKeys = new Set(
+    (store.biometric_live_punches || []).map((p) => `${String(p.branch || '').toLowerCase()}|${normalizeImportedPin(p.pin)}|${p.date}|${String(p.time || '').slice(0, 5)}`)
+  );
+
+  let imported = 0;
+  let duplicatesSkipped = 0;
+  let filteredOut = 0;
+  let matchedCount = 0;
+  let unmappedCount = 0;
+
+  for (const p of extracted) {
+    const cleanPin = normalizeImportedPin(p.pin);
+    if (!cleanPin || !p.timestamp) continue;
+    const pDate = String(p.timestamp).slice(0, 10);
+    const pTime = String(p.timestamp).slice(11, 16);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(pDate)) continue;
+
+    if (pullMode === 'daywise' && date && pDate !== date) { filteredOut += 1; continue; }
+    if (pullMode === 'monthwise' && month && !pDate.startsWith(month)) { filteredOut += 1; continue; }
+    if (pullMode === 'datewise') {
+      if (from_date && pDate < from_date) { filteredOut += 1; continue; }
+      if (to_date && pDate > to_date) { filteredOut += 1; continue; }
+    }
+    if ((pullMode === 'individual' || targetPin) && targetPin) {
+      if (cleanPin.toUpperCase() !== targetPin) { filteredOut += 1; continue; }
+      if (from_date && pDate < from_date) { filteredOut += 1; continue; }
+      if (to_date && pDate > to_date) { filteredOut += 1; continue; }
+    }
+
+    const dk = `${String(effectiveDev.branch || '').toLowerCase()}|${cleanPin}|${pDate}|${pTime}`;
+    if (existingKeys.has(dk)) {
+      duplicatesSkipped += 1;
+      continue;
+    }
+    existingKeys.add(dk);
+
+    const ing = ingestLivePunch(store, {
+      device: effectiveDev,
+      pin: cleanPin,
+      timestamp: p.timestamp,
+      verify_mode: p.verify_mode || detectedFormat,
+      in_out_mode: p.in_out_mode || 0
+    });
+    if (ing.debounced) {
+      duplicatesSkipped += 1;
+    } else {
+      imported += 1;
+      if (ing.punch?.employee_id) matchedCount += 1;
+      else unmappedCount += 1;
+    }
+  }
+
+  return {
+    ok: true,
+    filename,
+    detected_format: detectedFormat,
+    device_id: effectiveDev.id,
+    branch: effectiveDev.branch || 'ALL',
+    total_parsed: extracted.length,
+    imported,
+    matched_punches: matchedCount,
+    unmapped_punches: unmappedCount,
+    duplicates_skipped: duplicatesSkipped,
+    filtered_out: filteredOut,
+    message: imported > 0
+      ? `Imported ${imported} punch(es) from ${filename} (${detectedFormat})${duplicatesSkipped ? `, ${duplicatesSkipped} duplicate(s) skipped` : ''}${unmappedCount ? `, ${unmappedCount} unmapped PIN(s)` : ''}.`
+      : `Parsed ${extracted.length} record(s) from ${filename}: 0 new punches (${duplicatesSkipped} already synced${filteredOut ? `, ${filteredOut} outside active filter` : ''}).`
+  };
+}
+
 module.exports = {
   getEmployeeShiftRule,
   classifyPunctuality,
@@ -1894,6 +2141,8 @@ module.exports = {
   ingestLivePunch,
   getLiveAttendanceBoard,
   parseBiometricExcelAuto,
+  parseSfb4kUsbGlogText,
+  parseAndIngestBiometricHistoryFile,
   generateSampleBiometricXlsx,
   listManagedPunches,
   addManualPunch,

@@ -713,4 +713,70 @@ test('FkWeb GET_LOG_DATA send_cmd_result BIN_1 binary array decoding & date-rang
   assert.equal(parsed.punches[1].in_out_mode, 1);
 });
 
+// 20. S-FB4K USB U-Disk GLOG_*.txt / attlog.dat Importer, Branch-Isolated Deduplication & SBXPC Fast-Path
+test('S-FB4K USB GLOG_*.txt / attlog.dat parser, branch-isolated history importer & SBXPC diagnostics', () => {
+  // 1. Headered Secureye S-FB4K / Realand USB GLOG_001.txt
+  const usbGlog = [
+    'No\tTMNo\tEnNo\tName\tGMNo\tMode\tIn/Out\tAntipass\tProxyWork\tDateTime',
+    '1\t1\t00000015\tSubhabrata\t1\tFP\tIn\t0\t0\t2026/12/28 09:32:10',
+    '2\t1\t00000015\tSubhabrata\t1\tFP\tOut\t0\t0\t2026/12/28 18:25:44',
+    '3\t1\t00000099\tUnknown\t1\tFace\tIn\t0\t0\t2026/12/29 09:40:00'
+  ].join('\n');
+  const parsedUsb = bio.parseSfb4kUsbGlogText(usbGlog);
+  assert.equal(parsedUsb.format, 'sfb4k_usb_glog');
+  assert.equal(parsedUsb.punches.length, 3);
+  assert.equal(parsedUsb.punches[0].pin, '15');
+  assert.equal(parsedUsb.punches[0].timestamp, '2026-12-28 09:32:10');
+  assert.equal(parsedUsb.punches[1].in_out_mode, 1);
+
+  // 2. Headerless ZKTeco attlog.dat
+  const attlog = '15\t2026-12-30 09:15:00\t0\t1\t0\t0\n15\t2026-12-30 18:00:00\t1\t1\t0\t0\n';
+  const parsedDat = bio.parseSfb4kUsbGlogText(attlog);
+  assert.equal(parsedDat.punches.length, 2);
+  assert.equal(parsedDat.punches[0].pin, '15');
+
+  // 3. Branch-isolated ingestion + deduplication + datewise filter
+  const store = {
+    employees: [
+      { id: 'emp-t15', code: 'TML-015', name: 'Tamluk Staff', branch: 'Tamluk', department: 'Sales', status: 'active', biometric_pin: '15' },
+      { id: 'emp-c15', code: 'CNT-015', name: 'Contai Staff', branch: 'Contai', department: 'Service', status: 'active', biometric_pin: '15' }
+    ],
+    biometric_devices: [
+      { id: 'BIO-TAM-224', name: 'Secureye 224', branch: 'Tamluk', protocol: 'sbxpc_sfb4k', model: 'S-FB4K', serial_number: '102022030000365', ip: '192.168.29.224', port: 5005, active: true }
+    ],
+    biometric_live_punches: [],
+    policies: { branches: [{ name: 'Tamluk', sales_time: '09:45' }] }
+  };
+
+  const ing1 = bio.parseAndIngestBiometricHistoryFile(store, {
+    buffer: Buffer.from(usbGlog, 'utf8'),
+    filename: 'GLOG_001.txt',
+    device_id: 'BIO-TAM-224',
+    mode: 'datewise',
+    from_date: '2026-12-28',
+    to_date: '2026-12-28'
+  });
+  assert.equal(ing1.ok, true);
+  assert.equal(ing1.imported, 2);
+  assert.equal(ing1.matched_punches, 2);
+  assert.equal(ing1.filtered_out, 1);
+  assert.equal(store.biometric_live_punches.every((p) => p.employee_id === 'emp-t15'), true);
+
+  // Re-importing same file skips duplicates
+  const ing2 = bio.parseAndIngestBiometricHistoryFile(store, {
+    buffer: Buffer.from(usbGlog, 'utf8'),
+    filename: 'GLOG_001.txt',
+    device_id: 'BIO-TAM-224',
+    mode: 'all'
+  });
+  assert.equal(ing2.ok, true);
+  assert.equal(ing2.imported, 1);
+  assert.equal(ing2.duplicates_skipped, 2);
+  assert.equal(ing2.unmapped_punches, 1);
+
+  // Verify Windows bridge scripts exist on disk
+  assert.equal(fs.existsSync(path.join(PAYROLL_ROOT, 'scripts', 'sbxpc_bridge.ps1')), true);
+  assert.equal(fs.existsSync(path.join(PAYROLL_ROOT, 'scripts', 'Run_SBXPC_LAN_Pull.bat')), true);
+});
+
 console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);

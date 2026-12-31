@@ -1245,7 +1245,9 @@ async function pullPunchesFromDevice(device, { timeoutMs = 10000, beginTime = ''
   const sn = String(device?.serial_number || device?.id || '').trim();
   const ip = String(device?.ip || '').trim();
   const port = Number(device?.port || 5005);
-  const proto = String(device?.protocol || 'ebkn_fkweb');
+  const proto = String(device?.protocol || 'ebkn_fkweb').toLowerCase();
+  const modelUpper = `${device?.model || ''} ${device?.firmware || ''}`.toUpperCase();
+  const isSbxpcFamily = proto === 'sbxpc_sfb4k' || (proto !== 'fk_tcp_pull' && port === 5005 && /(S-?FB[34]K|S-?B7C|S-?B10C|M61|BIOFACE|SBXPC)/.test(modelUpper));
   const cmdParams = {
     begin_time: String(beginTime || '').trim(),
     end_time: String(endTime || '').trim()
@@ -1268,6 +1270,42 @@ async function pullPunchesFromDevice(device, { timeoutMs = 10000, beginTime = ''
     }
   }
 
+  // 1b. Fast-path for Secureye S-FB4K / M61 (SBXPC family) on TCP 5005:
+  //     Do NOT waste 25s sending incompatible FKAttend (0x55 0xaa) packets.
+  //     Verify TCP 5005 reachability quickly, queue FkWeb GET_LOG_DATA in case Cloud Server is later enabled,
+  //     and return clear actionable guidance (USB/ONtime Import or Windows SBXPCDLL LAN Bridge).
+  if (isSbxpcFamily && ip && port === 5005) {
+    const reachable = await new Promise((resolve) => {
+      const sock = new net.Socket();
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        try { sock.destroy(); } catch (err) { console.warn('[SBXPC] probe close:', err.message); }
+        resolve(ok);
+      };
+      sock.setTimeout(1500);
+      sock.once('connect', () => finish(true));
+      sock.once('timeout', () => finish(false));
+      sock.once('error', () => finish(false));
+      sock.connect(port, ip);
+    });
+    if (sn) queueDeviceCommand(sn, 'GetAllGLog', cmdParams);
+    return {
+      ok: true,
+      method: 'sbxpc_bridge_or_usb_required',
+      queued: true,
+      punches: [],
+      direct_tcp_connected: reachable,
+      diagnostic: reachable
+        ? `Online at ${ip}:5005 (SBXPC / LogClient family). Live punches auto-sync automatically; historical LAN pull on S-FB4K uses Windows SBXPCDLL.dll or USB U-Disk.`
+        : `Device ${ip}:5005 did not respond to TCP ping.`,
+      message: reachable
+        ? `${device.name} (${ip}:5005) is ONLINE (SBXPC / LogClient Push mode — live punches auto-sync). To import past history, click "Import USB / ONtime File" (Mac/Win/Linux) or run the 1-Click Windows SBXPC LAN Bridge.`
+        : `${device.name} (${ip}:5005) is currently unreachable on LAN. Check network cable/Wi-Fi, or import past logs using "Import USB / ONtime File".`
+    };
+  }
+
   // 2. Try Direct TCP Pull if IP is configured
   let directAttempt = null;
   if (ip) {
@@ -1285,8 +1323,8 @@ async function pullPunchesFromDevice(device, { timeoutMs = 10000, beginTime = ''
       }
     }
 
-    // 2b. Try FKAttend Binary TCP Pull (Secureye S-FB4K / S-FB3K / Realand port 5005 active pull)
-    if (port === 5005 || proto === 'ebkn_fkweb' || proto === 'ebkn_logclient' || proto === 'fk_tcp_pull') {
+    // 2b. Try FKAttend Binary TCP Pull (FKAttend / Witeasy devices on port 5005)
+    if (proto === 'fk_tcp_pull' || (port === 5005 && !isSbxpcFamily)) {
       const fkAttempt = await pullViaFkAttendTcp(ip, port, {
         machineNo: Number(device.machine_no || 1),
         deviceSn: sn,
@@ -1349,7 +1387,7 @@ async function pullPunchesFromDevice(device, { timeoutMs = 10000, beginTime = ''
     direct_tcp_connected: Boolean(directAttempt?.connected),
     diagnostic: directAttempt?.note || directAttempt?.error || '',
     message: directAttempt?.connected && port === 5005
-      ? `TCP 5005 (LogClient) on Secureye S-FB4K only pushes live punches and does not accept remote history pull commands. Queued GET_LOG_DATA for ${sn} — switch the device in Menu -> Comm -> Cloud Server Setting to FkWeb (HTTP) with Server IP = this PC's LAN IP and Port = 8080 (or WebSocket Port 8089), and all saved history will download automatically within 10-30s.`
+      ? `TCP 5005 connected in push-only LogClient mode. Use "Import USB / ONtime File" or the Windows SBXPC LAN Bridge to pull past history, or enable FkWeb (port 8080) if supported by device firmware.`
       : `Queued GET_LOG_DATA download command for ${sn}. All saved history will download automatically on the device's next FkWeb/ADMS check-in (port 8080).`
   };
 }
