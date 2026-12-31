@@ -1086,28 +1086,30 @@ const server = http.createServer(async (req, res) => {
       const dev = (store.biometric_devices || []).find((d) => d.id === devId);
       if (!dev) return sendJson(res, 404, { ok: false, error: 'Device not found' });
 
-      const pullRes = await pullPunchesFromDevice(dev, { timeoutMs: 4500 });
+      const pullRes = await pullPunchesFromDevice(dev, { timeoutMs: 12000 });
       const existingKeys = new Set(
-        (store.biometric_live_punches || []).map((p) => `${p.device_id}|${p.pin}|${p.timestamp}`)
+        (store.biometric_live_punches || []).map((p) => `${p.device_id}|${p.pin}|${p.date}|${p.time}`)
       );
       let imported = 0;
       let duplicatesSkipped = 0;
       for (const p of (pullRes.punches || [])) {
         if (!p || !p.pin) continue;
-        const key = `${dev.id}|${p.pin}|${p.timestamp}`;
+        const tsNorm = String(p.timestamp || '').replace('T', ' ');
+        const key = `${dev.id}|${p.pin}|${tsNorm.slice(0, 10)}|${tsNorm.slice(11, 16)}`;
         if (existingKeys.has(key)) {
           duplicatesSkipped += 1;
           continue;
         }
         existingKeys.add(key);
-        ingestLivePunch(store, {
+        const ing = ingestLivePunch(store, {
           device: dev,
           pin: p.pin,
           timestamp: p.timestamp,
           verify_mode: p.verify_mode || 'biometric',
           in_out_mode: p.in_out_mode || 0
         });
-        imported += 1;
+        if (ing.debounced) duplicatesSkipped += 1;
+        else imported += 1;
       }
 
       if (pullRes.direct_tcp_connected || imported > 0) {
@@ -1135,7 +1137,8 @@ const server = http.createServer(async (req, res) => {
           : (pullRes.message || 'Pull command completed.'),
         live_board: getLiveAttendanceBoard(store),
         recent_punches: (store.biometric_live_punches || []).slice(0, 30),
-        unmapped_pins: getUnmappedLivePins(store)
+        unmapped_pins: getUnmappedLivePins(store),
+        traffic_log: getBioTrafficLog()
       });
     }
 

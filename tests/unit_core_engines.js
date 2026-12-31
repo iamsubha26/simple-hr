@@ -396,4 +396,45 @@ test('Secureye/EBKN FkWeb binary hybrid JSON, bitmask io_mode, zero-padded PIN &
   assert.equal(hsResp.body.toString('utf8'), 'result=OK');
 });
 
+// 14. FKAttend / Secureye S-FB4K Binary TCP Port 5005 Active Pull (packet framing + 12-byte bitpacked records + 0xff padding)
+test('FKAttend / Secureye S-FB4K binary TCP 5005 framing, 12B bitpacked records & 1024B block parser', () => {
+  const packFkDate = (y, mo, d, h, mi) => ((y & 0x0fff) | ((mo & 0x0f) << 12) | ((d & 0x1f) << 16) | ((h & 0x1f) << 21) | ((mi & 0x3f) << 26)) >>> 0;
+  const makeRec12 = (empId, ioMode, verifyByte, y, mo, d, h, mi) => {
+    const b = Buffer.alloc(12, 0);
+    b[0] = 0x10 | (ioMode & 0x0f);
+    b[1] = verifyByte;
+    b.writeUInt32LE(empId, 4);
+    b.writeUInt32LE(packFkDate(y, mo, d, h, mi), 8);
+    return b;
+  };
+
+  // Verify 16-byte FKAttend request packet framing (0x55 0xaa + 12B payload + 2B LE sequence)
+  const pingPkt = ebkn.buildFkAttendPacket([1, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 5);
+  assert.equal(pingPkt.length, 16);
+  assert.equal(pingPkt[0], 0x55);
+  assert.equal(pingPkt[1], 0xaa);
+  assert.equal(pingPkt[2], 1);
+  assert.equal(pingPkt[3], 0x80);
+  assert.equal(pingPkt.readUInt16LE(14), 5);
+
+  // Verify 12-byte bitpacked record decoding & 0xff-padded 1024B block parsing
+  const recA = makeRec12(1, 0, 33, 2026, 12, 31, 9, 30);
+  const recB = makeRec12(42, 1, 35, 2026, 12, 31, 18, 15);
+  const block1024 = Buffer.alloc(1024, 0xff);
+  recA.copy(block1024, 0);
+  recB.copy(block1024, 12);
+
+  const parsed = ebkn.parseFkAttendRecordsBuffer(block1024, 2);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].pin, '1');
+  assert.equal(parsed[0].timestamp, '2026-12-31 09:30:00');
+  assert.equal(parsed[0].in_out_mode, 0);
+  assert.equal(parsed[0].verify_mode, 'fingerprint');
+  assert.equal(parsed[1].pin, '42');
+  assert.equal(parsed[1].timestamp, '2026-12-31 18:15:00');
+  assert.equal(parsed[1].in_out_mode, 1);
+  assert.equal(parsed[1].verify_mode, 'card');
+  assert.equal(typeof ebkn.pullViaFkAttendTcp, 'function');
+});
+
 console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);
