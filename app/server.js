@@ -47,8 +47,10 @@ const {
 } = require('./lib/lan_discovery');
 
 const {
-  parseFkWebPayload, buildFkWebAck, parseEbknXmlMessage, buildEbknXmlAck,
-  computeWsAcceptKey, encodeWsTextFrame, decodeWsFrame, handleEbknEvent
+  parseAdmsAttlogText, parseFkWebPayload, buildFkWebAck, parseEbknXmlMessage, buildEbknXmlAck,
+  computeWsAcceptKey, encodeWsTextFrame, decodeWsFrame,
+  registerWsDevice, unregisterWsDevice, getConnectedWsSerials,
+  popDeviceCommand, pullPunchesFromDevice, handleEbknEvent
 } = require('./lib/ebkn_protocol');
 
 const {
@@ -107,6 +109,23 @@ function sendJson(res, status, data, extraHeaders = {}) {
     ...extraHeaders
   }));
   res.end(JSON.stringify(data));
+}
+
+function readRawTextBody(req, maxBytes = 2 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > maxBytes) {
+        req.destroy();
+        return reject(new Error('Payload too large'));
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
 }
 
 function readBody(req, maxBytes = 20 * 1024 * 1024) {
@@ -969,18 +988,22 @@ const server = http.createServer(async (req, res) => {
       const targetDate = url.searchParams.get('date') || new Date().toISOString().slice(0, 10);
       const devices = (store.biometric_devices || []).map(({ token_hash, ...safe }) => safe);
       const liveBoard = getLiveAttendanceBoard(store, targetDate);
+      const recentPunches = (store.biometric_live_punches || []).slice(0, 30);
       return sendJson(res, 200, {
         ok: true,
         devices,
         pending_devices: store.biometric_pending_devices || [],
         unmapped_pins: getUnmappedLivePins(store),
         live_board: liveBoard,
+        recent_punches: recentPunches,
         network: {
           ...getLocalNetworkInfo(),
           http_port: PORT,
+          ebkn_http_port: Number(process.env.HRMS_EBKN_HTTP_PORT || 8080),
           ebkn_ws_port: Number(process.env.HRMS_EBKN_WS_PORT || 8089),
           ebkn_tcp_port: Number(process.env.HRMS_EBKN_TCP_PORT || 5005),
-          bio_lan_enabled: process.env.HRMS_BIO_LAN === '1'
+          bio_lan_enabled: activeLanServers.length > 0 || process.env.HRMS_BIO_LAN !== '0',
+          connected_ws_sns: getConnectedWsSerials()
         }
       });
     }
@@ -1038,6 +1061,67 @@ const server = http.createServer(async (req, res) => {
         auditReason: `Pinged ${dev.id} (${dev.ip}:${dev.port}) -> ${pingRes.reachable ? 'ONLINE' : 'OFFLINE'}`
       });
       return sendJson(res, 200, { ok: true, device_id: dev.id, ...pingRes });
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/biometric/devices/') && pathname.endsWith('/pull')) {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const devId = decodeURIComponent(pathname.slice('/api/biometric/devices/'.length, -'/pull'.length));
+      const store = readRawStore();
+      const dev = (store.biometric_devices || []).find((d) => d.id === devId);
+      if (!dev) return sendJson(res, 404, { ok: false, error: 'Device not found' });
+
+      const pullRes = await pullPunchesFromDevice(dev, { timeoutMs: 4500 });
+      const existingKeys = new Set(
+        (store.biometric_live_punches || []).map((p) => `${p.device_id}|${p.pin}|${p.timestamp}`)
+      );
+      let imported = 0;
+      let duplicatesSkipped = 0;
+      for (const p of (pullRes.punches || [])) {
+        if (!p || !p.pin) continue;
+        const key = `${dev.id}|${p.pin}|${p.timestamp}`;
+        if (existingKeys.has(key)) {
+          duplicatesSkipped += 1;
+          continue;
+        }
+        existingKeys.add(key);
+        ingestLivePunch(store, {
+          device: dev,
+          pin: p.pin,
+          timestamp: p.timestamp,
+          verify_mode: p.verify_mode || 'biometric',
+          in_out_mode: p.in_out_mode || 0
+        });
+        imported += 1;
+      }
+
+      if (pullRes.direct_tcp_connected || imported > 0) {
+        dev.last_ping_ok = true;
+        dev.last_seen_at = new Date().toISOString();
+      }
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'biometric_device_pull',
+        auditReason: `Pulled from ${dev.id} (${pullRes.method}): ${imported} imported, ${duplicatesSkipped} duplicate(s), queued=${Boolean(pullRes.queued)}`
+      });
+
+      return sendJson(res, 200, {
+        ok: true,
+        device_id: dev.id,
+        method: pullRes.method,
+        queued: Boolean(pullRes.queued),
+        downloaded: (pullRes.punches || []).length,
+        imported,
+        duplicates_skipped: duplicatesSkipped,
+        direct_tcp_connected: Boolean(pullRes.direct_tcp_connected),
+        diagnostic: pullRes.diagnostic || '',
+        message: imported > 0
+          ? `Downloaded ${imported} new punch(es) from ${dev.name}${duplicatesSkipped ? ` (${duplicatesSkipped} already synced)` : ''}.`
+          : (pullRes.message || 'Pull command completed.'),
+        live_board: getLiveAttendanceBoard(store),
+        recent_punches: (store.biometric_live_punches || []).slice(0, 30),
+        unmapped_pins: getUnmappedLivePins(store)
+      });
     }
 
     if (req.method === 'POST' && pathname.startsWith('/api/biometric/devices/') && pathname.endsWith('/rotate-token')) {
@@ -1111,9 +1195,13 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ...resMap, unmapped_pins: getUnmappedLivePins(store) });
     }
 
-    // 10c-2. Secureye / EBKN M61 FkWeb HTTP JSON Push Endpoint (/ebkn)
+    // 10c-2. Secureye / EBKN M61 FkWeb HTTP JSON/XML/Text Push Endpoint (/ebkn)
     if (req.method === 'POST' && (pathname === '/ebkn' || pathname === '/ebkn/')) {
-      const body = await readBody(req);
+      const rawText = await readRawTextBody(req);
+      let body = rawText;
+      if (rawText.trim().startsWith('{') || rawText.trim().startsWith('[')) {
+        try { body = JSON.parse(rawText); } catch (err) { console.warn('[EBKN] fallback to text parser:', err.message); }
+      }
       const parsed = parseFkWebPayload(body, req.headers);
       if (!parsed.device_sn) return sendJson(res, 400, { ok: false, error: 'Missing DeviceSN in EBKN FkWeb payload' });
       const store = readRawStore();
@@ -1124,13 +1212,60 @@ const server = http.createServer(async (req, res) => {
         auditAction: ev.quarantined ? 'ebkn_device_quarantined' : (ev.processed > 0 ? 'ebkn_live_punch' : 'ebkn_device_heartbeat'),
         auditReason: `EBKN FkWeb ${parsed.cmd} from ${parsed.device_sn} (${clientIp})`
       });
-      const ack = buildFkWebAck({ ok: true, transId: parsed.trans_id, responseCode: ev.quarantined ? 'PENDING_APPROVAL' : 'OK' });
+      const pendingCmd = !ev.quarantined ? popDeviceCommand(parsed.device_sn) : null;
+      const ack = buildFkWebAck({ ok: true, transId: parsed.trans_id, responseCode: ev.quarantined ? 'PENDING_APPROVAL' : 'OK', pendingCmd });
       return sendJson(res, 200, { ...ack, ok: true, processed: ev.processed || 0, paused: Boolean(ev.paused), quarantined: Boolean(ev.quarantined) });
     }
 
-    // 10d. Real-Time Secure Biometric Device Push (Token or HMAC-SHA256 authenticated)
+    // 10c-3. ZKTeco / eSSL / Secureye ADMS Handshake & Command Queue (/iclock/cdata GET, /iclock/getrequest GET)
+    if (req.method === 'GET' && pathname === '/iclock/cdata') {
+      const sn = String(url.searchParams.get('SN') || '').trim();
+      if (sn) {
+        const store = readRawStore();
+        handleEbknEvent(store, { protocol: 'zkteco_adms', device_sn: sn, cmd: 'handshake', punches: [] }, { remoteIp: clientIp, protocolOverride: 'zkteco_adms' });
+        saveStoreACID(store, `adms:${sn}`, 'device', { bypassLockCheck: true, auditAction: 'adms_handshake', auditReason: `ADMS handshake from ${sn}` });
+      }
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end(`GET OPTION FROM: ${sn}\nStamp=0\nOpStamp=0\nErrorDelay=30\nDelay=10\nTransTimes=00:00;14:05\nTransInterval=1\nTransFlag=1111000000\nRealtime=1\nEncrypt=0\n`);
+    }
+
+    if (req.method === 'GET' && pathname === '/iclock/getrequest') {
+      const sn = String(url.searchParams.get('SN') || '').trim();
+      const cmd = sn ? popDeviceCommand(sn) : null;
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      if (cmd && cmd.type === 'GetAllGLog') {
+        return res.end(`C:${cmd.id}:DATA QUERY ATTLOG\n`);
+      }
+      return res.end('OK\n');
+    }
+
+    if (req.method === 'POST' && pathname === '/iclock/devicecmd') {
+      await readRawTextBody(req);
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('OK\n');
+    }
+
+    // 10d. Real-Time Secure Biometric Device Push (Token/HMAC JSON or ADMS plain-text ATTLOG)
     if (req.method === 'POST' && (pathname === '/api/biometric/push' || pathname === '/iclock/cdata')) {
-      const body = await readBody(req);
+      const rawText = await readRawTextBody(req);
+      const isAdmsPlainText = pathname === '/iclock/cdata' && url.searchParams.get('SN') && !rawText.trim().startsWith('{') && !req.headers['x-device-token'] && !req.headers['x-device-signature'];
+      if (isAdmsPlainText) {
+        const sn = String(url.searchParams.get('SN') || '').trim();
+        const punches = parseAdmsAttlogText(rawText);
+        const store = readRawStore();
+        const ev = handleEbknEvent(store, { protocol: 'zkteco_adms', device_sn: sn, cmd: 'ATTLOG', punches }, { remoteIp: clientIp, protocolOverride: 'zkteco_adms' });
+        saveStoreACID(store, `adms:${sn}`, 'device', {
+          bypassLockCheck: true,
+          auditAction: ev.quarantined ? 'adms_device_quarantined' : 'adms_live_punch',
+          auditReason: `ADMS plain-text ATTLOG (${ev.processed || 0} punch(es)) from ${sn}`
+        });
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end(`OK: ${ev.processed || 0}\n`);
+      }
+      let body = {};
+      if (rawText.trim()) {
+        try { body = JSON.parse(rawText); } catch (err) { return sendJson(res, 400, { ok: false, error: `Malformed JSON body: ${err.message}` }); }
+      }
       const store = readRawStore();
       const deviceId = req.headers['x-device-id'] || url.searchParams.get('SN') || body.device_id || '';
       const token = req.headers['x-device-token'] || (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim() || body.device_token || '';
@@ -1759,9 +1894,95 @@ server.keepAliveTimeout = 5000;
 const activeLanServers = [];
 
 function startOptionalEbknLanListeners() {
-  if (process.env.HRMS_BIO_LAN !== '1') return;
+  if (process.env.HRMS_BIO_LAN === '0') return;
+  const lanHttpPort = Number(process.env.HRMS_EBKN_HTTP_PORT || 8080);
   const wsPort = Number(process.env.HRMS_EBKN_WS_PORT || 8089);
   const tcpPort = Number(process.env.HRMS_EBKN_TCP_PORT || 5005);
+  const bioBase = ['http', '://', '127.0.0.1:', lanHttpPort].join('');
+
+  // Dedicated Biometric-only LAN HTTP Receiver (0.0.0.0:8080) — NEVER serves payroll UI or admin APIs
+  const bioHttpServer = http.createServer(async (req, res) => {
+    try {
+      const reqUrl = new URL(req.url || '/', bioBase);
+      const p = reqUrl.pathname;
+      const remoteIp = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+
+      if (req.method === 'GET' && p === '/iclock/cdata') {
+        const sn = String(reqUrl.searchParams.get('SN') || '').trim();
+        if (sn) {
+          const store = readRawStore();
+          handleEbknEvent(store, { protocol: 'zkteco_adms', device_sn: sn, cmd: 'handshake', punches: [] }, { remoteIp, protocolOverride: 'zkteco_adms' });
+          saveStoreACID(store, `adms:${sn}`, 'device', { bypassLockCheck: true, auditAction: 'adms_handshake', auditReason: `LAN ADMS handshake from ${sn}` });
+        }
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end(`GET OPTION FROM: ${sn}\nStamp=0\nOpStamp=0\nErrorDelay=30\nDelay=10\nTransTimes=00:00;14:05\nTransInterval=1\nTransFlag=1111000000\nRealtime=1\nEncrypt=0\n`);
+      }
+
+      if (req.method === 'GET' && p === '/iclock/getrequest') {
+        const sn = String(reqUrl.searchParams.get('SN') || '').trim();
+        const cmd = sn ? popDeviceCommand(sn) : null;
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end(cmd && cmd.type === 'GetAllGLog' ? `C:${cmd.id}:DATA QUERY ATTLOG\n` : 'OK\n');
+      }
+
+      if (req.method === 'POST' && p === '/iclock/devicecmd') {
+        await readRawTextBody(req);
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end('OK\n');
+      }
+
+      if (req.method === 'POST' && p === '/iclock/cdata') {
+        const rawText = await readRawTextBody(req);
+        const sn = String(reqUrl.searchParams.get('SN') || '').trim();
+        const punches = parseAdmsAttlogText(rawText);
+        const store = readRawStore();
+        const ev = handleEbknEvent(store, { protocol: 'zkteco_adms', device_sn: sn, cmd: 'ATTLOG', punches }, { remoteIp, protocolOverride: 'zkteco_adms' });
+        saveStoreACID(store, `adms:${sn}`, 'device', {
+          bypassLockCheck: true,
+          auditAction: ev.quarantined ? 'adms_device_quarantined' : 'adms_live_punch',
+          auditReason: `LAN ADMS ATTLOG (${ev.processed || 0} punch(es)) from ${sn}`
+        });
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end(`OK: ${ev.processed || 0}\n`);
+      }
+
+      if (req.method === 'POST' && (p === '/ebkn' || p === '/ebkn/' || p === '/')) {
+        const rawText = await readRawTextBody(req);
+        let body = rawText;
+        if (rawText.trim().startsWith('{') || rawText.trim().startsWith('[')) {
+          try { body = JSON.parse(rawText); } catch (err) { console.warn('[HRMS Bio HTTP] non-JSON payload:', err.message); }
+        }
+        const parsed = parseFkWebPayload(body, req.headers);
+        if (!parsed.device_sn) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: 'Missing DeviceSN' }));
+        }
+        const store = readRawStore();
+        const ev = handleEbknEvent(store, parsed, { remoteIp, protocolOverride: 'ebkn_fkweb' });
+        saveStoreACID(store, `ebkn:${parsed.device_sn}`, 'device', {
+          bypassLockCheck: true,
+          auditAction: ev.quarantined ? 'ebkn_device_quarantined' : (ev.processed > 0 ? 'ebkn_live_punch' : 'ebkn_device_heartbeat'),
+          auditReason: `LAN FkWeb ${parsed.cmd} from ${parsed.device_sn} (${remoteIp})`
+        });
+        const pendingCmd = !ev.quarantined ? popDeviceCommand(parsed.device_sn) : null;
+        const ack = buildFkWebAck({ ok: true, transId: parsed.trans_id, responseCode: ev.quarantined ? 'PENDING_APPROVAL' : 'OK', pendingCmd });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ...ack, ok: true, processed: ev.processed || 0 }));
+      }
+
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Biometric LAN Receiver only accepts /ebkn and /iclock/* endpoints' }));
+    } catch (err) {
+      console.warn('[HRMS Bio HTTP] request error:', err.message);
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Biometric receiver error' }));
+    }
+  });
+  bioHttpServer.on('error', (err) => console.warn(`[HRMS Bio HTTP] Port ${lanHttpPort} unavailable: ${err.message}`));
+  bioHttpServer.listen(lanHttpPort, '0.0.0.0', () => {
+    console.log(`[HRMS Bio HTTP] Secureye/EBKN & ADMS LAN Receiver listening on 0.0.0.0:${lanHttpPort}`);
+  });
+  activeLanServers.push(bioHttpServer);
 
   const wsServer = http.createServer((_req, res) => {
     res.writeHead(426, { 'Content-Type': 'text/plain' });
@@ -1789,6 +2010,7 @@ function startOptionalEbknLanListeners() {
         if (frame.opcode === 0x9) { continue; }
         const parsed = parseEbknXmlMessage(frame.text);
         if (parsed && parsed.device_sn) {
+          registerWsDevice(parsed.device_sn, socket, remoteIp);
           const store = readRawStore();
           const ev = handleEbknEvent(store, parsed, { remoteIp, protocolOverride: 'ebkn_ws' });
           saveStoreACID(store, `ebkn-ws:${parsed.device_sn}`, 'device', {
@@ -1801,7 +2023,8 @@ function startOptionalEbknLanListeners() {
         }
       }
     });
-    socket.on('error', () => {});
+    socket.on('close', () => unregisterWsDevice(socket));
+    socket.on('error', (err) => { unregisterWsDevice(socket); console.warn('[HRMS Bio WS] socket error:', err.message); });
   });
   wsServer.on('error', (err) => console.warn(`[HRMS Bio WS] Port ${wsPort} unavailable: ${err.message}`));
   wsServer.listen(wsPort, '0.0.0.0', () => {
@@ -1830,7 +2053,7 @@ function startOptionalEbknLanListeners() {
       }
       if (buf.length > 65536) buf = '';
     });
-    socket.on('error', () => {});
+    socket.on('error', (err) => console.warn('[HRMS Bio TCP] socket error:', err.message));
   });
   tcpServer.on('error', (err) => console.warn(`[HRMS Bio TCP] Port ${tcpPort} unavailable: ${err.message}`));
   tcpServer.listen(tcpPort, '0.0.0.0', () => {

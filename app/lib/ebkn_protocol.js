@@ -1,14 +1,75 @@
 'use strict';
 
-// Pure-Node.js EBKN / Realand BioFace M61 Protocol Adapter (Secureye S-FB3K / S-FB4K / M61BH / TerminalType=F500)
-// Supports all 3 wire protocols from ebkn-m61-protocol with zero external npm dependencies:
-//   1. FkWeb HTTP POST JSON (/ebkn)
-//   2. WebSocket F500 (RFC 6455 + XML, default port 8089)
-//   3. LogClient Raw TCP + XML stream (default port 5005)
+// Pure-Node.js EBKN / Realand BioFace M61 & ZKTeco/ADMS Protocol Adapter
+// (Secureye S-FB3K / S-FB4K / S-B60 / M61BH / TerminalType=F500 / ZKTeco / eSSL)
+// Supports all 4 wire protocols with zero external npm dependencies:
+//   1. FkWeb HTTP POST JSON/XML/Text (/ebkn & LAN biometric port 8080)
+//   2. WebSocket F500 (RFC 6455 + XML, default port 8089) with active socket registry
+//   3. LogClient Raw TCP + XML / Realand / ZKTeco active pull (port 5005 / 4370)
+//   4. ADMS / iClock HTTP handshake + plain-text ATTLOG push + getrequest command queue
 // Includes Passive Auto-Detect Quarantine Queue for unregistered DeviceSN terminals.
 
 const crypto = require('node:crypto');
+const net = require('node:net');
+const http = require('node:http');
 const { ingestLivePunch } = require('./biometric_engine');
+
+// ---------- Active Device Socket Registry & Command Queue ----------
+// Maps uppercase DeviceSN -> { socket, remoteIp, connectedAt, lastMessageAt }
+const activeWsSockets = new Map();
+// Maps uppercase DeviceSN -> Array<{ id, type, cmd, createdAt }>
+const pendingDeviceCommands = new Map();
+
+function registerWsDevice(deviceSn, socket, remoteIp = '') {
+  const sn = String(deviceSn || '').trim().toUpperCase();
+  if (!sn || !socket) return;
+  activeWsSockets.set(sn, {
+    socket,
+    remoteIp,
+    connectedAt: new Date().toISOString(),
+    lastMessageAt: new Date().toISOString()
+  });
+}
+
+function unregisterWsDevice(socket) {
+  for (const [sn, entry] of activeWsSockets.entries()) {
+    if (entry.socket === socket) activeWsSockets.delete(sn);
+  }
+}
+
+function getConnectedWsSerials() {
+  const out = [];
+  for (const [sn, entry] of activeWsSockets.entries()) {
+    if (entry.socket && !entry.socket.destroyed) out.push(sn);
+    else activeWsSockets.delete(sn);
+  }
+  return out;
+}
+
+function queueDeviceCommand(deviceSn, cmdType = 'GetAllGLog') {
+  const sn = String(deviceSn || '').trim().toUpperCase();
+  if (!sn) return null;
+  const list = pendingDeviceCommands.get(sn) || [];
+  const item = {
+    id: `${Date.now()}${Math.floor(Math.random() * 1000)}`,
+    type: cmdType,
+    createdAt: new Date().toISOString()
+  };
+  list.push(item);
+  if (list.length > 10) list.shift();
+  pendingDeviceCommands.set(sn, list);
+  return item;
+}
+
+function popDeviceCommand(deviceSn) {
+  const sn = String(deviceSn || '').trim().toUpperCase();
+  if (!sn) return null;
+  const list = pendingDeviceCommands.get(sn);
+  if (!list || list.length === 0) return null;
+  const item = list.shift();
+  if (list.length === 0) pendingDeviceCommands.delete(sn);
+  return item;
+}
 
 // ---------- XML Tag Extractor (Safe, Zero-Dependency) ----------
 function extractXmlTag(xml, tag) {
@@ -30,14 +91,74 @@ function normalizeEbknTimestamp(raw) {
   if (compact) {
     return `${compact[1]}-${compact[2]}-${compact[3]} ${compact[4]}:${compact[5]}:${compact[6]}`;
   }
+  // Format: YYYY/MM/DD HH:mm:ss
+  const slash = s.match(/^(\d{4})\/(\d{2})\/(\d{2})[ T](\d{2}:\d{2}:\d{2})/);
+  if (slash) {
+    return `${slash[1]}-${slash[2]}-${slash[3]} ${slash[4]}`;
+  }
   return s;
 }
 
-// ---------- 1. FkWeb HTTP POST JSON (/ebkn) Parser ----------
+// ---------- ADMS / Tab-Separated Plain-Text ATTLOG Parser ----------
+// Standard ZKTeco / eSSL / Secureye ADMS format:
+//   PIN\tYYYY-MM-DD HH:MM:SS\tStatus\tVerify\tWorkCode\tReserved
+function parseAdmsAttlogText(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) return [];
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const punches = [];
+  for (const line of lines) {
+    // Skip header/control lines like "OPLOG ..." or "USER ..."
+    if (/^(OPLOG|USER|FP|FACE|BIODATA|ATTLOG)\b/i.test(line)) continue;
+    const cols = line.includes('\t') ? line.split('\t') : line.split(/,\s*/);
+    if (cols.length >= 2) {
+      const pin = String(cols[0] || '').trim();
+      const tsRaw = String(cols[1] || '').trim();
+      if (pin && /\d{4}[-/]\d{2}[-/]\d{2}/.test(tsRaw)) {
+        punches.push({
+          pin,
+          timestamp: normalizeEbknTimestamp(tsRaw),
+          in_out_mode: Number(cols[2] || 0) || 0,
+          verify_mode: String(cols[3] || 'biometric').trim()
+        });
+      }
+    }
+  }
+  return punches;
+}
+
+// ---------- 1. FkWeb HTTP POST JSON/XML/Text (/ebkn) Parser ----------
 function parseFkWebPayload(body, headers = {}) {
+  // If raw string (XML or tab-separated text), parse gracefully
+  if (typeof body === 'string') {
+    const trimmed = body.trim();
+    if (trimmed.startsWith('<')) {
+      const xmlParsed = parseEbknXmlMessage(trimmed);
+      const hdrSn = String(headers['dev_id'] || headers['x-device-sn'] || headers['x-device-id'] || '').trim();
+      return {
+        protocol: 'ebkn_fkweb',
+        device_sn: xmlParsed?.device_sn || hdrSn,
+        cmd: xmlParsed?.cmd || String(headers['request_code'] || 'realtime_glog').trim(),
+        trans_id: String(headers['trans_id'] || Date.now()).trim(),
+        firmware: xmlParsed?.firmware || 'M61BH',
+        punches: xmlParsed?.punches || []
+      };
+    }
+    const textPunches = parseAdmsAttlogText(trimmed);
+    const hdrSn = String(headers['dev_id'] || headers['x-device-sn'] || headers['x-device-id'] || '').trim();
+    return {
+      protocol: 'ebkn_fkweb',
+      device_sn: hdrSn,
+      cmd: String(headers['request_code'] || 'realtime_glog').trim(),
+      trans_id: String(headers['trans_id'] || Date.now()).trim(),
+      firmware: 'M61BH',
+      punches: textPunches
+    };
+  }
+
   const obj = (body && typeof body === 'object') ? body : {};
   const deviceSn = String(
-    obj.DeviceSN || obj.device_sn || obj.dev_id || obj.fk_device_id || obj.sn ||
+    obj.DeviceSN || obj.device_sn || obj.dev_id || obj.fk_device_id || obj.sn || obj.SN ||
     headers['dev_id'] || headers['x-device-sn'] || headers['x-device-id'] || ''
   ).trim();
 
@@ -51,9 +172,11 @@ function parseFkWebPayload(body, headers = {}) {
       ? obj.records
       : Array.isArray(obj.punches)
         ? obj.punches
-        : (obj.user_id || obj.UserID || obj.pin || obj.enroll_id)
-          ? [obj]
-          : [];
+        : Array.isArray(obj.glog_list)
+          ? obj.glog_list
+          : (obj.user_id || obj.UserID || obj.pin || obj.enroll_id)
+            ? [obj]
+            : [];
 
   const punches = rawLogs.map((r) => ({
     pin: String(r.user_id || r.UserID || r.enroll_id || r.pin || r.EmpCode || '').trim(),
@@ -72,13 +195,19 @@ function parseFkWebPayload(body, headers = {}) {
   };
 }
 
-function buildFkWebAck({ ok = true, transId = '', responseCode = 'OK', message = '' } = {}) {
-  return {
+function buildFkWebAck({ ok = true, transId = '', responseCode = 'OK', message = '', pendingCmd = null } = {}) {
+  const base = {
     response_code: ok ? responseCode : 'ERROR',
     trans_id: String(transId || Date.now()),
     cmd_return_code: ok ? 'OK' : 'FAIL',
     message
   };
+  if (pendingCmd) {
+    base.cmd = pendingCmd.type === 'GetAllGLog' ? 'GET_LOG_DATA' : pendingCmd.type;
+    base.trans_id = String(pendingCmd.id || base.trans_id);
+    base.cmd_param = { begin_time: '', end_time: '' };
+  }
+  return base;
 }
 
 // ---------- 2. WebSocket F500 & 3. LogClient XML Parser ----------
@@ -86,7 +215,7 @@ function parseEbknXmlMessage(xml) {
   const text = String(xml || '').trim();
   if (!text) return null;
 
-  const cmd = extractXmlTag(text, 'Request') || extractXmlTag(text, 'Cmd') || extractXmlTag(text, 'Event') || 'TimeLog';
+  const cmd = extractXmlTag(text, 'Request') || extractXmlTag(text, 'Response') || extractXmlTag(text, 'Cmd') || extractXmlTag(text, 'Event') || 'TimeLog';
   const deviceSn = extractXmlTag(text, 'DeviceSN') || extractXmlTag(text, 'TerminalID') || extractXmlTag(text, 'SN');
   const firmware = extractXmlTag(text, 'Firmware') || extractXmlTag(text, 'TerminalType') || 'M61BH';
 
@@ -94,13 +223,14 @@ function parseEbknXmlMessage(xml) {
   const logBlocks = [
     ...extractXmlBlocks(text, 'Log'),
     ...extractXmlBlocks(text, 'AttLog'),
-    ...extractXmlBlocks(text, 'TimeLog')
+    ...extractXmlBlocks(text, 'TimeLog'),
+    ...extractXmlBlocks(text, 'GLog')
   ];
   const targets = logBlocks.length > 0 ? logBlocks : [text];
 
   for (const blk of targets) {
-    const pin = extractXmlTag(blk, 'UserID') || extractXmlTag(blk, 'PIN') || extractXmlTag(blk, 'EnrollID');
-    const dt = extractXmlTag(blk, 'DateTime') || extractXmlTag(blk, 'Time') || extractXmlTag(blk, 'LogTime');
+    const pin = extractXmlTag(blk, 'UserID') || extractXmlTag(blk, 'PIN') || extractXmlTag(blk, 'EnrollID') || extractXmlTag(blk, 'ID');
+    const dt = extractXmlTag(blk, 'DateTime') || extractXmlTag(blk, 'Time') || extractXmlTag(blk, 'LogTime') || extractXmlTag(blk, 'VerifyTime');
     if (pin && dt) {
       punches.push({
         pin,
@@ -122,6 +252,10 @@ function parseEbknXmlMessage(xml) {
 
 function buildEbknXmlAck(cmd = 'TimeLog', deviceSn = '', ok = true) {
   return `<Message><Response>${cmd}</Response><DeviceSN>${deviceSn}</DeviceSN><Result>${ok ? 'OK' : 'Fail'}</Result><ServerTime>${new Date().toISOString().slice(0, 19).replace('T', ' ')}</ServerTime></Message>`;
+}
+
+function buildGetAllGLogXml(deviceSn = '') {
+  return `<Message><Request>GetAllGLog</Request><DeviceSN>${String(deviceSn || '').trim()}</DeviceSN></Message>`;
 }
 
 function buildLockControlXml(deviceSn, doorNum = 1, openTimeSec = 5) {
@@ -187,6 +321,340 @@ function decodeWsFrame(buf) {
     payload[i] = masked ? (buf[offset + i] ^ maskKey[i % 4]) : buf[offset + i];
   }
   return { opcode, payload, text: payload.toString('utf8'), bytesConsumed: offset + payloadLen };
+}
+
+// ---------- ZKTeco TCP Binary Framing Helper (Port 4370) ----------
+function zkChecksum(buf) {
+  let chksum = 0;
+  for (let i = 0; i < buf.length; i += 2) {
+    const val = i + 1 < buf.length ? buf.readUInt16LE(i) : buf[i];
+    chksum += val;
+    if (chksum > 0xffff) chksum = (chksum & 0xffff) + 1;
+  }
+  return (~chksum) & 0xffff;
+}
+
+function buildZkTcpPacket(command, sessionId = 0, replyId = 0, data = Buffer.alloc(0)) {
+  const payload = Buffer.alloc(8 + data.length);
+  payload.writeUInt16LE(command, 0);
+  payload.writeUInt16LE(0, 2);
+  payload.writeUInt16LE(sessionId, 4);
+  payload.writeUInt16LE(replyId, 6);
+  if (data.length) data.copy(payload, 8);
+  payload.writeUInt16LE(zkChecksum(payload), 2);
+
+  const tcpHeader = Buffer.alloc(8);
+  tcpHeader.writeUInt16LE(0x5050, 0);
+  tcpHeader.writeUInt16LE(0x7d82, 2);
+  tcpHeader.writeUInt32LE(payload.length, 4);
+  return Buffer.concat([tcpHeader, payload]);
+}
+
+function decodeZkTime(t) {
+  const second = t % 60;
+  let r = Math.floor(t / 60);
+  const minute = r % 60;
+  r = Math.floor(r / 60);
+  const hour = r % 24;
+  r = Math.floor(r / 24);
+  const day = (r % 31) + 1;
+  r = Math.floor(r / 31);
+  const month = (r % 12) + 1;
+  r = Math.floor(r / 12);
+  const year = r + 2000;
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${year}-${pad(month)}-${pad(day)} ${pad(hour)}:${pad(minute)}:${pad(second)}`;
+}
+
+function parseZkAttlogBuffer(buf) {
+  const punches = [];
+  if (!Buffer.isBuffer(buf) || buf.length < 40) return punches;
+  // Standard 40-byte ZKTeco attendance record format
+  let offset = 0;
+  // Some firmwares prefix 4-byte total size
+  if (buf.length % 40 === 4) offset = 4;
+  for (; offset + 40 <= buf.length; offset += 40) {
+    const pinRaw = buf.subarray(offset + 2, offset + 11).toString('ascii').replace(/\0.*$/, '').trim();
+    const verify = buf[offset + 26];
+    const tsInt = buf.readUInt32LE(offset + 27);
+    const status = buf[offset + 31];
+    if (pinRaw && tsInt > 0) {
+      const ts = decodeZkTime(tsInt);
+      if (/^20\d{2}-/.test(ts)) {
+        punches.push({
+          pin: pinRaw,
+          timestamp: ts,
+          in_out_mode: status || 0,
+          verify_mode: String(verify || 'fingerprint')
+        });
+      }
+    }
+  }
+  return punches;
+}
+
+function pullViaZkTcp(ip, port = 4370, timeoutMs = 4500) {
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    let stage = 'connect';
+    let sessionId = 0;
+    let replyId = 0;
+    let rawAttData = Buffer.alloc(0);
+    let settled = false;
+
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      try { socket.destroy(); } catch (err) { console.warn('[EBKN] socket close:', err.message); }
+      resolve(res);
+    };
+
+    const timer = setTimeout(() => {
+      const punches = parseZkAttlogBuffer(rawAttData);
+      finish({ ok: punches.length > 0, method: 'zk_tcp', punches, note: punches.length ? 'Downloaded via ZKTeco TCP' : 'ZKTeco TCP timed out waiting for log stream' });
+    }, timeoutMs);
+
+    socket.connect(port, ip, () => {
+      socket.write(buildZkTcpPacket(1000, 0, 0)); // CMD_CONNECT
+    });
+
+    socket.on('data', (chunk) => {
+      if (chunk.length >= 16 && chunk.readUInt16LE(0) === 0x5050 && chunk.readUInt16LE(2) === 0x7d82) {
+        const cmd = chunk.readUInt16LE(8);
+        sessionId = chunk.readUInt16LE(12);
+        replyId = chunk.readUInt16LE(14);
+        const body = chunk.subarray(16);
+
+        if (stage === 'connect' && (cmd === 2000 || cmd === 2005)) {
+          stage = 'attlog';
+          socket.write(buildZkTcpPacket(13, sessionId, replyId + 1)); // CMD_ATTLOG_RRQ
+          return;
+        }
+        if (stage === 'attlog') {
+          if (cmd === 1501 || cmd === 1500) {
+            rawAttData = Buffer.concat([rawAttData, body]);
+            if (cmd === 1501) {
+              clearTimeout(timer);
+              const punches = parseZkAttlogBuffer(rawAttData);
+              finish({ ok: true, method: 'zk_tcp', punches, note: `Downloaded ${punches.length} punch(es) via ZKTeco TCP` });
+            }
+            return;
+          }
+          if (cmd === 2000 && rawAttData.length > 0) {
+            clearTimeout(timer);
+            const punches = parseZkAttlogBuffer(rawAttData);
+            finish({ ok: true, method: 'zk_tcp', punches, note: `Downloaded ${punches.length} punch(es) via ZKTeco TCP` });
+            return;
+          }
+        }
+      } else if (stage === 'attlog') {
+        rawAttData = Buffer.concat([rawAttData, chunk]);
+      }
+    });
+
+    socket.on('error', (err) => {
+      clearTimeout(timer);
+      finish({ ok: false, method: 'zk_tcp', punches: [], error: err.message });
+    });
+
+    socket.on('close', () => {
+      clearTimeout(timer);
+      const punches = parseZkAttlogBuffer(rawAttData);
+      finish({ ok: punches.length > 0, method: 'zk_tcp', punches, note: punches.length ? `Downloaded ${punches.length} punch(es)` : 'Connection closed without log data' });
+    });
+  });
+}
+
+// ---------- Active TCP Pull for EBKN / Secureye / Realand (Port 5005 / Custom) ----------
+function pullViaEbknTcp(ip, port = 5005, deviceSn = '', timeoutMs = 4000) {
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    let rawBuf = Buffer.alloc(0);
+    let settled = false;
+
+    const extractFromResponse = (buf) => {
+      const text = buf.toString('utf8');
+      // 1. Try XML <Log>/<AttLog>/<TimeLog>/<GLog>
+      if (text.includes('<')) {
+        const parsedXml = parseEbknXmlMessage(text);
+        if (parsedXml && parsedXml.punches.length > 0) {
+          return { ok: true, method: 'ebkn_tcp_xml', punches: parsedXml.punches };
+        }
+      }
+      // 2. Try JSON response
+      const jsonStart = text.indexOf('{');
+      if (jsonStart >= 0) {
+        try {
+          const parsedJson = parseFkWebPayload(JSON.parse(text.slice(jsonStart)));
+          if (parsedJson.punches.length > 0) {
+            return { ok: true, method: 'ebkn_tcp_json', punches: parsedJson.punches };
+          }
+        } catch (err) { console.warn('[EBKN] non-JSON TCP chunk:', err.message); }
+      }
+      // 3. Try tab/comma-separated plain text ATTLOG lines
+      const textPunches = parseAdmsAttlogText(text);
+      if (textPunches.length > 0) {
+        return { ok: true, method: 'ebkn_tcp_text', punches: textPunches };
+      }
+      return null;
+    };
+
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      try { socket.destroy(); } catch (err) { console.warn('[EBKN] socket close:', err.message); }
+      resolve(res);
+    };
+
+    const timer = setTimeout(() => {
+      const extracted = extractFromResponse(rawBuf);
+      if (extracted) return finish(extracted);
+      finish({
+        ok: false,
+        method: 'ebkn_tcp',
+        punches: [],
+        bytes_received: rawBuf.length,
+        connected: true,
+        note: rawBuf.length > 0
+          ? `Device answered with ${rawBuf.length} bytes of proprietary binary firmware data on TCP ${port}.`
+          : `TCP port ${port} connected, but the device did not send logs on outbound XML pull (most Secureye/EBKN terminals push punches to Simple HR via Cloud Server Setting).`
+      });
+    }, timeoutMs);
+
+    socket.connect(port, ip, () => {
+      // Send EBKN XML GetAllGLog request
+      socket.write(buildGetAllGLogXml(deviceSn));
+    });
+
+    socket.on('data', (chunk) => {
+      rawBuf = Buffer.concat([rawBuf, chunk]);
+      const extracted = extractFromResponse(rawBuf);
+      if (extracted) {
+        clearTimeout(timer);
+        finish(extracted);
+      }
+    });
+
+    socket.on('error', (err) => {
+      clearTimeout(timer);
+      finish({ ok: false, method: 'ebkn_tcp', punches: [], connected: false, error: err.message });
+    });
+
+    socket.on('close', () => {
+      clearTimeout(timer);
+      const extracted = extractFromResponse(rawBuf);
+      if (extracted) return finish(extracted);
+      finish({
+        ok: false,
+        method: 'ebkn_tcp',
+        punches: [],
+        bytes_received: rawBuf.length,
+        connected: true,
+        note: 'Device closed TCP connection after handshake without returning logs.'
+      });
+    });
+  });
+}
+
+// ---------- Active HTTP Pull Probe (Port 80 / 8080 Device Web Endpoints) ----------
+function pullViaDeviceHttp(ip, port = 80, timeoutMs = 3000) {
+  return new Promise((resolve) => {
+    const req = http.get({ host: ip, port, path: '/form/Download?uid=1', timeout: timeoutMs }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        const punches = parseAdmsAttlogText(text);
+        resolve({ ok: punches.length > 0, method: 'device_http', punches });
+      });
+    });
+    req.on('timeout', () => { req.destroy(); resolve({ ok: false, method: 'device_http', punches: [] }); });
+    req.on('error', () => resolve({ ok: false, method: 'device_http', punches: [] }));
+  });
+}
+
+// ---------- Unified Multi-Protocol Pull Orchestrator ----------
+async function pullPunchesFromDevice(device, { timeoutMs = 4500 } = {}) {
+  const sn = String(device?.serial_number || device?.id || '').trim();
+  const ip = String(device?.ip || '').trim();
+  const port = Number(device?.port || 5005);
+  const proto = String(device?.protocol || 'ebkn_fkweb');
+
+  // 1. If device has an active live WebSocket F500 connection, trigger GetAllGLog immediately!
+  const wsEntry = sn ? activeWsSockets.get(sn.toUpperCase()) : null;
+  if (wsEntry && wsEntry.socket && !wsEntry.socket.destroyed) {
+    try {
+      wsEntry.socket.write(encodeWsTextFrame(buildGetAllGLogXml(sn)));
+      return {
+        ok: true,
+        method: 'ebkn_ws_live',
+        queued: true,
+        punches: [],
+        message: `Sent live GetAllGLog download command over active WebSocket to ${device.name} (${sn}). Punches will appear in the Live Feed within seconds.`
+      };
+    } catch (_err) {
+      unregisterWsDevice(wsEntry.socket);
+    }
+  }
+
+  // 2. Try Direct TCP Pull if IP is configured
+  let directAttempt = null;
+  if (ip) {
+    if (port === 4370 || proto === 'zkteco_adms' || proto === 'essl_adms') {
+      directAttempt = await pullViaZkTcp(ip, port === 8080 ? 4370 : port, timeoutMs);
+      if (directAttempt.ok && directAttempt.punches.length > 0) {
+        return {
+          ok: true,
+          method: directAttempt.method,
+          queued: false,
+          punches: directAttempt.punches,
+          message: `Downloaded ${directAttempt.punches.length} punch(es) directly from ${device.name} (${ip}:${port}).`
+        };
+      }
+    }
+
+    const ebknAttempt = await pullViaEbknTcp(ip, port, sn, timeoutMs);
+    if (ebknAttempt.ok && ebknAttempt.punches.length > 0) {
+      return {
+        ok: true,
+        method: ebknAttempt.method,
+        queued: false,
+        punches: ebknAttempt.punches,
+        message: `Downloaded ${ebknAttempt.punches.length} punch(es) directly from ${device.name} (${ip}:${port}).`
+      };
+    }
+    directAttempt = directAttempt || ebknAttempt;
+
+    if (port === 80 || port === 8080) {
+      const httpAttempt = await pullViaDeviceHttp(ip, port, 2500);
+      if (httpAttempt.ok && httpAttempt.punches.length > 0) {
+        return {
+          ok: true,
+          method: httpAttempt.method,
+          queued: false,
+          punches: httpAttempt.punches,
+          message: `Downloaded ${httpAttempt.punches.length} punch(es) via HTTP from ${device.name}.`
+        };
+      }
+    }
+  }
+
+  // 3. Queue FkWeb / ADMS pull command for the device's next automatic heartbeat
+  if (sn) {
+    queueDeviceCommand(sn, 'GetAllGLog');
+  }
+
+  return {
+    ok: true,
+    method: 'push_command_queued',
+    queued: true,
+    punches: [],
+    direct_tcp_connected: Boolean(directAttempt?.connected),
+    diagnostic: directAttempt?.note || directAttempt?.error || '',
+    message: directAttempt?.connected
+      ? `Connected to ${ip}:${port} and queued GetAllGLog download command for ${sn}. Make sure on your Secureye device (Menu -> Comm -> Cloud Server Setting) Server IP points to this PC's LAN IP on port 8080 (FkWeb), 8089 (WebSocket), or 5005 (LogClient TCP) so the device pushes all logs immediately.`
+      : `Queued GetAllGLog download command for ${sn}. It will download automatically on the device's next check-in.`
+  };
 }
 
 // ---------- Unified Event Handler with Passive Auto-Detect Quarantine ----------
@@ -269,13 +737,21 @@ function handleEbknEvent(store, parsed, { remoteIp = '', protocolOverride = '' }
 module.exports = {
   extractXmlTag,
   normalizeEbknTimestamp,
+  parseAdmsAttlogText,
   parseFkWebPayload,
   buildFkWebAck,
   parseEbknXmlMessage,
   buildEbknXmlAck,
+  buildGetAllGLogXml,
   buildLockControlXml,
   computeWsAcceptKey,
   encodeWsTextFrame,
   decodeWsFrame,
+  registerWsDevice,
+  unregisterWsDevice,
+  getConnectedWsSerials,
+  queueDeviceCommand,
+  popDeviceCommand,
+  pullPunchesFromDevice,
   handleEbknEvent
 };

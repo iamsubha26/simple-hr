@@ -346,7 +346,7 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=46') && html.includes('payroll_math.js?v=46') && html.includes('modules_extra.js?v=46') && html.includes('ai_sentinel_ui.js?v=46') && html.includes('cloud_sync_ui.js?v=46') && html.includes('app.js?v=46'));
+    assert.ok(html.includes('styles.css?v=47') && html.includes('payroll_math.js?v=47') && html.includes('modules_extra.js?v=47') && html.includes('ai_sentinel_ui.js?v=47') && html.includes('cloud_sync_ui.js?v=47') && html.includes('app.js?v=47'));
     return 'All 5 assets aligned on ?v=44';
   });
 
@@ -536,7 +536,7 @@ function listJsFiles(dir, out = []) {
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=46') && html.includes('icon-192.png?v=46') && html.includes('manifest.json?v=46') && html.includes('v3.7 Final Build'));
+    assert.ok(html.includes('favicon.png?v=47') && html.includes('icon-192.png?v=47') && html.includes('manifest.json?v=47') && html.includes('v3.7 Final Build'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');

@@ -36,6 +36,9 @@ window.HRMS_V2 = (() => {
     bioScanning: false,
     bioPrefill: null,
     liveBoard: null,
+    bioRecentPunches: [],
+    bioAutoRefresh: true,
+    bioPullStatus: null,
     newDeviceToken: null,
     aiStatus: null,
     bulkPreview: null,
@@ -1482,7 +1485,8 @@ window.HRMS_V2 = (() => {
               <h2 style="margin-top:0">Secureye Terminal Setup &amp; Live Punch Tester</h2>
               <div style="font-size:12px;line-height:1.6;margin-bottom:10px;padding:9px;background:var(--bg-soft);border-radius:8px">
                 <div><strong>On Secureye Device:</strong> <code>Menu → Comm → Cloud Server Setting</code></div>
-                <div><strong>FkWeb (HTTP JSON):</strong> Server IP <code>${esc(lanIp)}</code> · Port <code>${netInfo.http_port || 4321}</code> · Path <code>/ebkn</code></div>
+                <div><strong>LAN Receiver:</strong> <span class="badge ${netInfo.bio_lan_enabled ? 'badge-pass' : 'badge-warn'}">${netInfo.bio_lan_enabled ? 'LIVE &amp; LISTENING' : 'OFFLINE'}</span></div>
+                <div><strong>FkWeb / ADMS Push:</strong> Server IP <code>${esc(lanIp)}</code> · Port <code>${netInfo.ebkn_http_port || 8080}</code> · Path <code>/ebkn</code> or <code>/iclock/cdata</code></div>
                 <div><strong>WebSocket (F500):</strong> <code>${esc(lanIp)}:${netInfo.ebkn_ws_port || 8089}</code> · <strong>LogClient TCP:</strong> <code>${esc(lanIp)}:${netInfo.ebkn_tcp_port || 5005}</code></div>
                 <div><strong>ADMS / HMAC Push:</strong> <code>${esc(origin)}/iclock/cdata</code> · <code>${esc(origin)}/api/biometric/push</code></div>
               </div>
@@ -1513,7 +1517,21 @@ window.HRMS_V2 = (() => {
           </div>
 
           <div class="card" style="margin-top:14px">
-            <h2 style="margin-top:0">Total Biometric Device Management (${devices.length})</h2>
+            <div class="toolbar" style="margin-bottom:8px">
+              <h2 style="margin:0">Total Biometric Device Management (${devices.length})</h2>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer">
+                  <input type="checkbox" id="bio-auto-refresh-chk" ${v2State.bioAutoRefresh ? 'checked' : ''} />
+                  <span>Auto-Refresh Live (5s)</span>
+                </label>
+                <button class="btn btn-sm" id="btn-bio-refresh-now">Refresh Live Feed</button>
+              </div>
+            </div>
+            ${v2State.bioPullStatus ? `
+              <div style="margin-bottom:10px;padding:10px 12px;border-radius:8px;font-size:12.5px;background:var(--bg-soft);border-left:4px solid ${v2State.bioPullStatus.imported > 0 ? '#0f766e' : '#2563eb'}">
+                <strong>${esc(v2State.bioPullStatus.title || 'Device Sync Status')}:</strong> ${esc(v2State.bioPullStatus.message || '')}
+              </div>
+            ` : ''}
             <div class="table-wrap">
               <table>
                 <thead><tr><th>Name &amp; Model</th><th>Serial Number</th><th>Branch</th><th>LAN IP:Port</th><th>Protocol</th><th>Status</th><th class="num">Punches</th><th>Actions</th></tr></thead>
@@ -1533,12 +1551,42 @@ window.HRMS_V2 = (() => {
                         </td>
                         <td class="num">${d.total_punches || 0}</td>
                         <td style="display:flex;gap:4px;flex-wrap:wrap">
-                          <button class="btn btn-sm" data-edit-biodev="${esc(d.id)}">Edit</button>
+                          <button class="btn btn-primary btn-sm" data-pull-biodev="${esc(d.id)}">Download Punches</button>
                           ${d.ip ? `<button class="btn btn-sm" data-ping-biodev="${esc(d.id)}">Ping</button>` : ''}
+                          <button class="btn btn-sm" data-edit-biodev="${esc(d.id)}">Edit</button>
                           <button class="btn btn-sm" data-toggle-biodev="${esc(d.id)}" data-active="${d.active ? '1' : '0'}">${d.active ? 'Pause' : 'Resume'}</button>
                           <button class="btn btn-sm" data-rotate-biodev="${esc(d.id)}">Rotate Key</button>
                           <button class="btn btn-danger btn-sm" data-del-biodev="${esc(d.id)}">Revoke</button>
                         </td>
+                      </tr>
+                    `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:14px">
+            <div class="toolbar" style="margin-bottom:8px">
+              <div>
+                <h2 style="margin:0">Live Biometric Punch Stream (Last ${(v2State.bioRecentPunches || []).length} Punches)</h2>
+                <p class="sub" style="margin:2px 0 0">Shows every raw punch received from your Secureye/ZKTeco machine — including unmapped PINs so nothing is ever hidden.</p>
+              </div>
+              ${(v2State.bioUnmappedPins || []).length > 0 ? `<button class="btn btn-primary btn-sm" id="btn-map-unmapped-pins">Map ${v2State.bioUnmappedPins.length} Unmapped PIN(s)</button>` : ''}
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Timestamp</th><th>Device</th><th>Machine PIN</th><th>Employee</th><th>Mode</th><th>Status</th></tr></thead>
+                <tbody>
+                  ${(v2State.bioRecentPunches || []).length === 0
+                    ? '<tr><td colspan="6" style="text-align:center;padding:14px;color:var(--muted)">Waiting for punches… Click <strong>Download Punches</strong> above or punch on your biometric terminal.</td></tr>'
+                    : (v2State.bioRecentPunches || []).slice(0, 25).map((p) => `
+                      <tr>
+                        <td class="mono">${esc(p.timestamp || p.received_at || '—')}</td>
+                        <td>${esc(p.device_name || p.device_id || '—')}</td>
+                        <td class="mono"><strong>${esc(p.pin || '—')}</strong></td>
+                        <td>${p.employee_name ? `<strong>${esc(p.employee_name)}</strong> <span class="mono" style="color:var(--muted)">(${esc(p.employee_code || '')})</span>` : '<span class="badge badge-warn">Unmapped PIN</span>'}</td>
+                        <td>${Number(p.in_out_mode) === 1 ? 'Check-Out' : 'Check-In'}</td>
+                        <td><span class="badge ${p.mapped ? 'badge-pass' : 'badge-warn'}">${p.mapped ? 'SYNCED' : 'NEEDS PIN MAP'}</span></td>
                       </tr>
                     `).join('')}
                 </tbody>
@@ -1769,6 +1817,7 @@ window.HRMS_V2 = (() => {
           v2State.bioUnmappedPins = d.data.unmapped_pins || [];
           v2State.bioNetwork = d.data.network || null;
           v2State.liveBoard = d.data.live_board || null;
+          v2State.bioRecentPunches = d.data.recent_punches || [];
         }
         if (ai.data.ok) v2State.aiStatus = ai.data;
       } else if (view === 'qa') {
@@ -2051,6 +2100,85 @@ window.HRMS_V2 = (() => {
         };
       };
     });
+
+    document.querySelectorAll('[data-pull-biodev]').forEach((btn) => {
+      btn.onclick = async () => {
+        const origText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = 'Downloading...';
+        try {
+          const r = await apiFetch(`/api/biometric/devices/${encodeURIComponent(btn.dataset.pullBiodev)}/pull`, { method: 'POST', body: {} });
+          if (!r.data.ok) {
+            showToast(r.data.error || 'Download failed');
+          } else {
+            v2State.bioPullStatus = {
+              title: r.data.imported > 0 ? `Downloaded ${r.data.imported} Punch(es)` : 'Device Sync Update',
+              message: r.data.message || 'Completed',
+              imported: r.data.imported || 0
+            };
+            if (r.data.live_board) v2State.liveBoard = r.data.live_board;
+            if (Array.isArray(r.data.recent_punches)) v2State.bioRecentPunches = r.data.recent_punches;
+            if (Array.isArray(r.data.unmapped_pins)) v2State.bioUnmappedPins = r.data.unmapped_pins;
+            showToast(r.data.message || 'Device download completed');
+          }
+          await loadViewData('operations');
+          window.render();
+        } finally {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }
+      };
+    });
+
+    const bioRefBtn = document.getElementById('btn-bio-refresh-now');
+    if (bioRefBtn) {
+      bioRefBtn.onclick = async () => {
+        await loadViewData('operations');
+        window.render();
+        showToast('Live biometric feed refreshed');
+      };
+    }
+
+    const bioMapBtn = document.getElementById('btn-map-unmapped-pins');
+    if (bioMapBtn) {
+      bioMapBtn.onclick = () => {
+        document.getElementById('btn-open-pin-mapper')?.click();
+      };
+    }
+
+    const bioAutoChk = document.getElementById('bio-auto-refresh-chk');
+    if (bioAutoChk) {
+      bioAutoChk.onchange = (e) => {
+        v2State.bioAutoRefresh = Boolean(e.target.checked);
+      };
+    }
+
+    if (!window.__simpleHrBioPollTimer) {
+      window.__simpleHrBioPollTimer = setInterval(async () => {
+        if (document.visibilityState !== 'visible') return;
+        if (window.state?.view !== 'operations' || v2State.opsTab !== 'biometric_live') return;
+        if (!v2State.bioAutoRefresh) return;
+        try {
+          const d = await apiFetch('/api/biometric/devices');
+          if (d.data?.ok) {
+            const prevCount = (v2State.bioRecentPunches || []).length;
+            const prevTop = v2State.bioRecentPunches?.[0]?.timestamp || '';
+            v2State.bioDevices = d.data.devices || [];
+            v2State.bioPending = d.data.pending_devices || [];
+            v2State.bioUnmappedPins = d.data.unmapped_pins || [];
+            v2State.bioNetwork = d.data.network || null;
+            v2State.liveBoard = d.data.live_board || null;
+            v2State.bioRecentPunches = d.data.recent_punches || [];
+            const newTop = v2State.bioRecentPunches?.[0]?.timestamp || '';
+            if (v2State.bioRecentPunches.length !== prevCount || newTop !== prevTop) {
+              window.render();
+            }
+          }
+        } catch (err) {
+          console.warn('[SimpleHR] Bio live poll warning:', err.message);
+        }
+      }, 5000);
+    }
 
     document.querySelectorAll('[data-ping-biodev]').forEach((btn) => {
       btn.onclick = async () => {

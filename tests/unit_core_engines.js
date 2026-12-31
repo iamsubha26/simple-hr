@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 const cs = require('../app/lib/cloud_sync_engine');
+const ebkn = require('../app/lib/ebkn_protocol');
 'use strict';
 
 // ============================================================================
@@ -236,6 +237,24 @@ test('cloud_sync: 1-click credentials.json import & zero-passphrase auto-encrypt
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+
+test('ebkn_protocol: ADMS plain-text ATTLOG parser, command queue & FkWeb ack', () => {
+  const rows = ebkn.parseAdmsAttlogText('101\t2026-12-31 09:30:12\t0\t1\n102\t2026-12-31 09:35:00\t1\t15');
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].pin, '101');
+  assert.equal(rows[0].timestamp, '2026-12-31 09:30:12');
+  assert.equal(rows[1].in_out_mode, 1);
+
+  const q = ebkn.queueDeviceCommand('102022030000365', 'GetAllGLog');
+  assert.ok(q && q.id);
+  const popped = ebkn.popDeviceCommand('102022030000365');
+  assert.equal(popped.type, 'GetAllGLog');
+  assert.equal(ebkn.popDeviceCommand('102022030000365'), null);
+
+  const ack = ebkn.buildFkWebAck({ ok: true, pendingCmd: popped });
+  assert.equal(ack.cmd, 'GET_LOG_DATA');
 });
 
 console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);
