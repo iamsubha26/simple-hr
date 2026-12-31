@@ -1150,7 +1150,24 @@ const server = http.createServer(async (req, res) => {
       const targetEmp = pullEmpId ? (store.employees || []).find((e) => e.id === pullEmpId) : null;
       const targetPin = targetEmp ? String(targetEmp.biometric_pin || '').trim().toUpperCase() : pullPinRaw;
 
-      const pullRes = await pullPunchesFromDevice(dev, { timeoutMs: 30000 });
+      const toFkStart = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d.replace(/-/g, '')}000000` : '');
+      const toFkEnd = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d.replace(/-/g, '')}235959` : '');
+      let fkBeginTime = '';
+      let fkEndTime = '';
+      if (pullMode === 'daywise' && pullDate) {
+        fkBeginTime = toFkStart(pullDate);
+        fkEndTime = toFkEnd(pullDate);
+      } else if (pullMode === 'monthwise' && /^\d{4}-\d{2}$/.test(pullMonth)) {
+        const [y, m] = pullMonth.split('-').map(Number);
+        const lastDay = String(new Date(y, m, 0).getDate()).padStart(2, '0');
+        fkBeginTime = `${pullMonth.replace('-', '')}01000000`;
+        fkEndTime = `${pullMonth.replace('-', '')}${lastDay}235959`;
+      } else if (pullMode === 'datewise' || pullMode === 'individual') {
+        fkBeginTime = toFkStart(pullFrom);
+        fkEndTime = toFkEnd(pullTo);
+      }
+
+      const pullRes = await pullPunchesFromDevice(dev, { timeoutMs: 30000, beginTime: fkBeginTime, endTime: fkEndTime });
       const existingKeys = new Set(
         (store.biometric_live_punches || []).map((p) => `${p.device_id}|${p.pin}|${p.date}|${p.time}`)
       );
@@ -1304,17 +1321,19 @@ const server = http.createServer(async (req, res) => {
       const store = readRawStore();
       const ev = handleEbknEvent(store, parsed, { remoteIp: clientIp, protocolOverride: parsed.protocol });
       if (!ev.ok) return sendJson(res, 400, ev);
+      const isHistoryResult = String(parsed.cmd || '').toLowerCase() === 'send_cmd_result' && (ev.processed || 0) > 0;
       saveStoreACID(store, `ebkn:${parsed.device_sn}`, 'device', {
         bypassLockCheck: true,
-        auditAction: ev.quarantined ? 'ebkn_device_quarantined' : (ev.processed > 0 ? 'ebkn_live_punch' : 'ebkn_device_heartbeat'),
-        auditReason: `EBKN FkWeb ${parsed.cmd} from ${parsed.device_sn} (${clientIp})`
+        auditAction: ev.quarantined ? 'ebkn_device_quarantined' : (isHistoryResult ? 'ebkn_history_pull_received' : (ev.processed > 0 ? 'ebkn_live_punch' : 'ebkn_device_heartbeat')),
+        auditReason: `EBKN FkWeb ${parsed.cmd} from ${parsed.device_sn} (${clientIp})${isHistoryResult ? ` — ${ev.processed} historical punch(es)` : ''}`
       });
       const isCmdPoll = String(parsed.cmd || '').toLowerCase() === 'receive_cmd';
       const pendingCmd = (!ev.quarantined && (isCmdPoll || parsed.punches.length === 0)) ? popDeviceCommand(parsed.device_sn) : null;
       recordBioTraffic({
         ip: clientIp, port: PORT, protocol: parsed.protocol, method: req.method, path: pathname,
         request_code: parsed.cmd, device_sn: parsed.device_sn, bytes: rawBuf.length,
-        punches: ev.processed || 0, status: ev.quarantined ? 'quarantined' : (pendingCmd ? 'cmd_sent' : 'ok')
+        punches: ev.processed || 0, status: ev.quarantined ? 'quarantined' : (pendingCmd ? 'cmd_sent' : 'ok'),
+        preview: isHistoryResult ? `Pulled ${ev.processed} historical punch(es) via FkWeb GET_LOG_DATA` : ''
       });
       const ct = String(req.headers['content-type'] || '').toLowerCase();
       if (ct.includes('application/octet-stream') || parsed.is_hs102) {
@@ -2307,17 +2326,19 @@ function startOptionalEbknLanListeners() {
         }
         const store = readRawStore();
         const ev = handleEbknEvent(store, parsed, { remoteIp, protocolOverride: parsed.protocol });
+        const isHistoryResult = String(parsed.cmd || '').toLowerCase() === 'send_cmd_result' && (ev.processed || 0) > 0;
         saveStoreACID(store, `ebkn:${parsed.device_sn}`, 'device', {
           bypassLockCheck: true,
-          auditAction: ev.quarantined ? 'ebkn_device_quarantined' : (ev.processed > 0 ? 'ebkn_live_punch' : 'ebkn_device_heartbeat'),
-          auditReason: `LAN ${parsed.protocol} ${parsed.cmd} from ${parsed.device_sn} (${remoteIp})`
+          auditAction: ev.quarantined ? 'ebkn_device_quarantined' : (isHistoryResult ? 'ebkn_history_pull_received' : (ev.processed > 0 ? 'ebkn_live_punch' : 'ebkn_device_heartbeat')),
+          auditReason: `LAN ${parsed.protocol} ${parsed.cmd} from ${parsed.device_sn} (${remoteIp})${isHistoryResult ? ` — ${ev.processed} historical punch(es)` : ''}`
         });
         const isCmdPoll = String(parsed.cmd || '').toLowerCase() === 'receive_cmd';
         const pendingCmd = (!ev.quarantined && (isCmdPoll || parsed.punches.length === 0)) ? popDeviceCommand(parsed.device_sn) : null;
         recordBioTraffic({
           ip: remoteIp, port: lanHttpPort, protocol: parsed.protocol, method: 'POST', path: p,
           request_code: parsed.cmd, device_sn: parsed.device_sn, bytes: rawBuf.length,
-          punches: ev.processed || 0, status: ev.quarantined ? 'quarantined' : (pendingCmd ? 'cmd_sent' : 'ok')
+          punches: ev.processed || 0, status: ev.quarantined ? 'quarantined' : (pendingCmd ? 'cmd_sent' : 'ok'),
+          preview: isHistoryResult ? `Pulled ${ev.processed} historical punch(es) via FkWeb GET_LOG_DATA` : ''
         });
         const ct = String(req.headers['content-type'] || '').toLowerCase();
         if (ct.includes('application/json') && !parsed.is_hs102) {

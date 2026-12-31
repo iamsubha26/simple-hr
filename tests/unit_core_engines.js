@@ -655,4 +655,62 @@ test('Biometric First-In/Last-Out summary (Daywise/Datewise/Monthwise/All), Indi
   assert.ok(xlsxExp.buffer.length > 200);
 });
 
+// 19. FkWeb GET_LOG_DATA send_cmd_result BIN_1 binary log array decoding & begin_time/end_time command params
+test('FkWeb GET_LOG_DATA send_cmd_result BIN_1 binary array decoding & date-range params', () => {
+  const packFkDate = (y, mo, d, h, mi) => ((y & 0x0fff) | ((mo & 0x0f) << 12) | ((d & 0x1f) << 16) | ((h & 0x1f) << 21) | ((mi & 0x3f) << 26)) >>> 0;
+  const makeRec12 = (empId, ioMode, verifyByte, y, mo, d, h, mi) => {
+    const b = Buffer.alloc(12, 0);
+    b[0] = 0x10 | (ioMode & 0x0f);
+    b[1] = verifyByte;
+    b.writeUInt32LE(empId, 4);
+    b.writeUInt32LE(packFkDate(y, mo, d, h, mi), 8);
+    return b;
+  };
+
+  // 1. Verify queueDeviceCommand + buildFkWebHttpResponse embeds begin_time / end_time
+  const queued = ebkn.queueDeviceCommand('102022030000365', 'GetAllGLog', {
+    begin_time: '20261201000000',
+    end_time: '20261231235959'
+  });
+  const popped = ebkn.popDeviceCommand('102022030000365');
+  assert.equal(popped.id, queued.id);
+  const httpResp = ebkn.buildFkWebHttpResponse({ ok: true, transId: '501', pendingCmd: popped });
+  assert.equal(httpResp.headers.cmd_code, 'GET_LOG_DATA');
+  const paramLen = httpResp.body.readUInt32LE(0);
+  const paramJson = JSON.parse(httpResp.body.subarray(4, 4 + paramLen).toString('utf8'));
+  assert.equal(paramJson.begin_time, '20261201000000');
+  assert.equal(paramJson.end_time, '20261231235959');
+
+  // 2. Verify send_cmd_result hybrid payload with BIN_1 12-byte bitpacked records
+  const metaJson = Buffer.from(JSON.stringify({
+    log_count: 2,
+    one_log_size: 12,
+    log_array: 'BIN_1'
+  }), 'utf8');
+  const metaLen = Buffer.alloc(4);
+  metaLen.writeUInt32LE(metaJson.length, 0);
+  const bin1Payload = Buffer.concat([
+    makeRec12(15, 0, 33, 2026, 12, 10, 9, 15),
+    makeRec12(15, 1, 33, 2026, 12, 10, 18, 5)
+  ]);
+  const bin1Len = Buffer.alloc(4);
+  bin1Len.writeUInt32LE(bin1Payload.length, 0);
+  const wireBuf = Buffer.concat([metaLen, metaJson, bin1Len, bin1Payload]);
+
+  const parsed = ebkn.parseFkWebPayload(wireBuf, {
+    request_code: 'send_cmd_result',
+    dev_id: '102022030000365',
+    trans_id: popped.id
+  });
+  assert.equal(parsed.device_sn, '102022030000365');
+  assert.equal(parsed.cmd, 'send_cmd_result');
+  assert.equal(parsed.punches.length, 2);
+  assert.equal(parsed.punches[0].pin, '15');
+  assert.equal(parsed.punches[0].timestamp, '2026-12-10 09:15:00');
+  assert.equal(parsed.punches[0].in_out_mode, 0);
+  assert.equal(parsed.punches[1].pin, '15');
+  assert.equal(parsed.punches[1].timestamp, '2026-12-10 18:05:00');
+  assert.equal(parsed.punches[1].in_out_mode, 1);
+});
+
 console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);

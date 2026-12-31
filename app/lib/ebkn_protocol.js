@@ -72,13 +72,15 @@ function getConnectedWsSerials() {
   return out;
 }
 
-function queueDeviceCommand(deviceSn, cmdType = 'GetAllGLog') {
+function queueDeviceCommand(deviceSn, cmdType = 'GetAllGLog', params = {}) {
   const sn = String(deviceSn || '').trim().toUpperCase();
   if (!sn) return null;
   const list = pendingDeviceCommands.get(sn) || [];
+  const cleanParams = (params && typeof params === 'object') ? { ...params } : {};
   const item = {
     id: `${Date.now()}${Math.floor(Math.random() * 1000)}`,
     type: cmdType,
+    params: cleanParams,
     createdAt: new Date().toISOString()
   };
   list.push(item);
@@ -150,8 +152,8 @@ function decodeFkIoMode(rawMode) {
   return n >= 0 ? Math.floor(n) : 0;
 }
 
-// Extracts JSON from Secureye/EBKN FkWeb hybrid binary payloads:
-//   [4-byte LE uint32 length][UTF-8 JSON][optional binary face photo / log tail]
+// Extracts JSON + trailing BIN_1/BIN_2/... binary blocks from Secureye/EBKN FkWeb hybrid payloads:
+//   [4-byte LE uint32 jsonLen][UTF-8 JSON]([4-byte LE uint32 binLen][binary block])*
 function extractHybridJson(rawInput) {
   if (!rawInput) return null;
   if (Buffer.isBuffer(rawInput)) {
@@ -160,7 +162,18 @@ function extractHybridJson(rawInput) {
       if (len >= 2 && len <= rawInput.length - 4 && rawInput[4] === 0x7b) {
         const slice = rawInput.subarray(4, 4 + len).toString('utf8').replace(/\0+$/, '').trim();
         try {
-          return { parsed: JSON.parse(slice), jsonText: slice };
+          const parsed = JSON.parse(slice);
+          const binaryBlocks = {};
+          let cursor = 4 + len;
+          let binIdx = 1;
+          while (cursor + 4 <= rawInput.length) {
+            const blkLen = rawInput.readUInt32LE(cursor);
+            if (blkLen === 0 || cursor + 4 + blkLen > rawInput.length) break;
+            binaryBlocks[`BIN_${binIdx}`] = rawInput.subarray(cursor + 4, cursor + 4 + blkLen);
+            cursor += 4 + blkLen;
+            binIdx += 1;
+          }
+          return { parsed, jsonText: slice, binaryBlocks };
         } catch (err) { console.warn('[EBKN] length-prefixed JSON fallback:', err.message); }
       }
     }
@@ -225,6 +238,102 @@ function parseAdmsAttlogText(rawText) {
   return punches;
 }
 
+// Decodes FkWeb GET_LOG_DATA binary log arrays (BIN_1) returned via send_cmd_result.
+// Supports 12-byte bitpacked records (M50/M60/M61/S-FB4K), 16-byte extended records, 40-byte ZK records, and text/JSON fallback.
+function decodeFkBinGLogArray(binBuf, { logCount = 0, oneLogSize = 0 } = {}) {
+  if (!Buffer.isBuffer(binBuf) || binBuf.length < 8) return [];
+
+  // 1. Check if BIN_1 is UTF-8 JSON or plain-text ATTLOG
+  const firstByte = binBuf[0];
+  if (firstByte === 0x5b || firstByte === 0x7b) {
+    try {
+      const parsed = JSON.parse(binBuf.toString('utf8').replace(/\0+$/, '').trim());
+      const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.log_array) ? parsed.log_array : []);
+      if (arr.length > 0) {
+        return arr.map((r) => ({
+          pin: normalizeBiometricPin(r.user_id || r.UserID || r.enroll_id || r.pin || ''),
+          timestamp: normalizeEbknTimestamp(r.io_time || r.DateTime || r.time || r.timestamp),
+          verify_mode: String(r.verify_mode || r.VerifyMode || 'face_or_finger').trim(),
+          in_out_mode: decodeFkIoMode(r.io_mode ?? r.InOut ?? r.in_out_mode ?? 0)
+        })).filter((p) => p.pin);
+      }
+    } catch (err) { console.warn('[EBKN] BIN_1 JSON probe skipped:', err.message); }
+  }
+
+  const declaredSize = Number(oneLogSize || 0);
+  const declaredCount = Number(logCount || 0);
+  const stride = (declaredSize >= 8 && declaredSize <= 128)
+    ? declaredSize
+    : (declaredCount > 0 && binBuf.length >= declaredCount * 8 ? Math.floor(binBuf.length / declaredCount) : 12);
+
+  if (stride === 40) {
+    const zkPunches = parseZkAttlogBuffer(binBuf);
+    if (zkPunches.length > 0) return zkPunches;
+  }
+
+  const count = declaredCount > 0
+    ? Math.min(declaredCount, Math.floor(binBuf.length / stride))
+    : Math.floor(binBuf.length / stride);
+
+  const punches = [];
+  const pad = (n) => String(n).padStart(2, '0');
+
+  for (let i = 0; i < count; i += 1) {
+    const off = i * stride;
+    if (stride === 12) {
+      const rec = decodeFkAttendRecord12(binBuf, off);
+      if (rec) punches.push(rec);
+      continue;
+    }
+    const recAt0 = decodeFkAttendRecord12(binBuf, off);
+    if (recAt0) {
+      punches.push(recAt0);
+      continue;
+    }
+    if (stride >= 16) {
+      const recAt4 = decodeFkAttendRecord12(binBuf, off + 4);
+      if (recAt4) {
+        punches.push(recAt4);
+        continue;
+      }
+      // EBKN M61BH 16-byte struct variant: [empId u32 LE][io u8][verify u8][pad 2B][year u16 LE][mo][day][hr][min][sec][pad]
+      const empId = binBuf.readUInt32LE(off);
+      const yr = binBuf.readUInt16LE(off + 8);
+      const mo = binBuf[off + 10];
+      const dy = binBuf[off + 11];
+      const hr = binBuf[off + 12];
+      const mi = binBuf[off + 13];
+      const sc = binBuf[off + 14];
+      if (empId > 0 && empId !== 0xffffffff && yr >= 2000 && yr <= 2099 && mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && hr <= 23 && mi <= 59 && sc <= 59) {
+        const ioLow = binBuf[off + 4] & 0x0f;
+        punches.push({
+          pin: String(empId),
+          timestamp: `${yr}-${pad(mo)}-${pad(dy)} ${pad(hr)}:${pad(mi)}:${pad(sc)}`,
+          in_out_mode: ioLow <= 5 ? ioLow : 0,
+          verify_mode: 'face_or_finger'
+        });
+        continue;
+      }
+    }
+    if (stride >= 20) {
+      const chunkText = binBuf.subarray(off, off + stride).toString('ascii').replace(/\0+/g, ' ').trim();
+      const tsMatch = chunkText.match(/(\d{4}[-/]?\d{2}[-/]?\d{2}[ T]?\d{2}:?\d{2}:?\d{2})/);
+      const pinMatch = chunkText.match(/^([A-Za-z0-9_-]{1,16})/);
+      if (tsMatch && pinMatch) {
+        punches.push({
+          pin: normalizeBiometricPin(pinMatch[1]),
+          timestamp: normalizeEbknTimestamp(tsMatch[1]),
+          in_out_mode: 0,
+          verify_mode: 'face_or_finger'
+        });
+      }
+    }
+  }
+
+  if (punches.length > 0) return punches;
+  return parseAdmsAttlogText(binBuf.toString('utf8'));
+}
+
 // ---------- 1. FkWeb / FKDataHS102 HTTP POST Binary/JSON/XML/Text Parser ----------
 function parseFkWebPayload(body, headers = {}) {
   const hdrs = {};
@@ -237,10 +346,12 @@ function parseFkWebPayload(body, headers = {}) {
   const hdrTrans = String(hdrs['trans_id'] || '').trim();
 
   let obj = null;
+  let binaryBlocks = {};
   if (Buffer.isBuffer(body) || typeof body === 'string') {
     const hybrid = extractHybridJson(body);
     if (hybrid && hybrid.parsed && typeof hybrid.parsed === 'object') {
       obj = hybrid.parsed;
+      binaryBlocks = hybrid.binaryBlocks || {};
     } else {
       const text = Buffer.isBuffer(body) ? body.toString('utf8') : body;
       const trimmed = text.trim();
@@ -297,12 +408,25 @@ function parseFkWebPayload(body, headers = {}) {
                 ? [obj]
                 : [];
 
-  const punches = rawLogs.map((r) => ({
+  let punches = rawLogs.map((r) => ({
     pin: normalizeBiometricPin(r.user_id || r.UserID || r.enroll_id || r.pin || r.EmpCode || ''),
     timestamp: normalizeEbknTimestamp(r.io_time || r.DateTime || r.time || r.timestamp || r.verify_time),
     verify_mode: String(r.verify_mode || r.VerifyMode || 'face_or_finger').trim(),
     in_out_mode: decodeFkIoMode(r.io_mode ?? r.InOut ?? r.in_out_mode ?? 0)
   })).filter((p) => p.pin);
+
+  // Decode FkWeb send_cmd_result BIN_1 binary log_array payloads (GET_LOG_DATA)
+  if (punches.length === 0 && Object.keys(binaryBlocks).length > 0) {
+    const binRef = [obj.log_array, obj.glog_array, obj.log_data, obj.glog_data]
+      .find((v) => typeof v === 'string' && /^BIN_\d+$/i.test(v.trim()));
+    const refKey = binRef ? binRef.trim().toUpperCase() : (Number(obj.log_count || 0) > 0 ? 'BIN_1' : '');
+    if (refKey && Buffer.isBuffer(binaryBlocks[refKey])) {
+      punches = decodeFkBinGLogArray(binaryBlocks[refKey], {
+        logCount: Number(obj.log_count || 0),
+        oneLogSize: Number(obj.one_log_size || 0)
+      });
+    }
+  }
 
   return {
     protocol: isHs102 ? 'fkdata_hs102' : 'ebkn_fkweb',
@@ -312,6 +436,14 @@ function parseFkWebPayload(body, headers = {}) {
     trans_id: transId,
     firmware,
     punches
+  };
+}
+
+function buildFkWebCmdParams(pendingCmd) {
+  const p = (pendingCmd && pendingCmd.params && typeof pendingCmd.params === 'object') ? pendingCmd.params : {};
+  return {
+    begin_time: String(p.begin_time || ''),
+    end_time: String(p.end_time || '')
   };
 }
 
@@ -325,7 +457,7 @@ function buildFkWebAck({ ok = true, transId = '', responseCode = 'OK', message =
   if (pendingCmd) {
     base.cmd = pendingCmd.type === 'GetAllGLog' ? 'GET_LOG_DATA' : pendingCmd.type;
     base.trans_id = String(pendingCmd.id || base.trans_id);
-    base.cmd_param = { begin_time: '', end_time: '' };
+    base.cmd_param = buildFkWebCmdParams(pendingCmd);
   }
   return base;
 }
@@ -356,7 +488,7 @@ function buildFkWebHttpResponse({ ok = true, transId = '', responseCode = 'OK', 
   if (pendingCmd) {
     headers.cmd_code = pendingCmd.type === 'GetAllGLog' ? 'GET_LOG_DATA' : String(pendingCmd.type);
     headers.trans_id = String(pendingCmd.id || headers.trans_id);
-    const paramBuf = Buffer.from(JSON.stringify({ begin_time: '', end_time: '' }), 'utf8');
+    const paramBuf = Buffer.from(JSON.stringify(buildFkWebCmdParams(pendingCmd)), 'utf8');
     const lenBuf = Buffer.alloc(4);
     lenBuf.writeUInt32LE(paramBuf.length, 0);
     body = Buffer.concat([lenBuf, paramBuf]);
@@ -1109,11 +1241,15 @@ async function pullViaFkAttendTcp(ip, port = 5005, { machineNo = 1, deviceSn = '
 }
 
 // ---------- Unified Multi-Protocol Pull Orchestrator ----------
-async function pullPunchesFromDevice(device, { timeoutMs = 10000 } = {}) {
+async function pullPunchesFromDevice(device, { timeoutMs = 10000, beginTime = '', endTime = '' } = {}) {
   const sn = String(device?.serial_number || device?.id || '').trim();
   const ip = String(device?.ip || '').trim();
   const port = Number(device?.port || 5005);
   const proto = String(device?.protocol || 'ebkn_fkweb');
+  const cmdParams = {
+    begin_time: String(beginTime || '').trim(),
+    end_time: String(endTime || '').trim()
+  };
 
   // 1. If device has an active live WebSocket F500 connection, trigger GetAllGLog immediately!
   const wsEntry = sn ? activeWsSockets.get(sn.toUpperCase()) : null;
@@ -1200,9 +1336,9 @@ async function pullPunchesFromDevice(device, { timeoutMs = 10000 } = {}) {
     }
   }
 
-  // 3. Queue FkWeb / ADMS pull command for the device's next automatic heartbeat
+  // 3. Queue FkWeb / ADMS GET_LOG_DATA pull command for the device's next automatic check-in
   if (sn) {
-    queueDeviceCommand(sn, 'GetAllGLog');
+    queueDeviceCommand(sn, 'GetAllGLog', cmdParams);
   }
 
   return {
@@ -1212,9 +1348,9 @@ async function pullPunchesFromDevice(device, { timeoutMs = 10000 } = {}) {
     punches: [],
     direct_tcp_connected: Boolean(directAttempt?.connected),
     diagnostic: directAttempt?.note || directAttempt?.error || '',
-    message: directAttempt?.connected
-      ? `Connected to ${ip}:${port} and queued GetAllGLog download command for ${sn}. Make sure on your Secureye device (Menu -> Comm -> Cloud Server Setting) Server IP points to this PC's LAN IP on port 8080 (FkWeb), 8089 (WebSocket), or 5005 (LogClient TCP) so the device pushes all logs immediately.`
-      : `Queued GetAllGLog download command for ${sn}. It will download automatically on the device's next check-in.`
+    message: directAttempt?.connected && port === 5005
+      ? `TCP 5005 (LogClient) on Secureye S-FB4K only pushes live punches and does not accept remote history pull commands. Queued GET_LOG_DATA for ${sn} — switch the device in Menu -> Comm -> Cloud Server Setting to FkWeb (HTTP) with Server IP = this PC's LAN IP and Port = 8080 (or WebSocket Port 8089), and all saved history will download automatically within 10-30s.`
+      : `Queued GET_LOG_DATA download command for ${sn}. All saved history will download automatically on the device's next FkWeb/ADMS check-in (port 8080).`
   };
 }
 
@@ -1319,6 +1455,7 @@ module.exports = {
   recordBioTraffic,
   getBioTrafficLog,
   parseAdmsAttlogText,
+  decodeFkBinGLogArray,
   parseFkWebPayload,
   buildFkWebAck,
   buildFkWebHttpResponse,
