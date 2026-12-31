@@ -454,10 +454,9 @@ test('Secureye S-FB4K LogClient XML parser, UploadedLog TransID ACK, AdminLog fi
   assert.equal(parsed.punches[0].verify_mode, 'FP');
 
   const ack = ebkn.buildEbknXmlAck('TimeLog', '102022030000365', true, '10661');
-  assert.ok(ack.includes('<Response>TimeLog</Response>'));
-  assert.ok(ack.includes('<DeviceSerialNo>102022030000365</DeviceSerialNo>'));
+  assert.ok(ack.includes('<Request>UploadedLog</Request>'));
   assert.ok(ack.includes('<TransID>10661</TransID>'));
-  assert.ok(ack.includes('<Result>OK</Result>'));
+  assert.ok(ack.endsWith('\0'));
 
   const adminXml = '<?xml version="1.0"?><Message><TerminalType>M61</TerminalType><TerminalID>1</TerminalID><DeviceSerialNo>102022030000365</DeviceSerialNo><TransID>10662</TransID><Event>AdminLog</Event><Year>2026</Year><Month>12</Month><Day>31</Day><Hour>14</Hour><Minute>11</Minute><Second>00</Second><UserID>1</UserID></Message>';
   const adminParsed = ebkn.parseEbknXmlMessage(adminXml);

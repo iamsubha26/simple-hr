@@ -440,7 +440,9 @@ function buildEbknXmlAck(cmd = 'TimeLog', deviceSn = '', ok = true, transId = ''
   const respTag = String(cmd || 'TimeLog').trim() || 'TimeLog';
   const sn = String(deviceSn || '').trim();
   if (tid) {
-    return `<?xml version="1.0"?><Message><Response>${respTag}</Response><DeviceSerialNo>${sn}</DeviceSerialNo><TransID>${tid}</TransID><Result>${ok ? 'OK' : 'Fail'}</Result></Message>`;
+    // BioFace M61 / Secureye S-FB4K LogClient protocol requires <Request>UploadedLog</Request>
+    // (not <Response>) with matching <TransID> and a trailing NUL terminator (\x00).
+    return `<?xml version="1.0"?><Message><Request>UploadedLog</Request><TransID>${tid}</TransID></Message>\0`;
   }
   return `<Message><Response>${respTag}</Response><DeviceSN>${sn}</DeviceSN><Result>${ok ? 'OK' : 'Fail'}</Result><ServerTime>${new Date().toISOString().slice(0, 19).replace('T', ' ')}</ServerTime></Message>`;
 }

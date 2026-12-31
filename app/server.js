@@ -2348,7 +2348,11 @@ function startOptionalEbknLanListeners() {
           }
         }
         const consumedBytes = Buffer.byteLength(text.slice(0, lastConsumedChar), 'utf8');
-        rawBuf = rawBuf.subarray(consumedBytes);
+        let nextStart = consumedBytes;
+        while (nextStart < rawBuf.length && (rawBuf[nextStart] === 0x00 || rawBuf[nextStart] === 0x0a || rawBuf[nextStart] === 0x0d || rawBuf[nextStart] === 0x20)) {
+          nextStart += 1;
+        }
+        rawBuf = rawBuf.subarray(nextStart);
         return;
       }
 
