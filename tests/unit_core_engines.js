@@ -437,4 +437,46 @@ test('FKAttend / Secureye S-FB4K binary TCP 5005 framing, 12B bitpacked records 
   assert.equal(typeof ebkn.pullViaFkAttendTcp, 'function');
 });
 
+// 15. Secureye S-FB4K / M61 LogClient XML (<DeviceSerialNo>, split <Year>..<Second>, <TransID> UploadedLog ACK, AdminLog ignore, IP fallback)
+test('Secureye S-FB4K LogClient XML parser, UploadedLog TransID ACK, AdminLog filter & IP fallback', () => {
+  const timeLogXml = '<?xml version="1.0"?><Message><TerminalType>M61</TerminalType><TerminalID>1</TerminalID><DeviceSerialNo>102022030000365</DeviceSerialNo><TransID>10661</TransID><Event>TimeLog</Event><Year>2026</Year><Month>12</Month><Day>31</Day><Hour>14</Hour><Minute>10</Minute><Second>36</Second><UserID>15</UserID><AttendStat>Duty Off</AttendStat><VerifMode>FP</VerifMode></Message>';
+  const parsed = ebkn.parseEbknXmlMessage(timeLogXml);
+  assert.equal(parsed.device_sn, '102022030000365');
+  assert.equal(parsed.cmd, 'TimeLog');
+  assert.equal(parsed.trans_id, '10661');
+  assert.equal(parsed.firmware, 'M61');
+  assert.equal(parsed.punches.length, 1);
+  assert.equal(parsed.punches[0].pin, '15');
+  assert.equal(parsed.punches[0].timestamp, '2026-12-31 14:10:36');
+  assert.equal(parsed.punches[0].in_out_mode, 1);
+  assert.equal(parsed.punches[0].verify_mode, 'FP');
+
+  const ack = ebkn.buildEbknXmlAck('TimeLog', '102022030000365', true, '10661');
+  assert.ok(ack.includes('<Response>UploadedLog</Response>'));
+  assert.ok(ack.includes('<TransID>10661</TransID>'));
+  assert.ok(ack.includes('<Result>OK</Result>'));
+
+  const adminXml = '<?xml version="1.0"?><Message><TerminalType>M61</TerminalType><TerminalID>1</TerminalID><DeviceSerialNo>102022030000365</DeviceSerialNo><TransID>10662</TransID><Event>AdminLog</Event><Year>2026</Year><Month>12</Month><Day>31</Day><Hour>14</Hour><Minute>11</Minute><Second>00</Second><UserID>1</UserID></Message>';
+  const adminParsed = ebkn.parseEbknXmlMessage(adminXml);
+  assert.equal(adminParsed.cmd, 'AdminLog');
+  assert.equal(adminParsed.punches.length, 0);
+
+  // IP fallback when firmware omits <DeviceSerialNo> and only sends <TerminalID>1</TerminalID>
+  const mockStore = {
+    employees: [{ id: 'emp-15', code: 'EMP15', name: 'Test User', branch: 'Tamluk', status: 'active', biometric_pin: '15' }],
+    biometric_devices: [{ id: 'BIO-TAM-5511', name: 'Secureye 1', branch: 'Tamluk', serial_number: '102022030000365', ip: '192.168.29.224', port: 5005, active: true }],
+    biometric_live_punches: [],
+    biometric_pending_devices: []
+  };
+  const noSnXml = '<?xml version="1.0"?><Message><TerminalType>M61</TerminalType><TerminalID>1</TerminalID><TransID>10663</TransID><Event>TimeLog</Event><Year>2026</Year><Month>12</Month><Day>31</Day><Hour>9</Hour><Minute>5</Minute><Second>2</Second><UserID>15</UserID><AttendStat>Duty On</AttendStat><VerifMode>Face</VerifMode></Message>';
+  const ev = ebkn.handleEbknEvent(mockStore, ebkn.parseEbknXmlMessage(noSnXml), { remoteIp: '::ffff:192.168.29.224', protocolOverride: 'ebkn_logclient' });
+  assert.equal(ev.ok, true);
+  assert.equal(ev.quarantined, false);
+  assert.equal(ev.processed, 1);
+  assert.equal(mockStore.biometric_live_punches.length, 1);
+  assert.equal(mockStore.biometric_live_punches[0].date, '2026-12-31');
+  assert.equal(mockStore.biometric_live_punches[0].time, '09:05');
+  assert.equal(mockStore.biometric_live_punches[0].in_out_mode, 0);
+});
+
 console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);

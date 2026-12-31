@@ -366,33 +366,62 @@ function buildFkWebHttpResponse({ ok = true, transId = '', responseCode = 'OK', 
 }
 
 // ---------- 2. WebSocket F500 & 3. LogClient XML Parser ----------
+function decodeAttendStat(rawStat) {
+  const s = String(rawStat ?? '').trim();
+  if (!s) return 0;
+  const low = s.toLowerCase();
+  if (low.includes('duty off') || low.includes('check-out') || low.includes('checkout') || low === 'out') return 1;
+  if (low.includes('duty on') || low.includes('check-in') || low.includes('checkin') || low === 'in') return 0;
+  if (low.includes('break in') || low.includes('break-in')) return 2;
+  if (low.includes('break out') || low.includes('break-out')) return 3;
+  if (low.includes('overtime on') || low.includes('ot on') || low.includes('ot-in')) return 4;
+  if (low.includes('overtime off') || low.includes('ot off') || low.includes('ot-out')) return 5;
+  return decodeFkIoMode(s);
+}
+
 function parseEbknXmlMessage(xml) {
   const text = String(xml || '').trim();
   if (!text) return null;
 
-  const cmd = extractXmlTag(text, 'Request') || extractXmlTag(text, 'Response') || extractXmlTag(text, 'Cmd') || extractXmlTag(text, 'Event') || 'TimeLog';
-  const deviceSn = extractXmlTag(text, 'DeviceSN') || extractXmlTag(text, 'TerminalID') || extractXmlTag(text, 'SN');
+  const cmd = extractXmlTag(text, 'Event') || extractXmlTag(text, 'Request') || extractXmlTag(text, 'Response') || extractXmlTag(text, 'Cmd') || 'TimeLog';
+  const deviceSn = extractXmlTag(text, 'DeviceSerialNo') || extractXmlTag(text, 'DeviceSN') || extractXmlTag(text, 'SN') || extractXmlTag(text, 'TerminalID');
+  const transId = extractXmlTag(text, 'TransID') || extractXmlTag(text, 'TransId') || '';
   const firmware = extractXmlTag(text, 'Firmware') || extractXmlTag(text, 'TerminalType') || 'M61BH';
 
   const punches = [];
-  const logBlocks = [
-    ...extractXmlBlocks(text, 'Log'),
-    ...extractXmlBlocks(text, 'AttLog'),
-    ...extractXmlBlocks(text, 'TimeLog'),
-    ...extractXmlBlocks(text, 'GLog')
-  ];
-  const targets = logBlocks.length > 0 ? logBlocks : [text];
+  const isNonPunchEvent = /^(AdminLog|KeepAlive|Heartbeat|Login|Register|Ping)$/i.test(cmd);
+  if (!isNonPunchEvent) {
+    const logBlocks = [
+      ...extractXmlBlocks(text, 'Log'),
+      ...extractXmlBlocks(text, 'AttLog'),
+      ...extractXmlBlocks(text, 'TimeLog'),
+      ...extractXmlBlocks(text, 'GLog')
+    ];
+    const targets = logBlocks.length > 0 ? logBlocks : [text];
 
-  for (const blk of targets) {
-    const pin = normalizeBiometricPin(extractXmlTag(blk, 'UserID') || extractXmlTag(blk, 'PIN') || extractXmlTag(blk, 'EnrollID') || extractXmlTag(blk, 'ID'));
-    const dt = extractXmlTag(blk, 'DateTime') || extractXmlTag(blk, 'Time') || extractXmlTag(blk, 'LogTime') || extractXmlTag(blk, 'VerifyTime');
-    if (pin && dt) {
-      punches.push({
-        pin,
-        timestamp: normalizeEbknTimestamp(dt),
-        verify_mode: extractXmlTag(blk, 'Action') || extractXmlTag(blk, 'VerifyMode') || 'face',
-        in_out_mode: decodeFkIoMode(extractXmlTag(blk, 'InOut') || extractXmlTag(blk, 'AttendStat') || 0)
-      });
+    for (const blk of targets) {
+      const pin = normalizeBiometricPin(extractXmlTag(blk, 'UserID') || extractXmlTag(blk, 'PIN') || extractXmlTag(blk, 'EnrollID') || extractXmlTag(blk, 'ID'));
+      let dt = extractXmlTag(blk, 'DateTime') || extractXmlTag(blk, 'Time') || extractXmlTag(blk, 'LogTime') || extractXmlTag(blk, 'VerifyTime');
+      if (!dt) {
+        const yr = extractXmlTag(blk, 'Year');
+        const mo = extractXmlTag(blk, 'Month');
+        const dy = extractXmlTag(blk, 'Day');
+        if (yr && mo && dy) {
+          const pad2 = (v) => String(v || '0').padStart(2, '0');
+          const hr = extractXmlTag(blk, 'Hour') || '00';
+          const mi = extractXmlTag(blk, 'Minute') || '00';
+          const sc = extractXmlTag(blk, 'Second') || '00';
+          dt = `${yr}-${pad2(mo)}-${pad2(dy)} ${pad2(hr)}:${pad2(mi)}:${pad2(sc)}`;
+        }
+      }
+      if (pin && dt) {
+        punches.push({
+          pin,
+          timestamp: normalizeEbknTimestamp(dt),
+          verify_mode: extractXmlTag(blk, 'VerifMode') || extractXmlTag(blk, 'Action') || extractXmlTag(blk, 'VerifyMode') || 'face',
+          in_out_mode: decodeAttendStat(extractXmlTag(blk, 'AttendStat') || extractXmlTag(blk, 'InOut') || 0)
+        });
+      }
     }
   }
 
@@ -400,12 +429,17 @@ function parseEbknXmlMessage(xml) {
     protocol: 'ebkn_ws',
     device_sn: deviceSn,
     cmd,
+    trans_id: transId,
     firmware,
     punches
   };
 }
 
-function buildEbknXmlAck(cmd = 'TimeLog', deviceSn = '', ok = true) {
+function buildEbknXmlAck(cmd = 'TimeLog', deviceSn = '', ok = true, transId = '') {
+  const tid = String(transId || '').trim();
+  if (tid) {
+    return `<?xml version="1.0"?><Message><Response>UploadedLog</Response><TransID>${tid}</TransID><Result>${ok ? 'OK' : 'Fail'}</Result></Message>`;
+  }
   return `<Message><Response>${cmd}</Response><DeviceSN>${deviceSn}</DeviceSN><Result>${ok ? 'OK' : 'Fail'}</Result><ServerTime>${new Date().toISOString().slice(0, 19).replace('T', ' ')}</ServerTime></Message>`;
 }
 
@@ -1074,11 +1108,12 @@ function handleEbknEvent(store, parsed, { remoteIp = '', protocolOverride = '' }
     return { ok: false, error: 'Missing DeviceSN in EBKN / Secureye payload' };
   }
 
-  // Match registered device by serial_number or id (case-insensitive)
+  // Match registered device by serial_number or id (case-insensitive), with LAN IP fallback
+  const cleanIp = String(remoteIp || '').replace(/^::ffff:/, '').trim();
   const dev = store.biometric_devices.find(
     (d) => String(d.serial_number || '').toUpperCase() === sn.toUpperCase() ||
            String(d.id || '').toUpperCase() === sn.toUpperCase()
-  );
+  ) || (cleanIp ? store.biometric_devices.find((d) => String(d.ip || '').trim() === cleanIp) : null);
 
   // Passive Auto-Detect: quarantine unknown DeviceSN until admin approves it!
   if (!dev) {
@@ -1143,6 +1178,7 @@ module.exports = {
   normalizeEbknTimestamp,
   normalizeBiometricPin,
   decodeFkIoMode,
+  decodeAttendStat,
   extractHybridJson,
   recordBioTraffic,
   getBioTrafficLog,

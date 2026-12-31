@@ -2254,9 +2254,54 @@ function startOptionalEbknLanListeners() {
     socket.on('data', (chunk) => {
       rawBuf = Buffer.concat([rawBuf, chunk]);
       const text = rawBuf.toString('utf8');
+
+      // Handle one or more back-to-back <Message>...</Message> Secureye/EBKN LogClient XML frames
+      const endTagRe = /<\/Message>/gi;
+      if (endTagRe.test(text)) {
+        endTagRe.lastIndex = 0;
+        let lastConsumedChar = 0;
+        let match;
+        while ((match = endTagRe.exec(text)) !== null) {
+          const frameEnd = match.index + match[0].length;
+          const frameXml = text.slice(lastConsumedChar, frameEnd).trim();
+          lastConsumedChar = frameEnd;
+          if (!frameXml) continue;
+          const xmlParsed = parseEbknXmlMessage(frameXml);
+          if (!xmlParsed) continue;
+          const store = readRawStore();
+          if (!xmlParsed.device_sn && remoteIp) {
+            const matchedDev = (store.biometric_devices || []).find((d) => String(d.ip || '').trim() === remoteIp);
+            if (matchedDev) xmlParsed.device_sn = matchedDev.serial_number || matchedDev.id;
+          }
+          if (xmlParsed.device_sn) {
+            const ev = handleEbknEvent(store, xmlParsed, { remoteIp, protocolOverride: 'ebkn_logclient' });
+            saveStoreACID(store, `ebkn-tcp:${xmlParsed.device_sn}`, 'device', {
+              bypassLockCheck: true,
+              auditAction: ev.quarantined ? 'ebkn_tcp_quarantined' : 'ebkn_tcp_event',
+              auditReason: `EBKN LogClient ${xmlParsed.cmd} from ${xmlParsed.device_sn} (${remoteIp})${xmlParsed.trans_id ? ` [TransID:${xmlParsed.trans_id}]` : ''}`
+            });
+            recordBioTraffic({
+              ip: remoteIp,
+              port: tcpPort,
+              protocol: 'ebkn_logclient',
+              method: 'TCP',
+              path: '/',
+              request_code: xmlParsed.cmd || 'xml',
+              device_sn: xmlParsed.device_sn,
+              bytes: Buffer.byteLength(frameXml, 'utf8'),
+              punches: ev.processed || 0,
+              status: ev.quarantined ? 'quarantined' : 'ok'
+            });
+            socket.write(buildEbknXmlAck(xmlParsed.cmd, xmlParsed.device_sn, true, xmlParsed.trans_id));
+          }
+        }
+        const consumedBytes = Buffer.byteLength(text.slice(0, lastConsumedChar), 'utf8');
+        rawBuf = rawBuf.subarray(consumedBytes);
+        return;
+      }
+
       let parsed = null;
       let mode = 'xml';
-
       if (text.includes('</')) {
         const xmlParsed = parseEbknXmlMessage(text);
         if (xmlParsed && (xmlParsed.device_sn || (xmlParsed.punches && xmlParsed.punches.length > 0))) {
@@ -2293,7 +2338,7 @@ function startOptionalEbknLanListeners() {
             auditReason: `EBKN LogClient ${parsed.cmd} from ${parsed.device_sn} (${remoteIp})`
           });
           recordBioTraffic({ ip: remoteIp, port: tcpPort, protocol: 'ebkn_logclient', method: 'TCP', path: '/', request_code: parsed.cmd || mode, device_sn: parsed.device_sn, bytes: rawBuf.length, punches: ev.processed || 0, status: ev.quarantined ? 'quarantined' : 'ok' });
-          socket.write(mode === 'xml' ? buildEbknXmlAck(parsed.cmd, parsed.device_sn, true) : JSON.stringify(buildFkWebAck({ ok: true, transId: parsed.trans_id })));
+          socket.write(mode === 'xml' ? buildEbknXmlAck(parsed.cmd, parsed.device_sn, true, parsed.trans_id) : JSON.stringify(buildFkWebAck({ ok: true, transId: parsed.trans_id })));
           rawBuf = Buffer.alloc(0);
           return;
         }
