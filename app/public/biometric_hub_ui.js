@@ -71,19 +71,26 @@
     const bd = document.createElement('div');
     bd.id = 'bio-hub-modal-backdrop';
     bd.className = 'modal-backdrop';
-    bd.style.display = 'flex';
     bd.innerHTML = `
-      <div class="modal-card bio-hub-modal" role="dialog" aria-modal="true">
+      <div class="modal-card bio-hub-modal" role="dialog" aria-modal="true" aria-label="${esc(title)}">
         <div class="modal-head">
           <h3>${esc(title)}</h3>
-          <button type="button" class="btn btn-sm" id="bio-hub-modal-close">✕</button>
+          <button type="button" class="btn btn-sm" id="bio-hub-modal-close" aria-label="Close dialog">✕</button>
         </div>
         <div class="modal-body">${htmlBody}</div>
       </div>`;
     document.body.appendChild(bd);
-    const close = () => bd.remove();
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') close();
+    };
+    const close = () => {
+      document.removeEventListener('keydown', onKeyDown);
+      bd.remove();
+    };
+    document.addEventListener('keydown', onKeyDown);
     bd.addEventListener('click', (e) => { if (e.target === bd) close(); });
     bd.querySelector('#bio-hub-modal-close')?.addEventListener('click', close);
+    bd.querySelectorAll('[data-modal-cancel]').forEach((btn) => btn.addEventListener('click', close));
     if (typeof onBind === 'function') onBind(bd, close);
   }
 
@@ -215,7 +222,7 @@
       : '<tr><td colspan="7" class="muted" style="text-align:center;padding:24px;">No biometric devices registered yet. Click <strong>+ Register Device</strong> or <strong>Scan LAN</strong> to connect your terminal.</td></tr>';
 
     const pendingBlock = pending.length ? `
-      <div class="card bio-hub-card" style="border-left:4px solid var(--warn);">
+      <div class="card bio-hub-card" style="border-left:4px solid var(--warn-ink);">
         <div class="card-head">
           <h3>Quarantined LAN Devices Waiting Approval (${pending.length})</h3>
         </div>
@@ -288,7 +295,7 @@
         <span class="badge ${net.bio_lan_enabled ? 'badge-pass' : 'badge-warn'}">${net.bio_lan_enabled ? 'RECEIVER LISTENING' : 'RECEIVER OFF'}</span>
       </div>
 
-      <div class="card bio-hub-card" style="border-left:4px solid var(--primary);">
+      <div class="card bio-hub-card" style="border-left:4px solid var(--accent);">
         <div class="card-head">
           <h3>Secureye / EBKN Terminal Setup Guide (This Computer: <code>${esc(lanIp)}</code>)</h3>
           <span class="badge badge-pass">Zero-Padded PINs Auto-Matched</span>
@@ -629,7 +636,7 @@
             <button type="button" class="btn btn-sm" id="bh-btn-open-att">Open Attendance &amp; Leaves →</button>
           </div>
         </div>
-        ${locked ? `<div class="bio-hub-receiver-banner" style="border-color:var(--danger);margin-bottom:12px;"><strong>Month Locked (${esc((prev.month_status || '').toUpperCase())}):</strong> Reopen ${esc(ym)} in Monthly Payroll before syncing attendance changes.</div>` : ''}
+        ${locked ? `<div class="bio-hub-receiver-banner" style="border-color:var(--risk-ink);margin-bottom:12px;"><strong>Month Locked (${esc((prev.month_status || '').toUpperCase())}):</strong> Reopen ${esc(ym)} in Monthly Payroll before syncing attendance changes.</div>` : ''}
         <div class="small muted" style="margin-bottom:10px;">
           ${prev ? `<strong>${esc(prev.employees_needing_sync || 0)}</strong> employee(s) have updated biometric Present Days, Late Counts, or Daily Cell Remarks ready to sync into Attendance Management.` : ''}
         </div>
@@ -732,6 +739,7 @@
           </select>
         </label>
         <div class="bio-form-actions">
+          <button type="button" class="btn" data-modal-cancel>Cancel</button>
           <button type="submit" class="btn btn-primary">${isEdit ? 'Save Device Changes' : 'Register Device'}</button>
         </div>
       </form>`;
@@ -781,6 +789,7 @@
           <input type="text" name="remark" value="${esc(punch?.remark || '')}" placeholder="e.g. Forgot to punch at gate / Field visit" />
         </label>
         <div class="bio-form-actions">
+          <button type="button" class="btn" data-modal-cancel>Cancel</button>
           <button type="submit" class="btn btn-primary">${isEdit ? 'Update Punch' : 'Save Manual Punch'}</button>
         </div>
       </form>`;
