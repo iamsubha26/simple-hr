@@ -1150,7 +1150,7 @@ const server = http.createServer(async (req, res) => {
       const targetEmp = pullEmpId ? (store.employees || []).find((e) => e.id === pullEmpId) : null;
       const targetPin = targetEmp ? String(targetEmp.biometric_pin || '').trim().toUpperCase() : pullPinRaw;
 
-      const pullRes = await pullPunchesFromDevice(dev, { timeoutMs: 20000 });
+      const pullRes = await pullPunchesFromDevice(dev, { timeoutMs: 30000 });
       const existingKeys = new Set(
         (store.biometric_live_punches || []).map((p) => `${p.device_id}|${p.pin}|${p.date}|${p.time}`)
       );
@@ -1195,10 +1195,11 @@ const server = http.createServer(async (req, res) => {
         dev.last_ping_ok = true;
         dev.last_seen_at = new Date().toISOString();
       }
+      const diagSnippet = pullRes.diagnostic ? ` | ${String(pullRes.diagnostic).slice(0, 180)}` : '';
       saveStoreACID(store, sess.user.username, sess.user.role, {
         bypassLockCheck: true,
         auditAction: 'biometric_device_pull',
-        auditReason: `Pulled from ${dev.id} (${pullRes.method}): ${imported} imported, ${duplicatesSkipped} duplicate(s), queued=${Boolean(pullRes.queued)}`
+        auditReason: `Pulled from ${dev.id} (${pullRes.method}): ${imported} imported, ${duplicatesSkipped} duplicate(s), filtered=${filteredOut}, queued=${Boolean(pullRes.queued)}${diagSnippet}`
       });
 
       return sendJson(res, 200, {

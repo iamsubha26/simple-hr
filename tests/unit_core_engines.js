@@ -410,14 +410,22 @@ test('FKAttend / Secureye S-FB4K binary TCP 5005 framing, 12B bitpacked records 
     return b;
   };
 
-  // Verify 16-byte FKAttend request packet framing (0x55 0xaa + 12B payload + 2B LE sequence)
-  const pingPkt = ebkn.buildFkAttendPacket([1, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 5);
+  // Verify 16-byte FKAttend request packet framing (0x55 0xaa + 12B payload + 2B LE byte-sum checksum)
+  const pingPkt = ebkn.buildFkAttendPacket([1, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   assert.equal(pingPkt.length, 16);
   assert.equal(pingPkt[0], 0x55);
   assert.equal(pingPkt[1], 0xaa);
   assert.equal(pingPkt[2], 1);
   assert.equal(pingPkt[3], 0x80);
-  assert.equal(pingPkt.readUInt16LE(14), 5);
+  assert.equal(pingPkt.readUInt16LE(14), (0x55 + 0xaa + 1 + 0x80) & 0xffff);
+
+  // Verify 20-byte LFWViaDev request packet framing (0x55 0xaa + 14B payload + 2B LE byte-sum checksum + 2B LE seq)
+  const lfwPkt = ebkn.buildLfwAttendPacket([1, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 1);
+  assert.equal(lfwPkt.length, 20);
+  assert.equal(lfwPkt[0], 0x55);
+  assert.equal(lfwPkt[1], 0xaa);
+  assert.equal(lfwPkt.readUInt16LE(18), 1);
+  assert.equal(lfwPkt.readUInt16LE(16), (0x55 + 0xaa + 1 + 0x80 + 1) & 0xffff);
 
   // Verify 12-byte bitpacked record decoding & 0xff-padded 1024B block parsing
   const recA = makeRec12(1, 0, 33, 2026, 12, 31, 9, 30);

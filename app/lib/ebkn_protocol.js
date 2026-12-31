@@ -766,22 +766,48 @@ function pullViaDeviceHttp(ip, port = 80, timeoutMs = 3000) {
   });
 }
 
-// ---------- Active FKAttend / Secureye S-FB4K Binary TCP Pull (Port 5005) ----------
-// Matches the exact wire protocol used by Secureye Device Master / FKAttend.dll on port 5005:
-//   Request  (16 bytes): [0x55, 0xaa] + [12-byte payload] + [2-byte LE sequence number]
-//   Ping     (0x80)    : [machineNo, 0x80, 0..0] -> [0xaa, 0x55, machineNo, 0x01, 0..0] (10 bytes)
+// ---------- Active FKAttend / LFW / Secureye S-FB4K Binary TCP Pull (Port 5005) ----------
+// Matches the wire protocol used by ONtime / Secureye Device Master (FKViaDev & LFWViaDev) on port 5005:
+//   FKViaDev (16 bytes): [0x55, 0xaa] + [12-byte payload] + [2-byte LE byte-sum checksum of bytes 0..13]
+//   LFWViaDev(20 bytes): [0x55, 0xaa] + [14-byte payload] + [2-byte LE byte-sum checksum] + [2-byte LE seqNum]
+//   Ping     (0x80)    : [machineNo, 0x80, 0..0] -> [0xaa, 0x55, machineNo, 0x01, 0..0] (10 bytes, or 6B 0x5a 0xa5 ACK)
 //   Count    (0xb4)    : [machineNo, 0xb4, 0x08, 0..0, 0xff, 0xff, 0, 0] -> count u16 LE at [4..6]
 //   Block    (0xa4)    : [machineNo, 0xa4, ..., totalOr0 (6..8), seqOr0 (8..10), 0, 0x04]
-//                        -> 1038 bytes: [aa 55 mchn .. .. .. .. .. .. .. 55 aa] + [1024-byte data] + [00 00]
+//                        -> [aa 55 mchn .. .. .. .. .. .. .. 55 aa] + [up to 1024-byte data] + [2B checksum]
 //   Record   (12 bytes): [io/flags, verify, b2, b3, empId(u32 LE), packedDateTime(u32 LE)]
-function buildFkAttendPacket(payload12, seqNum = 0) {
+function fkByteSum16(buf, endIdx = buf.length) {
+  let sum = 0;
+  const limit = Math.min(buf.length, endIdx);
+  for (let i = 0; i < limit; i += 1) {
+    sum = (sum + buf[i]) & 0xffff;
+  }
+  return sum;
+}
+
+function buildFkAttendPacket(payload12) {
   const buf = Buffer.alloc(16, 0);
   buf[0] = 0x55;
   buf[1] = 0xaa;
   for (let i = 0; i < 12 && i < payload12.length; i += 1) {
     buf[2 + i] = payload12[i] & 0xff;
   }
-  buf.writeUInt16LE(seqNum & 0xffff, 14);
+  const checksum = fkByteSum16(buf, 14);
+  buf.writeUInt16LE(checksum, 14);
+  return buf;
+}
+
+function buildLfwAttendPacket(payload14, seqNum = 1) {
+  const buf = Buffer.alloc(20, 0);
+  buf[0] = 0x55;
+  buf[1] = 0xaa;
+  for (let i = 0; i < 14 && i < payload14.length; i += 1) {
+    buf[2 + i] = payload14[i] & 0xff;
+  }
+  const seq = ((Number(seqNum) || 1) & 0xffff) || 1;
+  buf.writeUInt16LE(0, 16);
+  buf.writeUInt16LE(seq, 18);
+  const checksum = fkByteSum16(buf, 20);
+  buf.writeUInt16LE(checksum, 16);
   return buf;
 }
 
@@ -824,11 +850,41 @@ function parseFkAttendRecordsBuffer(buf, totalRecords = 0) {
   return punches;
 }
 
-function pullViaFkAttendTcp(ip, port = 5005, { machineNo = 1, deviceSn = '', timeoutMs = 10000 } = {}) {
+function stripLeadingAck5aA5(buf) {
+  if (!Buffer.isBuffer(buf)) return Buffer.alloc(0);
+  if (buf.length >= 10 && buf[0] === 0x5a && buf[1] === 0xa5 && buf[6] === 0xaa && buf[7] === 0x55) {
+    return buf.subarray(6);
+  }
+  return buf;
+}
+
+function isFkResponseHeader(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 4) return false;
+  return (buf[0] === 0xaa && buf[1] === 0x55) || (buf[0] === 0x5a && buf[1] === 0xa5);
+}
+
+function extractFkBlockPayload(blockResp) {
+  const clean = stripLeadingAck5aA5(blockResp);
+  if (clean.length < 14 || clean[0] !== 0xaa || clean[1] !== 0x55) return null;
+  // Standard layout: [10B aa 55 header][2B 55 aa data marker][payload][2B trailing checksum]
+  if (clean[10] === 0x55 && clean[11] === 0xaa) {
+    const dataEnd = clean.length >= 1038 ? 1036 : Math.max(12, clean.length - 2);
+    return clean.subarray(12, dataEnd);
+  }
+  // Fallback: locate 55 aa marker within first 24 bytes
+  for (let i = 8; i < Math.min(24, clean.length - 4); i += 1) {
+    if (clean[i] === 0x55 && clean[i + 1] === 0xaa) {
+      return clean.subarray(i + 2, Math.max(i + 2, clean.length - 2));
+    }
+  }
+  return clean.subarray(12);
+}
+
+function runFkAttendSession(ip, port, { machineNo = 1, deviceSn = '', timeoutMs = 25000, framing = 'fk16' } = {}) {
   return new Promise((resolve) => {
     const socket = new net.Socket();
     const mchn = Math.max(1, Math.min(255, Number(machineNo) || 1));
-    let seqNum = 0;
+    let seqNum = 1;
     let settled = false;
     let connected = false;
     let recvBuf = Buffer.alloc(0);
@@ -840,42 +896,67 @@ function pullViaFkAttendTcp(ip, port = 5005, { machineNo = 1, deviceSn = '', tim
       clearTimeout(globalTimer);
       if (pendingWaiter) {
         clearTimeout(pendingWaiter.timer);
+        if (pendingWaiter.idleTimer) clearTimeout(pendingWaiter.idleTimer);
         pendingWaiter = null;
       }
       try { socket.destroy(); } catch (err) { console.warn('[FKAttend] socket close:', err.message); }
       resolve(res);
     };
 
-    const globalTimer = setTimeout(() => {
-      finish({ ok: false, method: 'fkattend_tcp', connected, punches: [], note: `FKAttend TCP ${ip}:${port} timed out.` });
-    }, Math.max(4000, timeoutMs));
+    let globalTimer = setTimeout(() => {
+      finish({ ok: false, method: `fkattend_tcp_${framing}`, connected, punches: [], note: `FKAttend (${framing}) TCP ${ip}:${port} timed out.` });
+    }, Math.max(6000, timeoutMs));
+
+    const extendGlobalTimer = (extraMs) => {
+      if (settled) return;
+      clearTimeout(globalTimer);
+      globalTimer = setTimeout(() => {
+        finish({ ok: false, method: `fkattend_tcp_${framing}`, connected, punches: [], note: `FKAttend (${framing}) TCP ${ip}:${port} timed out during block download.` });
+      }, Math.min(90000, Math.max(10000, extraMs)));
+    };
+
+    const resolveWaiterWith = (w, sliceLen) => {
+      pendingWaiter = null;
+      clearTimeout(w.timer);
+      if (w.idleTimer) clearTimeout(w.idleTimer);
+      const out = recvBuf.subarray(0, sliceLen);
+      recvBuf = recvBuf.subarray(sliceLen);
+      w.resolve(out);
+    };
 
     const flushWaiter = () => {
       if (!pendingWaiter) return;
-      if (recvBuf.length >= pendingWaiter.expected) {
-        const w = pendingWaiter;
-        pendingWaiter = null;
-        clearTimeout(w.timer);
-        const out = recvBuf.subarray(0, w.expected);
-        recvBuf = recvBuf.subarray(w.expected);
-        w.resolve(out);
+      const w = pendingWaiter;
+      if (recvBuf.length >= w.expected) {
+        return resolveWaiterWith(w, w.expected);
+      }
+      if (w.minExpected > 0 && recvBuf.length >= w.minExpected) {
+        if (w.idleTimer) clearTimeout(w.idleTimer);
+        w.idleTimer = setTimeout(() => {
+          if (pendingWaiter === w && recvBuf.length >= w.minExpected) {
+            resolveWaiterWith(w, recvBuf.length);
+          }
+        }, w.idleMs || 350);
       }
     };
 
-    const sendRequest = (payload12, expectedBytes, stepTimeoutMs = 3000) => new Promise((resStep, rejStep) => {
+    const sendRequest = (payload, expectedBytes, stepTimeoutMs = 3500, { minExpected = 0, idleMs = 350 } = {}) => new Promise((resStep, rejStep) => {
       if (settled || socket.destroyed) return rejStep(new Error('Socket closed'));
-      const pkt = buildFkAttendPacket(payload12, seqNum);
-      seqNum = (seqNum + 1) & 0xffff;
+      const pkt = framing === 'lfw20'
+        ? buildLfwAttendPacket(payload, seqNum)
+        : buildFkAttendPacket(payload);
+      seqNum = ((seqNum + 1) & 0xffff) || 1;
       const timer = setTimeout(() => {
         if (pendingWaiter && pendingWaiter.resolve === resStep) {
           const partial = recvBuf;
           recvBuf = Buffer.alloc(0);
+          if (pendingWaiter.idleTimer) clearTimeout(pendingWaiter.idleTimer);
           pendingWaiter = null;
           if (partial.length > 0) resStep(partial);
           else rejStep(new Error(`Timed out waiting for ${expectedBytes} bytes from ${ip}:${port}`));
         }
       }, stepTimeoutMs);
-      pendingWaiter = { expected: expectedBytes, resolve: resStep, reject: rejStep, timer };
+      pendingWaiter = { expected: expectedBytes, minExpected, idleMs, resolve: resStep, reject: rejStep, timer, idleTimer: null };
       socket.write(pkt);
       flushWaiter();
     });
@@ -886,45 +967,60 @@ function pullViaFkAttendTcp(ip, port = 5005, { machineNo = 1, deviceSn = '', tim
     });
 
     socket.on('error', (err) => {
-      finish({ ok: false, method: 'fkattend_tcp', connected, punches: [], error: err.message });
+      finish({ ok: false, method: `fkattend_tcp_${framing}`, connected, punches: [], error: err.message, note: `FKAttend (${framing}) socket error: ${err.message}` });
     });
 
     socket.on('close', () => {
       if (!settled) {
-        finish({ ok: false, method: 'fkattend_tcp', connected, punches: [], note: 'Connection closed by device during FKAttend TCP pull.' });
+        finish({ ok: false, method: `fkattend_tcp_${framing}`, connected, punches: [], note: `Connection closed by device during FKAttend (${framing}) TCP pull.` });
       }
     });
 
     socket.connect(port, ip, async () => {
       connected = true;
       try {
-        const pingResp = await sendRequest([mchn, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 10, 2500);
-        if (pingResp.length < 4 || pingResp[0] !== 0xaa || pingResp[1] !== 0x55) {
+        const pingRaw = await sendRequest([mchn, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 10, 2800, { minExpected: 6, idleMs: 250 });
+        const pingResp = stripLeadingAck5aA5(pingRaw);
+        if (!isFkResponseHeader(pingResp)) {
+          const hexPreview = pingRaw.subarray(0, 16).toString('hex') || 'empty';
+          recordBioTraffic({
+            ip, port, protocol: `fkattend_${framing}`, method: 'PULL', path: `TCP:${port}`,
+            request_code: 'FK_PING', device_sn: deviceSn, bytes: pingRaw.length, punches: 0, status: 'handshake_mismatch',
+            preview: `Unexpected ping reply (${pingRaw.length}B): ${hexPreview}`
+          });
           return finish({
             ok: false,
-            method: 'fkattend_tcp',
+            method: `fkattend_tcp_${framing}`,
             connected: true,
             punches: [],
-            note: `Device on ${ip}:${port} did not return FKAttend header (got ${pingResp.subarray(0, 8).toString('hex') || 'empty'}).`
+            note: `Device on ${ip}:${port} (${framing}) did not return FKAttend header (got ${hexPreview}).`
           });
         }
 
-        const countResp = await sendRequest([mchn, 0xb4, 0x08, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0], 10, 3000);
-        if (countResp.length < 6 || countResp[0] !== 0xaa || countResp[1] !== 0x55) {
+        const countRaw = await sendRequest([mchn, 0xb4, 0x08, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0], 10, 3500, { minExpected: 6, idleMs: 250 });
+        const countResp = stripLeadingAck5aA5(countRaw);
+        if (countResp.length < 6 || !isFkResponseHeader(countResp)) {
+          const hexPreview = countRaw.subarray(0, 16).toString('hex') || 'empty';
+          recordBioTraffic({
+            ip, port, protocol: `fkattend_${framing}`, method: 'PULL', path: `TCP:${port}`,
+            request_code: 'FK_COUNT', device_sn: deviceSn, bytes: countRaw.length, punches: 0, status: 'count_error',
+            preview: `Unexpected count reply (${countRaw.length}B): ${hexPreview}`
+          });
           return finish({
             ok: false,
-            method: 'fkattend_tcp',
+            method: `fkattend_tcp_${framing}`,
             connected: true,
             punches: [],
-            note: 'FKAttend record count query returned unexpected frame.'
+            note: `FKAttend (${framing}) record count query returned unexpected frame (${hexPreview}).`
           });
         }
+
         const totalRecords = countResp.readUInt16LE(4);
         if (totalRecords === 0) {
           recordBioTraffic({
-            ip, port, protocol: 'fkattend_tcp_pull', method: 'PULL', path: `TCP:${port}`,
+            ip, port, protocol: `fkattend_${framing}`, method: 'PULL', path: `TCP:${port}`,
             request_code: 'FK_LOAD_GLOG', device_sn: deviceSn, bytes: 0, punches: 0, status: 'ok',
-            preview: 'FKAttend connected (0 records on device)'
+            preview: `FKAttend (${framing}) connected — 0 records stored on device`
           });
           return finish({
             ok: true,
@@ -932,12 +1028,14 @@ function pullViaFkAttendTcp(ip, port = 5005, { machineNo = 1, deviceSn = '', tim
             connected: true,
             total_records: 0,
             punches: [],
-            note: `Connected to ${ip}:${port} via FKAttend TCP — device currently has 0 attendance logs.`
+            note: `Connected to ${ip}:${port} via FKAttend TCP (${framing}) — device currently has 0 attendance logs.`
           });
         }
 
         const totalBytesNeeded = totalRecords * 12;
-        const numBlocks = Math.min(512, Math.ceil(totalBytesNeeded / 1024));
+        const numBlocks = Math.min(1024, Math.ceil(totalBytesNeeded / 1024));
+        extendGlobalTimer(10000 + numBlocks * 450);
+
         const blocks = [];
         for (let blockSeq = 0; blockSeq < numBlocks; blockSeq += 1) {
           const req12 = [mchn, 0xa4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x04];
@@ -948,12 +1046,13 @@ function pullViaFkAttendTcp(ip, port = 5005, { machineNo = 1, deviceSn = '', tim
             req12[8] = blockSeq & 0xff;
             req12[9] = (blockSeq >>> 8) & 0xff;
           }
-          const blockResp = await sendRequest(req12, 1038, 3500);
-          if (blockResp.length >= 1036 && blockResp[0] === 0xaa && blockResp[1] === 0x55) {
-            blocks.push(blockResp.subarray(12, 1036));
-          } else if (blockResp.length > 12 && blockResp[0] === 0xaa && blockResp[1] === 0x55) {
-            blocks.push(blockResp.subarray(12));
-            break;
+          const remainingData = Math.min(1024, totalBytesNeeded - blockSeq * 1024);
+          const minBlockBytes = Math.min(1038, 12 + remainingData + 2);
+          const blockResp = await sendRequest(req12, 1038, 4000, { minExpected: minBlockBytes, idleMs: 300 });
+          const payload = extractFkBlockPayload(blockResp);
+          if (payload && payload.length > 0) {
+            blocks.push(payload);
+            if (payload.length < 1024) break;
           } else {
             break;
           }
@@ -962,10 +1061,10 @@ function pullViaFkAttendTcp(ip, port = 5005, { machineNo = 1, deviceSn = '', tim
         const rawStream = Buffer.concat(blocks);
         const punches = parseFkAttendRecordsBuffer(rawStream, totalRecords);
         recordBioTraffic({
-          ip, port, protocol: 'fkattend_tcp_pull', method: 'PULL', path: `TCP:${port}`,
+          ip, port, protocol: `fkattend_${framing}`, method: 'PULL', path: `TCP:${port}`,
           request_code: 'FK_LOAD_GLOG', device_sn: deviceSn, bytes: rawStream.length,
           punches: punches.length, status: 'ok',
-          preview: `Downloaded ${punches.length}/${totalRecords} records in ${blocks.length} block(s)`
+          preview: `Downloaded ${punches.length}/${totalRecords} records in ${blocks.length} block(s) [${framing}]`
         });
         return finish({
           ok: true,
@@ -973,20 +1072,40 @@ function pullViaFkAttendTcp(ip, port = 5005, { machineNo = 1, deviceSn = '', tim
           connected: true,
           total_records: totalRecords,
           punches,
-          note: `Downloaded ${punches.length} punch(es) directly via FKAttend TCP ${ip}:${port}.`
+          note: `Downloaded ${punches.length} punch(es) directly via FKAttend TCP (${framing}) from ${ip}:${port}.`
         });
       } catch (err) {
+        recordBioTraffic({
+          ip, port, protocol: `fkattend_${framing}`, method: 'PULL', path: `TCP:${port}`,
+          request_code: 'FK_ERROR', device_sn: deviceSn, bytes: 0, punches: 0, status: 'error',
+          preview: String(err.message || err).slice(0, 110)
+        });
         return finish({
           ok: false,
-          method: 'fkattend_tcp',
+          method: `fkattend_tcp_${framing}`,
           connected,
           punches: [],
           error: err.message,
-          note: `FKAttend TCP pull error: ${err.message}`
+          note: `FKAttend (${framing}) TCP pull error: ${err.message}`
         });
       }
     });
   });
+}
+
+async function pullViaFkAttendTcp(ip, port = 5005, { machineNo = 1, deviceSn = '', timeoutMs = 25000 } = {}) {
+  const fk16 = await runFkAttendSession(ip, port, { machineNo, deviceSn, timeoutMs, framing: 'fk16' });
+  if (fk16.ok) return fk16;
+  // If TCP connected on port 5005 but 16-byte FKViaDev frame did not match, auto-try 20-byte LFWViaDev framing
+  if (fk16.connected) {
+    const lfw20 = await runFkAttendSession(ip, port, { machineNo, deviceSn, timeoutMs: Math.min(timeoutMs, 15000), framing: 'lfw20' });
+    if (lfw20.ok) return lfw20;
+    return {
+      ...fk16,
+      note: `${fk16.note} | LFW fallback: ${lfw20.note || lfw20.error || 'failed'}`
+    };
+  }
+  return fk16;
 }
 
 // ---------- Unified Multi-Protocol Pull Orchestrator ----------
@@ -1215,7 +1334,9 @@ module.exports = {
   getConnectedWsSerials,
   queueDeviceCommand,
   popDeviceCommand,
+  fkByteSum16,
   buildFkAttendPacket,
+  buildLfwAttendPacket,
   decodeFkAttendRecord12,
   parseFkAttendRecordsBuffer,
   pullViaFkAttendTcp,
