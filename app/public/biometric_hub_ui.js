@@ -34,6 +34,8 @@
     pullMonth: '',
     pullEmployeeId: '',
     pullPin: '',
+    importBranch: 'AUTO',
+    lastImportResult: null,
     showSetupDrawer: false,
     autoRefresh: true,
     autoRefreshTimer: null,
@@ -364,6 +366,35 @@
     const pDate = bhState.pullDate || today;
     const activeDevs = devs.filter((d) => d.active !== false);
     const allEmps = (window.state?.store?.employees || []).slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    const branchSet = new Set();
+    (window.state?.store?.policies?.branches || []).forEach((b) => {
+      const n = typeof b === 'string' ? b : (b?.name || b?.branch || '');
+      if (String(n).trim()) branchSet.add(String(n).trim());
+    });
+    allEmps.forEach((e) => { if (String(e.branch || '').trim()) branchSet.add(String(e.branch).trim()); });
+    devs.forEach((d) => { if (String(d.branch || '').trim()) branchSet.add(String(d.branch).trim()); });
+    const branchList = [...branchSet].sort((a, b) => a.localeCompare(b));
+    const lastImp = bhState.lastImportResult;
+    const importBannerHtml = lastImp ? `
+      <div style="margin-top:12px;padding:12px 14px;border-radius:10px;border:1px solid ${lastImp.ok ? 'var(--ok, #16a34a)' : 'var(--danger, #dc2626)'};background:${lastImp.ok ? 'rgba(22,163,74,0.08)' : 'rgba(220,38,38,0.08)'};display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div style="line-height:1.5;">
+          <div style="font-weight:600;">${lastImp.ok ? '✓ File Imported Successfully' : '⚠ File Import Failed'} — ${esc(lastImp.filename || '')}</div>
+          <div class="small muted">${esc(lastImp.message || lastImp.error || '')}</div>
+          ${lastImp.ok ? `<div class="small" style="margin-top:4px;display:flex;gap:10px;flex-wrap:wrap;">
+            <span><strong>Branch:</strong> ${esc(lastImp.detected_branch || lastImp.branch || 'ALL')}</span>
+            ${lastImp.detected_month ? `<span><strong>Month:</strong> ${esc(lastImp.detected_month)}</span>` : ''}
+            <span><strong>Staff:</strong> ${Number(lastImp.employees_count || 0)}</span>
+            <span><strong>New Punches:</strong> ${Number(lastImp.imported || 0)}</span>
+            <span><strong>Matched:</strong> ${Number(lastImp.matched_punches || 0)}</span>
+            ${Number(lastImp.duplicates_skipped || 0) > 0 ? `<span><strong>Already Synced:</strong> ${Number(lastImp.duplicates_skipped)}</span>` : ''}
+            ${Number(lastImp.unmapped_punches || 0) > 0 ? `<span style="color:var(--warn, #d97706);"><strong>Unmapped:</strong> ${Number(lastImp.unmapped_punches)}</span>` : ''}
+          </div>` : ''}
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          ${lastImp.ok ? '<button type="button" class="btn btn-primary btn-sm" id="bh-import-view-report">View In/Out Report →</button>' : ''}
+          <button type="button" class="btn btn-sm" id="bh-import-dismiss">Dismiss</button>
+        </div>
+      </div>` : '';
 
     return `
       <div class="bio-hub-toolbar card">
@@ -371,7 +402,6 @@
           <button type="button" class="btn btn-primary" id="bh-btn-add-device">+ Register Device</button>
           <button type="button" class="btn" id="bh-btn-scan-lan">Scan LAN</button>
           <button type="button" class="btn" id="bh-btn-pin-mapper">Employee PIN Mapper${unmapped.length ? ` (${unmapped.length} Unmapped)` : ''}</button>
-          <label class="btn" style="cursor:pointer;margin:0;">⬆ Import USB / ONtime File<input type="file" id="bh-import-excel-file" accept=".txt,.dat,.log,.xlsx,.xls,.csv,.tsv" style="display:none" /></label>
           <button type="button" class="btn ${bhState.showSetupDrawer ? 'btn-primary' : ''}" id="bh-toggle-setup">⚙ Device Settings &amp; Traffic${(bhState.trafficLog || []).length ? ` (${bhState.trafficLog.length})` : ''}</button>
         </div>
         <div class="bio-hub-toolbar-right">
@@ -386,8 +416,28 @@
       <div class="card bio-pull-studio">
         <div class="bio-pull-studio-head">
           <div>
-            <h3 style="margin:0 0 2px;">Pull Saved Biometric Data from Device</h3>
-            <div class="muted small">Download Total Saved Data, Specific Date Range, Monthly, Daywise, or Individual Employee punches — 1st Punch = Check-In, Last Punch = Check-Out.</div>
+            <h3 style="margin:0 0 2px;">1. Upload Device / ONtime Excel or USB File</h3>
+            <div class="muted small">Directly reads ONtime <code>.xls</code> / <code>.xlsx</code> / <code>.csv</code> Monthly Attendance Reports and Secureye USB U-Disk <code>GLOG_*.txt</code> / <code>.dat</code> logs. Auto-detects Month &amp; Branch.</div>
+          </div>
+          <span class="badge badge-pass">Works on Mac · Windows · Linux</span>
+        </div>
+        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-top:10px;">
+          <label style="min-width:220px;">Branch Override (Optional)
+            <select id="bh-import-branch">
+              <option value="AUTO" ${bhState.importBranch === 'AUTO' ? 'selected' : ''}>Auto-Detect from File</option>
+              ${branchList.map((b) => `<option value="${esc(b)}" ${bhState.importBranch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="btn btn-primary" style="cursor:pointer;margin:0;">⬆ Choose Excel (.xls/.xlsx) or USB File<input type="file" id="bh-import-file-input" accept=".xls,.xlsx,.csv,.tsv,.txt,.dat,.log" style="display:none" /></label>
+        </div>
+        ${importBannerHtml}
+      </div>
+
+      <div class="card bio-pull-studio">
+        <div class="bio-pull-studio-head">
+          <div>
+            <h3 style="margin:0 0 2px;">2. Live LAN Device Pull &amp; Windows Bridge</h3>
+            <div class="muted small">Pull directly over LAN (or use the Windows 11 SBXPCDLL Bridge for Secureye S-FB4K / M61 historical punches). 1st Punch = Check-In, Last Punch = Check-Out.</div>
           </div>
           <span class="badge ${net.bio_lan_enabled ? 'badge-pass' : 'badge-warn'}">${net.bio_lan_enabled ? `LAN RECEIVER ON · ${esc(lanIp)}:${esc(net.ebkn_tcp_port || 5005)}` : 'RECEIVER OFF'}</span>
         </div>
@@ -430,12 +480,8 @@
           ` : ''}
           <div style="display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;">
             <button type="button" class="btn btn-primary" id="bh-ps-run">⬇ Pull Saved Data Now</button>
-            <label class="btn" style="cursor:pointer;margin:0;">⬆ Import USB / ONtime File<input type="file" id="bh-ps-import-file" accept=".txt,.dat,.log,.xlsx,.xls,.csv,.tsv" style="display:none" /></label>
             <button type="button" class="btn" id="bh-ps-win-bridge" title="Download pre-configured Windows 11 SBXPCDLL LAN Pull Bridge">🪟 Windows SBXPC LAN Bridge</button>
           </div>
-        </div>
-        <div class="muted small" style="margin-top:8px;">
-          <strong>Secureye S-FB4K / M61 Historical Data:</strong> Live punches auto-sync over LAN port 5005. For old/historical punches already saved on the machine, either upload USB U-Disk <code>GLOG_*.txt</code> / ONtime Excel above (works on macOS, Windows &amp; Linux) or run the <strong>Windows SBXPC LAN Bridge</strong> on a Windows PC on the branch LAN.
         </div>
       </div>
 
@@ -1300,66 +1346,89 @@
       window.location.href = `/api/biometric/sample-xlsx?month=${encodeURIComponent(getActiveMonth())}`;
     });
 
-    const handleHistoryFileImport = (file, usePullStudioFilters = false) => {
+    const handleHistoryFileImport = (file) => {
       if (!file) return;
       const reader = new FileReader();
       reader.onload = async () => {
         const b64 = String(reader.result || '').split(',')[1] || '';
-        if (!b64) return showToast('Unable to read selected biometric file.', 'err');
+        if (!b64) {
+          bhState.lastImportResult = { ok: false, filename: file.name, error: 'Unable to read selected biometric file.' };
+          showToast('Unable to read selected biometric file.', 'err');
+          window.render();
+          return;
+        }
         showToast(`Importing ${file.name}...`);
-        const mode = usePullStudioFilters ? (document.getElementById('bh-ps-mode')?.value || bhState.pullMode || 'all') : 'all';
-        const devId = document.getElementById('bh-ps-dev')?.value || bhState.pullDeviceId || 'ALL';
-        const fromDate = usePullStudioFilters ? (document.getElementById('bh-ps-from')?.value || '') : '';
-        const toDate = usePullStudioFilters ? (document.getElementById('bh-ps-to')?.value || '') : '';
-        const monthVal = usePullStudioFilters ? (document.getElementById('bh-ps-month')?.value || getActiveMonth()) : '';
-        const dateVal = usePullStudioFilters ? (document.getElementById('bh-ps-date')?.value || '') : '';
-        const empId = usePullStudioFilters && mode === 'individual' ? (document.getElementById('bh-ps-emp')?.value || '') : '';
-        const pinVal = usePullStudioFilters && mode === 'individual' ? (document.getElementById('bh-ps-pin')?.value || '').trim() : '';
+        const selectedBranch = document.getElementById('bh-import-branch')?.value || bhState.importBranch || 'AUTO';
+        bhState.importBranch = selectedBranch;
         const res = await apiJson('/api/biometric/import-history', {
           method: 'POST',
           body: JSON.stringify({
             filename: file.name,
             file_base64: b64,
-            device_id: devId,
-            mode,
-            date: dateVal,
-            month: monthVal,
-            from_date: fromDate,
-            to_date: toDate,
-            employee_id: empId,
-            pin: pinVal
+            device_id: 'ALL',
+            branch: selectedBranch,
+            mode: 'all'
           })
         });
-        if (!res.ok) return showToast(res.data.error || 'Biometric history import failed', 'err');
-        showToast(res.data.message || `Imported ${res.data.imported || 0} punch(es) from ${file.name}.`);
-        if (usePullStudioFilters && mode === 'individual') {
-          bhState.indEmployeeId = empId;
-          bhState.indPinQuery = empId ? '' : pinVal;
-          bhState.indMode = fromDate || toDate ? 'datewise' : 'all';
-          bhState.tab = 'individual';
-        } else {
-          bhState.summaryMode = usePullStudioFilters ? mode : 'all';
-          if (mode === 'daywise' && dateVal) bhState.summaryDate = dateVal;
-          if (mode === 'datewise') { bhState.summaryFrom = fromDate; bhState.summaryTo = toDate; }
-          if (mode === 'monthwise' && monthVal) bhState.month = monthVal;
-          bhState.punchView = 'inout';
-          bhState.tab = 'punches';
+        if (!res.ok) {
+          bhState.lastImportResult = {
+            ok: false,
+            filename: file.name,
+            error: res.data?.error || 'Biometric file import failed.'
+          };
+          showToast(bhState.lastImportResult.error, 'err');
+          window.render();
+          return;
         }
+        bhState.lastImportResult = {
+          ok: true,
+          filename: res.data.filename || file.name,
+          detected_format: res.data.detected_format || '',
+          detected_month: res.data.detected_month || '',
+          detected_branch: res.data.detected_branch || res.data.branch || 'ALL',
+          branch: res.data.branch || 'ALL',
+          employees_count: Number(res.data.employees_count || 0),
+          imported: Number(res.data.imported || 0),
+          matched_punches: Number(res.data.matched_punches || 0),
+          unmapped_punches: Number(res.data.unmapped_punches || 0),
+          duplicates_skipped: Number(res.data.duplicates_skipped || 0),
+          message: res.data.message || `Imported ${res.data.imported || 0} punch(es) from ${file.name}.`
+        };
+        // Auto-sync active month and report filters so clicking "View In/Out Report" lands on the exact imported data — without surprise tab-jumping
+        if (res.data.detected_month) {
+          bhState.month = res.data.detected_month;
+          bhState.summaryMode = 'monthwise';
+        } else {
+          bhState.summaryMode = 'all';
+        }
+        if (res.data.detected_branch && res.data.detected_branch !== 'ALL') {
+          bhState.summaryBranch = res.data.detected_branch;
+        }
+        bhState.punchView = 'inout';
+        showToast(bhState.lastImportResult.message);
         await loadData(true);
         window.render();
       };
       reader.readAsDataURL(file);
     };
 
-    document.getElementById('bh-import-excel-file')?.addEventListener('change', (e) => {
+    document.getElementById('bh-import-branch')?.addEventListener('change', (e) => {
+      bhState.importBranch = e.target.value || 'AUTO';
+    });
+    document.getElementById('bh-import-file-input')?.addEventListener('change', (e) => {
       const file = e.target.files && e.target.files[0];
-      handleHistoryFileImport(file, false);
+      handleHistoryFileImport(file);
       e.target.value = '';
     });
-    document.getElementById('bh-ps-import-file')?.addEventListener('change', (e) => {
-      const file = e.target.files && e.target.files[0];
-      handleHistoryFileImport(file, true);
-      e.target.value = '';
+    document.getElementById('bh-import-view-report')?.addEventListener('click', async () => {
+      bhState.punchView = 'inout';
+      bhState.tab = 'punches';
+      await loadData(true);
+      window.render();
+    });
+    document.getElementById('bh-import-dismiss')?.addEventListener('click', () => {
+      bhState.lastImportResult = null;
+      window.render();
     });
     document.getElementById('bh-ps-win-bridge')?.addEventListener('click', () => {
       const devId = document.getElementById('bh-ps-dev')?.value || bhState.pullDeviceId || 'ALL';
@@ -1423,24 +1492,26 @@
             lastMsg = res.data.error || lastMsg;
           }
         }
-        if (mode === 'individual') {
-          bhState.indEmployeeId = empId;
-          bhState.indPinQuery = empId ? '' : pinVal;
-          bhState.indMode = fromDate || toDate ? 'datewise' : 'all';
-          if (fromDate) bhState.indFrom = fromDate;
-          if (toDate) bhState.indTo = toDate;
-          bhState.tab = 'individual';
-        } else {
-          bhState.summaryMode = mode;
-          if (mode === 'daywise') bhState.summaryDate = dateVal;
-          if (mode === 'datewise') { bhState.summaryFrom = fromDate; bhState.summaryTo = toDate; }
-          if (mode === 'monthwise' && monthVal) bhState.month = monthVal;
-          bhState.punchView = 'inout';
-          bhState.tab = 'punches';
+        if (totalImp > 0) {
+          if (mode === 'individual') {
+            bhState.indEmployeeId = empId;
+            bhState.indPinQuery = empId ? '' : pinVal;
+            bhState.indMode = fromDate || toDate ? 'datewise' : 'all';
+            if (fromDate) bhState.indFrom = fromDate;
+            if (toDate) bhState.indTo = toDate;
+            bhState.tab = 'individual';
+          } else {
+            bhState.summaryMode = mode;
+            if (mode === 'daywise') bhState.summaryDate = dateVal;
+            if (mode === 'datewise') { bhState.summaryFrom = fromDate; bhState.summaryTo = toDate; }
+            if (mode === 'monthwise' && monthVal) bhState.month = monthVal;
+            bhState.punchView = 'inout';
+            bhState.tab = 'punches';
+          }
         }
         await loadData(true);
         window.render();
-        showToast(totalImp > 0 ? `Pulled ${totalImp} saved punch(es) from ${list.length} device(s).` : (lastMsg || 'Pull command completed.'));
+        showToast(totalImp > 0 ? `Pulled ${totalImp} saved punch(es) from ${list.length} device(s).` : (lastMsg || 'No new punches pulled over LAN. Use Upload Excel/USB File above or Windows SBXPC LAN Bridge.'), totalImp > 0 ? 'ok' : 'warn');
       } finally {
         btn.disabled = false;
         btn.textContent = '⬇ Pull Saved Data Now';

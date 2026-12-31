@@ -78,22 +78,22 @@ function buildEmployeeMatcher(employees = []) {
     if (cKey && byBioPin.has(cKey)) return { emp: byBioPin.get(cKey), matched_by: 'biometric_pin' };
     if (cPinKey && byBioPin.has(cPinKey)) return { emp: byBioPin.get(cPinKey), matched_by: 'biometric_pin' };
     if (cKey && byCode.has(cKey)) return { emp: byCode.get(cKey), matched_by: 'code' };
-    // Try stripping leading zeros or prefix (e.g. "00000001" -> "CNT-001" or "101")
-    if (cKey) {
+    if (nKey && byName.has(nKey)) return { emp: byName.get(nKey), matched_by: 'exact_name' };
+    if (nKey && nKey.length >= 4) {
+      for (const e of employees) {
+        const en = norm(e.name);
+        if (en && (en.includes(nKey) || nKey.includes(en))) {
+          return { emp: e, matched_by: 'fuzzy_name' };
+        }
+      }
+    }
+    // Only fall back to code_suffix when no employee name was provided (e.g. raw numeric device PIN without name)
+    if (cKey && !nKey) {
       const digitsOnly = cKey.replace(/^0+/, '');
       for (const e of employees) {
         const ec = norm(e.code);
         if (digitsOnly && ec.endsWith(digitsOnly) && digitsOnly.length >= 2) {
           return { emp: e, matched_by: 'code_suffix' };
-        }
-      }
-    }
-    if (nKey && byName.has(nKey)) return { emp: byName.get(nKey), matched_by: 'exact_name' };
-    if (nKey && nKey.length >= 4) {
-      for (const e of employees) {
-        const en = norm(e.name);
-        if (en.includes(nKey) || nKey.includes(en)) {
-          return { emp: e, matched_by: 'fuzzy_name' };
         }
       }
     }
@@ -316,7 +316,7 @@ function verifyDeviceAuth(store, { deviceId, token, signature, timestamp, rawBod
   return { ok: false, error: 'Missing X-Device-Token or X-Device-Signature' };
 }
 
-function ingestLivePunch(store, { device, device_id, pin, timestamp, verify_mode = 'fingerprint', in_out_mode = 0 }) {
+function ingestLivePunch(store, { device, device_id, pin, name = '', timestamp, verify_mode = 'fingerprint', in_out_mode = 0 }) {
   store.biometric_live_punches = Array.isArray(store.biometric_live_punches) ? store.biometric_live_punches : [];
   const devObj = device || (device_id ? (store.biometric_devices || []).find((d) => d.id === device_id) : null);
   const allEmps = store.employees || [];
@@ -326,7 +326,7 @@ function ingestLivePunch(store, { device, device_id, pin, timestamp, verify_mode
     ? allEmps.filter((e) => String(e.branch || '').trim().toLowerCase() === deviceBranch.toLowerCase())
     : allEmps;
   const match = buildEmployeeMatcher(scopedEmps);
-  const { emp, matched_by } = match(pin, '');
+  const { emp, matched_by } = match(pin, name);
 
   const dt = timestamp ? new Date(String(timestamp).replace(' ', 'T')) : new Date();
   const validDt = Number.isNaN(dt.getTime()) ? new Date() : dt;
@@ -493,7 +493,83 @@ function mapColumns(headerRow) {
   return map;
 }
 
-function parseBiometricExcelAuto({ buffer, filename = 'biometric.xlsx', store, targetMonth = '', debounceMinutes = 3 }) {
+const MONTH_NAME_MAP = {
+  jan: 1, january: 1,
+  feb: 2, february: 2,
+  mar: 3, march: 3,
+  apr: 4, april: 4,
+  may: 5,
+  jun: 6, june: 6,
+  jul: 7, july: 7,
+  aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10,
+  nov: 11, november: 11,
+  dec: 12, december: 12
+};
+
+function detectMonthFromBannerOrFilename(rows = [], filename = '') {
+  const candidates = [];
+  for (let i = 0; i < Math.min(rows.length, 12); i++) {
+    const line = (rows[i] || []).map((c) => String(c || '').trim()).filter(Boolean).join(' ');
+    if (line) candidates.push(line);
+  }
+  if (filename) candidates.push(String(filename));
+
+  for (const text of candidates) {
+    const iso = text.match(/\b(20\d{2})[-/](0?[1-9]|1[0-2])\b/);
+    if (iso) return `${iso[1]}-${String(Number(iso[2])).padStart(2, '0')}`;
+
+    const named = text.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[\s\-_,/]+(20\d{2})\b/i);
+    if (named) {
+      const m = MONTH_NAME_MAP[named[1].toLowerCase()];
+      if (m) return `${named[2]}-${String(m).padStart(2, '0')}`;
+    }
+
+    const revNamed = text.match(/\b(20\d{2})[\s\-_,/]+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i);
+    if (revNamed) {
+      const m = MONTH_NAME_MAP[revNamed[2].toLowerCase()];
+      if (m) return `${revNamed[1]}-${String(m).padStart(2, '0')}`;
+    }
+
+    const mmYyyy = text.match(/\b(0?[1-9]|1[0-2])[-/](20\d{2})\b/);
+    if (mmYyyy) return `${mmYyyy[2]}-${String(Number(mmYyyy[1])).padStart(2, '0')}`;
+  }
+  return '';
+}
+
+function detectBranchFromBannerOrFilename(rows = [], filename = '', store = null) {
+  const knownSet = new Set();
+  for (const b of (store?.policies?.branches || [])) {
+    const name = typeof b === 'string' ? b : (b?.name || b?.branch || '');
+    if (String(name || '').trim()) knownSet.add(String(name).trim());
+  }
+  for (const e of (store?.employees || [])) {
+    if (String(e?.branch || '').trim()) knownSet.add(String(e.branch).trim());
+  }
+  for (const d of (store?.biometric_devices || [])) {
+    if (String(d?.branch || '').trim()) knownSet.add(String(d.branch).trim());
+  }
+  const known = [...knownSet].sort((a, b) => b.length - a.length);
+  if (known.length === 0) return '';
+
+  const candidates = [];
+  for (let i = 0; i < Math.min(rows.length, 12); i++) {
+    const line = (rows[i] || []).map((c) => String(c || '').trim()).filter(Boolean).join(' ');
+    if (line) candidates.push(line);
+  }
+  if (filename) candidates.push(String(filename));
+
+  for (const text of candidates) {
+    const lower = text.toLowerCase();
+    for (const br of known) {
+      if (lower.includes(br.toLowerCase())) return br;
+    }
+  }
+  return '';
+}
+
+function parseBiometricExcelAuto({ buffer, filename = 'biometric.xlsx', store, targetMonth = '', targetBranch = '', debounceMinutes = 3 }) {
   const parsed = parseSpreadsheetBuffer(buffer, filename);
   if (!parsed.ok) return parsed;
 
@@ -518,10 +594,24 @@ function parseBiometricExcelAuto({ buffer, filename = 'biometric.xlsx', store, t
     detectedLayout = 'daily_in_out';
   }
 
-  const matchEmployee = buildEmployeeMatcher(store?.employees || []);
+  const detectedMonth = detectMonthFromBannerOrFilename(rows, filename);
+  const detectedBranch = detectBranchFromBannerOrFilename(rows, filename, store);
+  const effectiveBranch = (targetBranch && targetBranch !== 'AUTO' && targetBranch !== 'ALL') ? String(targetBranch).trim() : detectedBranch;
+
+  const allEmps = store?.employees || [];
+  const branchEmps = effectiveBranch
+    ? allEmps.filter((e) => String(e.branch || '').trim().toLowerCase() === effectiveBranch.toLowerCase())
+    : [];
+  const branchMatcher = branchEmps.length > 0 ? buildEmployeeMatcher(branchEmps) : null;
+  const allMatcher = buildEmployeeMatcher(allEmps);
+  const matchEmployee = (codeRaw, nameRaw) => {
+    if (branchMatcher) return branchMatcher(codeRaw, nameRaw);
+    return allMatcher(codeRaw, nameRaw);
+  };
+
   const policies = store?.policies || {};
   const latesPerHalfDay = Math.max(1, Number(policies.lates_per_half_day || 3));
-  const ymFallback = targetMonth || new Date().toISOString().slice(0, 7);
+  const ymFallback = targetMonth || detectedMonth || new Date().toISOString().slice(0, 7);
 
   const arrangedDaily = [];
   const anomalies = [];
@@ -533,9 +623,16 @@ function parseBiometricExcelAuto({ buffer, filename = 'biometric.xlsx', store, t
   if (detectedLayout === 'monthly_matrix') {
     // Layout 3: Monthly Muster Roll Matrix (Employee x Day 1..31)
     for (const row of dataRows) {
-      const codeRaw = colMap.code >= 0 ? row[colMap.code] : '';
-      const nameRaw = colMap.name >= 0 ? row[colMap.name] : '';
+      const codeRaw = String(colMap.code >= 0 ? (row[colMap.code] ?? '') : '').trim();
+      const nameRaw = String(colMap.name >= 0 ? (row[colMap.name] ?? '') : '').trim();
       if (!codeRaw && !nameRaw) continue;
+
+      // Skip repeated section headers, department headers, company banners, and footers (e.g. ONtime multi-department exports)
+      const joinedLine = row.map((c) => String(c || '').trim()).filter(Boolean).join(' ');
+      if (/^(emp\.?\s*code|employee\s*code|s\.?\s*no|sl\.?\s*no|card\s*no|pin|id)$/i.test(codeRaw)) continue;
+      if (/^(department|company\s*name|branch|generated\s*by|page\s+\d+|monthly\s+attendance|for\s+the\s+month|printed\s+on|report\s+date|total\b)/i.test(joinedLine)) continue;
+      if (/^(department|company|generated|page\s+\d+)/i.test(codeRaw)) continue;
+
       const { emp, matched_by } = matchEmployee(codeRaw, nameRaw);
       if (!emp) unmatchedKeys.add(codeRaw || nameRaw);
       const shiftRule = getEmployeeShiftRule(emp, policies);
@@ -554,7 +651,7 @@ function parseBiometricExcelAuto({ buffer, filename = 'biometric.xlsx', store, t
         let punctuality = 'on_time';
         let lateMinutes = 0;
 
-        // Check if cell contains times like "09:42 - 18:30" or "09:42/18:30"
+        // Check if cell contains times like "09:42 - 18:30", "09:42\n18:30", or "09:42/18:30"
         const timeMatches = cell.match(/\d{1,2}:\d{2}(?:\s*[AP]M)?/gi);
         if (timeMatches && timeMatches.length >= 1) {
           inTime = normalizeTime(timeMatches[0]);
@@ -578,7 +675,7 @@ function parseBiometricExcelAuto({ buffer, filename = 'biometric.xlsx', store, t
           status = 'half_day'; workedHours = 4;
         } else if (/^(CL|SL|EL|L|LEAVE)$/.test(upper)) {
           status = 'cl'; workedHours = 0;
-        } else if (/^(WO|W\/O|OFF|H|HOL|PH|SUN)$/.test(upper)) {
+        } else if (/^(WO(?:-[A-Z0-9]+)?|W\/O|OFF|H|HOL|PH|SUN)$/.test(upper)) {
           status = 'holiday_wo'; workedHours = 0;
         } else if (/^(P|PR|PRESENT|1|OD|WFO|WFH|CO)$/.test(upper)) {
           status = 'present'; workedHours = 8.5;
@@ -588,9 +685,11 @@ function parseBiometricExcelAuto({ buffer, filename = 'biometric.xlsx', store, t
 
         arrangedDaily.push({
           employee_id: emp?.id || null,
+          raw_pin: codeRaw,
+          raw_name: nameRaw,
           code: emp?.code || codeRaw || nameRaw,
           name: emp?.name || nameRaw || codeRaw,
-          branch: emp?.branch || 'Unassigned',
+          branch: emp?.branch || effectiveBranch || 'Unassigned',
           department: emp?.department || '—',
           matched_by,
           date: dateStr,
@@ -812,6 +911,8 @@ function parseBiometricExcelAuto({ buffer, filename = 'biometric.xlsx', store, t
     file_format: parsed.format,
     sheet_name: sheet.name,
     detected_layout: detectedLayout,
+    detected_month: ymFallback,
+    detected_branch: effectiveBranch || '',
     header_row_index: hasHeader ? headerIndex + 1 : 0,
     stats: {
       raw_records: rawPunchCount,
@@ -827,6 +928,7 @@ function parseBiometricExcelAuto({ buffer, filename = 'biometric.xlsx', store, t
     },
     employee_summary: employeeSummary,
     daily_summary: arrangedDaily.slice(0, 300),
+    all_daily_summary: arrangedDaily,
     anomalies: anomalies.slice(0, 100),
     unmatched_list: [...unmatchedKeys]
   };
@@ -2004,15 +2106,17 @@ function parseAndIngestBiometricHistoryFile(
     return { ok: false, error: 'Uploaded biometric file is empty.' };
   }
   const devices = Array.isArray(store.biometric_devices) ? store.biometric_devices : [];
-  const dev = device_id && device_id !== 'ALL'
-    ? devices.find((d) => d.id === device_id || d.serial_number === device_id) || null
-    : (devices.find((d) => d.active !== false) || devices[0] || null);
-  const targetBranch = String(branch || dev?.branch || '').trim();
-  const effectiveDev = dev || (targetBranch ? { id: 'USB-IMPORT', name: 'USB / ONtime Import', branch: targetBranch } : { id: 'USB-IMPORT', name: 'USB / ONtime Import', branch: '' });
+  const explicitBranch = (branch && branch !== 'AUTO' && branch !== 'ALL') ? String(branch).trim() : '';
+  const explicitDev = (device_id && device_id !== 'ALL')
+    ? (devices.find((d) => d.id === device_id || d.serial_number === device_id) || null)
+    : null;
 
   const ext = String(filename || '').toLowerCase().split('.').pop();
   let extracted = [];
   let detectedFormat = 'unknown';
+  let detectedMonth = '';
+  let detectedBranch = '';
+  let parseError = '';
 
   if (['txt', 'dat', 'log'].includes(ext)) {
     const usbRes = parseSfb4kUsbGlogText(buffer.toString('utf8'));
@@ -2023,24 +2127,37 @@ function parseAndIngestBiometricHistoryFile(
   }
 
   if (extracted.length === 0) {
-    const autoRes = parseBiometricExcelAuto({ buffer, filename, store, targetMonth: month || '' });
-    if (autoRes.ok && Array.isArray(autoRes.daily_summary) && autoRes.daily_summary.length > 0) {
+    const autoRes = parseBiometricExcelAuto({
+      buffer,
+      filename,
+      store,
+      targetMonth: month || '',
+      targetBranch: explicitBranch || explicitDev?.branch || ''
+    });
+    const fullDaily = Array.isArray(autoRes?.all_daily_summary) ? autoRes.all_daily_summary : (Array.isArray(autoRes?.daily_summary) ? autoRes.daily_summary : []);
+    if (autoRes.ok && fullDaily.length > 0) {
       detectedFormat = `excel_${autoRes.detected_layout || 'auto'}`;
-      for (const d of autoRes.daily_summary) {
-        const pPin = normalizeImportedPin(d.code || '');
+      detectedMonth = autoRes.detected_month || '';
+      detectedBranch = autoRes.detected_branch || '';
+      for (const d of fullDaily) {
+        const pPin = normalizeImportedPin(d.raw_pin || d.code || '');
+        const pName = String(d.raw_name || d.name || '').trim();
         if (!pPin || !d.date) continue;
         if (d.in_time && d.in_time !== '—') {
-          extracted.push({ pin: pPin, timestamp: `${d.date} ${d.in_time}:00`, in_out_mode: 0, verify_mode: 'ontime_import' });
+          extracted.push({ pin: pPin, name: pName, timestamp: `${d.date} ${d.in_time}:00`, in_out_mode: 0, verify_mode: 'ontime_import' });
         }
         if (d.out_time && d.out_time !== '—' && d.out_time !== d.in_time) {
-          extracted.push({ pin: pPin, timestamp: `${d.date} ${d.out_time}:00`, in_out_mode: 1, verify_mode: 'ontime_import' });
+          extracted.push({ pin: pPin, name: pName, timestamp: `${d.date} ${d.out_time}:00`, in_out_mode: 1, verify_mode: 'ontime_import' });
         }
       }
-    } else if (!['xlsx', 'xls'].includes(ext)) {
-      const usbFallback = parseSfb4kUsbGlogText(buffer.toString('utf8'));
-      if (usbFallback.punches.length > 0) {
-        extracted = usbFallback.punches;
-        detectedFormat = usbFallback.format;
+    } else {
+      if (!autoRes.ok && autoRes.error) parseError = autoRes.error;
+      if (!['xlsx', 'xls'].includes(ext)) {
+        const usbFallback = parseSfb4kUsbGlogText(buffer.toString('utf8'));
+        if (usbFallback.punches.length > 0) {
+          extracted = usbFallback.punches;
+          detectedFormat = usbFallback.format;
+        }
       }
     }
   }
@@ -2048,8 +2165,35 @@ function parseAndIngestBiometricHistoryFile(
   if (extracted.length === 0) {
     return {
       ok: false,
-      error: `No readable biometric punches found in "${filename}". Supported formats: Secureye S-FB4K USB U-Disk (GLOG_*.txt / AGL_*.txt), ZKTeco attlog.dat, and ONtime Excel/CSV exports.`
+      error: parseError || `No readable biometric punches found in "${filename}". Supported formats: ONtime Excel (.xls, .xlsx, .csv) and Secureye USB U-Disk (GLOG_*.txt / AGL_*.txt / attlog.dat).`
     };
+  }
+
+  // Resolve branch in strict priority: explicit branch > explicit device > auto-detected from file > active device fallback
+  const fallbackDev = devices.find((d) => d.active !== false) || devices[0] || null;
+  const resolvedBranch = explicitBranch || explicitDev?.branch || detectedBranch || fallbackDev?.branch || '';
+  const matchedBranchDev = !explicitDev && resolvedBranch
+    ? devices.find((d) => String(d.branch || '').trim().toLowerCase() === resolvedBranch.toLowerCase())
+    : null;
+  const effectiveDev = explicitDev || matchedBranchDev || {
+    id: 'FILE-IMPORT',
+    name: resolvedBranch ? `${resolvedBranch} File Import` : 'USB / ONtime Import',
+    branch: resolvedBranch
+  };
+
+  // Infer dominant month from extracted punches if not already detected
+  if (!detectedMonth) {
+    const ymCounts = new Map();
+    for (const p of extracted) {
+      const ym = String(p.timestamp || '').slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) ymCounts.set(ym, (ymCounts.get(ym) || 0) + 1);
+    }
+    let bestYm = '';
+    let bestCount = 0;
+    for (const [ym, cnt] of ymCounts.entries()) {
+      if (cnt > bestCount) { bestYm = ym; bestCount = cnt; }
+    }
+    detectedMonth = bestYm;
   }
 
   const pullMode = String(mode || 'all').toLowerCase();
@@ -2067,6 +2211,7 @@ function parseAndIngestBiometricHistoryFile(
   let filteredOut = 0;
   let matchedCount = 0;
   let unmappedCount = 0;
+  const uniquePins = new Set();
 
   for (const p of extracted) {
     const cleanPin = normalizeImportedPin(p.pin);
@@ -2087,6 +2232,7 @@ function parseAndIngestBiometricHistoryFile(
       if (to_date && pDate > to_date) { filteredOut += 1; continue; }
     }
 
+    uniquePins.add(cleanPin);
     const dk = `${String(effectiveDev.branch || '').toLowerCase()}|${cleanPin}|${pDate}|${pTime}`;
     if (existingKeys.has(dk)) {
       duplicatesSkipped += 1;
@@ -2097,6 +2243,7 @@ function parseAndIngestBiometricHistoryFile(
     const ing = ingestLivePunch(store, {
       device: effectiveDev,
       pin: cleanPin,
+      name: p.name || '',
       timestamp: p.timestamp,
       verify_mode: p.verify_mode || detectedFormat,
       in_out_mode: p.in_out_mode || 0
@@ -2114,8 +2261,11 @@ function parseAndIngestBiometricHistoryFile(
     ok: true,
     filename,
     detected_format: detectedFormat,
+    detected_month: detectedMonth,
+    detected_branch: effectiveDev.branch || 'ALL',
     device_id: effectiveDev.id,
     branch: effectiveDev.branch || 'ALL',
+    employees_count: uniquePins.size,
     total_parsed: extracted.length,
     imported,
     matched_punches: matchedCount,
@@ -2123,8 +2273,8 @@ function parseAndIngestBiometricHistoryFile(
     duplicates_skipped: duplicatesSkipped,
     filtered_out: filteredOut,
     message: imported > 0
-      ? `Imported ${imported} punch(es) from ${filename} (${detectedFormat})${duplicatesSkipped ? `, ${duplicatesSkipped} duplicate(s) skipped` : ''}${unmappedCount ? `, ${unmappedCount} unmapped PIN(s)` : ''}.`
-      : `Parsed ${extracted.length} record(s) from ${filename}: 0 new punches (${duplicatesSkipped} already synced${filteredOut ? `, ${filteredOut} outside active filter` : ''}).`
+      ? `Imported ${imported} punch(es) across ${uniquePins.size} staff from ${filename}${effectiveDev.branch ? ` (${effectiveDev.branch}${detectedMonth ? ` · ${detectedMonth}` : ''})` : ''}${duplicatesSkipped ? `, ${duplicatesSkipped} duplicate(s) skipped` : ''}${unmappedCount ? `, ${unmappedCount} unmapped PIN(s)` : ''}.`
+      : `Parsed ${extracted.length} punch(es) across ${uniquePins.size} staff from ${filename}: 0 new punches (${duplicatesSkipped} already synced${filteredOut ? `, ${filteredOut} outside active filter` : ''}).`
   };
 }
 

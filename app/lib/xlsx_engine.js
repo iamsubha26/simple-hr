@@ -492,6 +492,317 @@ function parseCsvLine(line, delimiter = ',') {
   return out;
 }
 
+// ---------- Native Binary .xls (OLE2 Compound Document + BIFF8) Reader ----------
+function readOle2WorkbookStream(buf) {
+  if (buf.length < 512 || buf.readUInt32LE(0) !== 0xe011cfd0 || buf.readUInt32LE(4) !== 0xe11ab1a1) {
+    throw new Error('Not a valid OLE2 binary .xls file');
+  }
+  const sectorShift = buf.readUInt16LE(30);
+  const miniSectorShift = buf.readUInt16LE(32);
+  const sectorSize = 1 << sectorShift;
+  const miniSectorSize = 1 << miniSectorShift;
+  const firstDirSector = buf.readInt32LE(48);
+  const miniCutoff = buf.readUInt32LE(56);
+  const firstMiniFatSector = buf.readInt32LE(60);
+  const firstDifatSector = buf.readInt32LE(68);
+  const numDifatSectors = buf.readUInt32LE(72);
+
+  const readSector = (sec) => {
+    const off = (sec + 1) * sectorSize;
+    if (off < 0 || off + sectorSize > buf.length) return Buffer.alloc(sectorSize);
+    return buf.subarray(off, off + sectorSize);
+  };
+
+  const fatSectors = [];
+  for (let i = 0; i < 109; i += 1) {
+    const s = buf.readInt32LE(76 + i * 4);
+    if (s >= 0) fatSectors.push(s);
+  }
+  let difatSec = firstDifatSector;
+  let difatGuard = 0;
+  while (difatSec >= 0 && difatGuard < numDifatSectors + 64) {
+    difatGuard += 1;
+    const sBuf = readSector(difatSec);
+    const entriesPerSec = (sectorSize / 4) - 1;
+    for (let i = 0; i < entriesPerSec; i += 1) {
+      const s = sBuf.readInt32LE(i * 4);
+      if (s >= 0) fatSectors.push(s);
+    }
+    difatSec = sBuf.readInt32LE(entriesPerSec * 4);
+  }
+
+  const fat = [];
+  for (const fsId of fatSectors) {
+    const sBuf = readSector(fsId);
+    for (let i = 0; i < sectorSize; i += 4) fat.push(sBuf.readInt32LE(i));
+  }
+
+  const readChain = (startSec, maxLen = Infinity) => {
+    const chunks = [];
+    const seen = new Set();
+    let cur = startSec;
+    let total = 0;
+    while (cur >= 0 && cur < fat.length && !seen.has(cur) && total < maxLen) {
+      seen.add(cur);
+      const chunk = readSector(cur);
+      chunks.push(chunk);
+      total += chunk.length;
+      cur = fat[cur];
+    }
+    const full = Buffer.concat(chunks);
+    return Number.isFinite(maxLen) ? full.subarray(0, maxLen) : full;
+  };
+
+  const dirBuf = readChain(firstDirSector);
+  const entries = [];
+  for (let off = 0; off + 128 <= dirBuf.length; off += 128) {
+    const nameLen = dirBuf.readUInt16LE(off + 64);
+    const objType = dirBuf[off + 66];
+    if (objType === 0 || nameLen < 2 || nameLen > 64) continue;
+    const name = dirBuf.subarray(off, off + nameLen - 2).toString('utf16le');
+    const startSec = dirBuf.readInt32LE(off + 116);
+    const size = dirBuf.readUInt32LE(off + 120);
+    entries.push({ name, lower: name.toLowerCase(), objType, startSec, size });
+  }
+
+  const root = entries.find((e) => e.objType === 5);
+  const target = entries.find((e) => e.objType === 2 && (e.lower === 'workbook' || e.lower === 'book'));
+  if (!target) throw new Error('Workbook stream not found inside binary .xls file');
+
+  if (target.size < miniCutoff && root && root.startSec >= 0) {
+    const miniStream = readChain(root.startSec, root.size);
+    const miniFatBuf = readChain(firstMiniFatSector);
+    const miniFat = [];
+    for (let i = 0; i < miniFatBuf.length; i += 4) miniFat.push(miniFatBuf.readInt32LE(i));
+    const chunks = [];
+    const seen = new Set();
+    let cur = target.startSec;
+    let total = 0;
+    while (cur >= 0 && cur < miniFat.length && !seen.has(cur) && total < target.size) {
+      seen.add(cur);
+      const mOff = cur * miniSectorSize;
+      chunks.push(miniStream.subarray(mOff, mOff + miniSectorSize));
+      total += miniSectorSize;
+      cur = miniFat[cur];
+    }
+    return Buffer.concat(chunks).subarray(0, target.size);
+  }
+  return readChain(target.startSec, target.size);
+}
+
+function decodeBiffRk(rk) {
+  const isDiv100 = (rk & 0x01) !== 0;
+  const isInt = (rk & 0x02) !== 0;
+  let val;
+  if (isInt) {
+    val = rk >> 2;
+  } else {
+    const b = Buffer.alloc(8);
+    b.writeInt32LE(rk & 0xfffffffc, 4);
+    val = b.readDoubleLE(0);
+  }
+  return isDiv100 ? val / 100 : val;
+}
+
+function parseBiff8Sst(fragments) {
+  let fIdx = 0;
+  let pos = 0;
+  const readBytes = (n) => {
+    const out = Buffer.alloc(n);
+    let written = 0;
+    while (written < n && fIdx < fragments.length) {
+      const cur = fragments[fIdx];
+      const avail = cur.length - pos;
+      if (avail <= 0) { fIdx += 1; pos = 0; continue; }
+      const take = Math.min(avail, n - written);
+      cur.copy(out, written, pos, pos + take);
+      pos += take;
+      written += take;
+    }
+    return out;
+  };
+  const skipBytes = (n) => {
+    let left = n;
+    while (left > 0 && fIdx < fragments.length) {
+      const cur = fragments[fIdx];
+      const avail = cur.length - pos;
+      if (avail <= 0) { fIdx += 1; pos = 0; continue; }
+      const take = Math.min(avail, left);
+      pos += take;
+      left -= take;
+    }
+  };
+
+  if (fragments.length === 0 || fragments[0].length < 8) return [];
+  const hdr = readBytes(8);
+  const uniqueCount = hdr.readUInt32LE(4);
+  const strings = [];
+
+  for (let s = 0; s < uniqueCount && fIdx < fragments.length; s += 1) {
+    const cch = readBytes(2).readUInt16LE(0);
+    const flags = readBytes(1)[0];
+    let isUtf16 = (flags & 0x01) !== 0;
+    const hasExt = (flags & 0x04) !== 0;
+    const hasRich = (flags & 0x08) !== 0;
+    const richRuns = hasRich ? readBytes(2).readUInt16LE(0) : 0;
+    const extLen = hasExt ? readBytes(4).readUInt32LE(0) : 0;
+
+    let charsLeft = cch;
+    let str = '';
+    while (charsLeft > 0 && fIdx < fragments.length) {
+      const cur = fragments[fIdx];
+      if (pos >= cur.length) {
+        fIdx += 1;
+        pos = 0;
+        if (fIdx >= fragments.length) break;
+        const contFlags = fragments[fIdx][pos];
+        pos += 1;
+        isUtf16 = (contFlags & 0x01) !== 0;
+        continue;
+      }
+      const bytesPerChar = isUtf16 ? 2 : 1;
+      const availChars = Math.floor((cur.length - pos) / bytesPerChar);
+      if (availChars <= 0) { fIdx += 1; pos = 0; continue; }
+      const takeChars = Math.min(charsLeft, availChars);
+      const takeBytes = takeChars * bytesPerChar;
+      const slice = cur.subarray(pos, pos + takeBytes);
+      str += isUtf16 ? slice.toString('utf16le') : slice.toString('latin1');
+      pos += takeBytes;
+      charsLeft -= takeChars;
+    }
+    if (richRuns > 0) skipBytes(richRuns * 4);
+    if (extLen > 0) skipBytes(extLen);
+    strings.push(str);
+  }
+  return strings;
+}
+
+function readBiff8XlsBuffer(buf) {
+  const wb = readOle2WorkbookStream(buf);
+  const sstFragments = [];
+  const boundSheets = [];
+  const customDateFmts = new Set();
+  const xfDateIds = new Set();
+  let xfIndex = 0;
+
+  let off = 0;
+  let inSst = false;
+  while (off + 4 <= wb.length) {
+    const type = wb.readUInt16LE(off);
+    const len = wb.readUInt16LE(off + 2);
+    const data = wb.subarray(off + 4, Math.min(wb.length, off + 4 + len));
+    off += 4 + len;
+
+    if (type === 0x00fc) {
+      inSst = true;
+      sstFragments.push(data);
+    } else if (type === 0x003c && inSst) {
+      sstFragments.push(data);
+    } else {
+      inSst = false;
+      if (type === 0x0085 && data.length >= 8) {
+        const sheetOff = data.readUInt32LE(0);
+        const nameLen = data[6];
+        const isUtf16 = (data[7] & 0x01) !== 0;
+        const name = isUtf16
+          ? data.subarray(8, 8 + nameLen * 2).toString('utf16le')
+          : data.subarray(8, 8 + nameLen).toString('latin1');
+        boundSheets.push({ name, offset: sheetOff });
+      } else if (type === 0x041e && data.length >= 5) {
+        const fmtId = data.readUInt16LE(0);
+        const cch = data.readUInt16LE(2);
+        const isUtf16 = (data[4] & 0x01) !== 0;
+        const fmtStr = (isUtf16 ? data.subarray(5, 5 + cch * 2).toString('utf16le') : data.subarray(5, 5 + cch).toString('latin1')).toLowerCase();
+        if (/[ymdhs]/.test(fmtStr) && !/0\.00/.test(fmtStr)) customDateFmts.add(fmtId);
+      } else if (type === 0x00e0 && data.length >= 4) {
+        const numFmtId = data.readUInt16LE(2);
+        if ((numFmtId >= 14 && numFmtId <= 22) || (numFmtId >= 45 && numFmtId <= 47) || customDateFmts.has(numFmtId)) {
+          xfDateIds.add(xfIndex);
+        }
+        xfIndex += 1;
+      } else if (type === 0x000a) {
+        break;
+      }
+    }
+  }
+
+  const sst = parseBiff8Sst(sstFragments);
+  const formatNumCell = (num, xf) => {
+    if (xfDateIds.has(xf) && Number.isFinite(num)) {
+      if (num > 0 && num < 1) return excelSerialToTime(num) || String(num);
+      if (num >= 1 && num % 1 !== 0) return excelSerialToDateTime(num) || String(num);
+      return excelSerialToIsoDate(num) || String(num);
+    }
+    return String(num);
+  };
+
+  const sheets = [];
+  for (const bs of boundSheets) {
+    const rowMap = new Map();
+    const setCell = (r, c, val) => {
+      if (!rowMap.has(r)) rowMap.set(r, []);
+      const row = rowMap.get(r);
+      while (row.length <= c) row.push('');
+      row[c] = typeof val === 'string' ? val.trim() : String(val ?? '').trim();
+    };
+
+    let p = bs.offset;
+    let lastFormulaCell = null;
+    while (p + 4 <= wb.length) {
+      const type = wb.readUInt16LE(p);
+      const len = wb.readUInt16LE(p + 2);
+      const d = wb.subarray(p + 4, Math.min(wb.length, p + 4 + len));
+      p += 4 + len;
+
+      if (type === 0x000a) break;
+      if (type === 0x00fd && d.length >= 10) {
+        setCell(d.readUInt16LE(0), d.readUInt16LE(2), sst[d.readUInt32LE(6)] ?? '');
+      } else if ((type === 0x0204 || type === 0x00d6) && d.length >= 9) {
+        const cch = d.readUInt16LE(6);
+        const isUtf16 = (d[8] & 0x01) !== 0;
+        const s = isUtf16 ? d.subarray(9, 9 + cch * 2).toString('utf16le') : d.subarray(9, 9 + cch).toString('latin1');
+        setCell(d.readUInt16LE(0), d.readUInt16LE(2), s);
+      } else if (type === 0x027e && d.length >= 10) {
+        const xf = d.readUInt16LE(4);
+        setCell(d.readUInt16LE(0), d.readUInt16LE(2), formatNumCell(decodeBiffRk(d.readInt32LE(6)), xf));
+      } else if (type === 0x00bd && d.length >= 6) {
+        const r = d.readUInt16LE(0);
+        const cFirst = d.readUInt16LE(2);
+        const cLast = d.readUInt16LE(d.length - 2);
+        for (let c = cFirst, idx = 4; c <= cLast && idx + 6 <= d.length - 2; c += 1, idx += 6) {
+          const xf = d.readUInt16LE(idx);
+          setCell(r, c, formatNumCell(decodeBiffRk(d.readInt32LE(idx + 2)), xf));
+        }
+      } else if (type === 0x0203 && d.length >= 14) {
+        const xf = d.readUInt16LE(4);
+        setCell(d.readUInt16LE(0), d.readUInt16LE(2), formatNumCell(d.readDoubleLE(6), xf));
+      } else if (type === 0x0006 && d.length >= 14) {
+        const r = d.readUInt16LE(0);
+        const c = d.readUInt16LE(2);
+        const xf = d.readUInt16LE(4);
+        if (d[12] === 0xff && d[13] === 0xff) {
+          if (d[6] === 0) lastFormulaCell = { r, c };
+          else if (d[6] === 1) setCell(r, c, d[8] ? 'TRUE' : 'FALSE');
+        } else {
+          setCell(r, c, formatNumCell(d.readDoubleLE(6), xf));
+        }
+      } else if (type === 0x0207 && lastFormulaCell && d.length >= 3) {
+        const cch = d.readUInt16LE(0);
+        const isUtf16 = (d[2] & 0x01) !== 0;
+        const s = isUtf16 ? d.subarray(3, 3 + cch * 2).toString('utf16le') : d.subarray(3, 3 + cch).toString('latin1');
+        setCell(lastFormulaCell.r, lastFormulaCell.c, s);
+        lastFormulaCell = null;
+      }
+    }
+
+    const sortedRowNums = [...rowMap.keys()].sort((a, b) => a - b);
+    const rows = sortedRowNums.map((rn) => rowMap.get(rn)).filter((r) => r.some((c) => c !== ''));
+    sheets.push({ name: bs.name || 'Sheet1', rows });
+  }
+
+  return { ok: true, format: 'xls_biff8', sheets };
+}
+
 function parseSpreadsheetBuffer(buf, filename = '') {
   const lower = String(filename || '').toLowerCase();
   // 1. Native .xlsx (ZIP magic PK\x03\x04)
@@ -499,12 +810,16 @@ function parseSpreadsheetBuffer(buf, filename = '') {
     return readXlsxBuffer(buf);
   }
 
-  // 2. Check legacy binary BIFF8 .xls (OLE2 D0 CF 11 E0)
+  // 2. Native binary BIFF8 .xls (OLE2 D0 CF 11 E0 — Excel 97-2003 / Secureye ONtime export)
   if (buf.length >= 4 && buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0) {
-    return {
-      ok: false,
-      error: 'Legacy binary .xls (Excel 97-2003 OLE2) detected. Please re-save as .xlsx or .csv in Excel/Numbers, or upload the ZKTeco/eSSL HTML .xls / .xlsx / .dat export.'
-    };
+    try {
+      return readBiff8XlsBuffer(buf);
+    } catch (err) {
+      return {
+        ok: false,
+        error: `Unable to parse binary .xls file (${err.message}). If the file is password-protected, unprotect or re-save it as .xlsx.`
+      };
+    }
   }
 
   const text = buf.toString('utf8').replace(/^\uFEFF/, '');
