@@ -346,8 +346,8 @@ function listJsFiles(dir, out = []) {
   console.log(`\n[4/4] ${pillars.qc.name}`);
   await check('qc', 'index.html cache-busting version matches across styles.css, biometric_hub_ui.js, modules_extra.js & app.js', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=49') && html.includes('payroll_math.js?v=49') && html.includes('modules_extra.js?v=49') && html.includes('ai_sentinel_ui.js?v=49') && html.includes('cloud_sync_ui.js?v=49') && html.includes('biometric_hub_ui.js?v=49') && html.includes('app.js?v=49') && html.includes('data-view="biometric"'));
-    return 'All assets aligned on ?v=49 + Biometric Devices nav wired';
+    assert.ok(html.includes('styles.css?v=50') && html.includes('payroll_math.js?v=50') && html.includes('modules_extra.js?v=50') && html.includes('ai_sentinel_ui.js?v=50') && html.includes('cloud_sync_ui.js?v=50') && html.includes('biometric_hub_ui.js?v=50') && html.includes('app.js?v=50') && html.includes('data-view="biometric"'));
+    return 'All assets aligned on ?v=50 + Biometric Devices nav wired';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {

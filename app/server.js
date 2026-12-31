@@ -1145,6 +1145,10 @@ const server = http.createServer(async (req, res) => {
       const pullDate = String(body.date || '').trim();
       const pullFrom = String(body.from_date || '').trim();
       const pullTo = String(body.to_date || '').trim();
+      const pullEmpId = String(body.employee_id || '').trim();
+      const pullPinRaw = String(body.pin || '').trim().toUpperCase();
+      const targetEmp = pullEmpId ? (store.employees || []).find((e) => e.id === pullEmpId) : null;
+      const targetPin = targetEmp ? String(targetEmp.biometric_pin || '').trim().toUpperCase() : pullPinRaw;
 
       const pullRes = await pullPunchesFromDevice(dev, { timeoutMs: 20000 });
       const existingKeys = new Set(
@@ -1160,6 +1164,13 @@ const server = http.createServer(async (req, res) => {
         if (pullMode === 'daywise' && pullDate && pDate !== pullDate) { filteredOut += 1; continue; }
         if (pullMode === 'monthwise' && pullMonth && !pDate.startsWith(pullMonth)) { filteredOut += 1; continue; }
         if (pullMode === 'datewise') {
+          if (pullFrom && pDate < pullFrom) { filteredOut += 1; continue; }
+          if (pullTo && pDate > pullTo) { filteredOut += 1; continue; }
+        }
+        if ((pullMode === 'individual' || targetPin) && targetPin) {
+          const normP = String(p.pin || '').trim().replace(/^0+/, '').toUpperCase() || String(p.pin || '').trim().toUpperCase();
+          const normT = targetPin.replace(/^0+/, '') || targetPin;
+          if (normP !== normT) { filteredOut += 1; continue; }
           if (pullFrom && pDate < pullFrom) { filteredOut += 1; continue; }
           if (pullTo && pDate > pullTo) { filteredOut += 1; continue; }
         }

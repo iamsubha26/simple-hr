@@ -26,6 +26,15 @@
     indTo: '',
     indMonth: '',
     indData: null,
+    pullDeviceId: 'ALL',
+    pullMode: 'all',
+    pullDate: new Date().toISOString().slice(0, 10),
+    pullFrom: '',
+    pullTo: '',
+    pullMonth: '',
+    pullEmployeeId: '',
+    pullPin: '',
+    showSetupDrawer: false,
     autoRefresh: true,
     autoRefreshTimer: null,
     loading: false,
@@ -333,13 +342,24 @@
         </div>
       </div>` : '';
 
+    const ym = getActiveMonth();
+    const today = new Date().toISOString().slice(0, 10);
+    const pMode = bhState.pullMode || 'all';
+    const pFrom = bhState.pullFrom || `${ym}-01`;
+    const pTo = bhState.pullTo || today;
+    const pMonth = bhState.pullMonth || ym;
+    const pDate = bhState.pullDate || today;
+    const activeDevs = devs.filter((d) => d.active !== false);
+    const allEmps = (window.state?.store?.employees || []).slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+
     return `
       <div class="bio-hub-toolbar card">
         <div class="bio-hub-toolbar-left">
           <button type="button" class="btn btn-primary" id="bh-btn-add-device">+ Register Device</button>
-          <button type="button" class="btn" id="bh-btn-pull-all">⬇ Download All Devices</button>
           <button type="button" class="btn" id="bh-btn-scan-lan">Scan LAN</button>
           <button type="button" class="btn" id="bh-btn-pin-mapper">Employee PIN Mapper${unmapped.length ? ` (${unmapped.length} Unmapped)` : ''}</button>
+          <label class="btn" style="cursor:pointer;margin:0;">⬆ Import Excel<input type="file" id="bh-import-excel-file" accept=".xlsx,.csv,.tsv,.txt" style="display:none" /></label>
+          <button type="button" class="btn ${bhState.showSetupDrawer ? 'btn-primary' : ''}" id="bh-toggle-setup">⚙ Device Settings &amp; Traffic${(bhState.trafficLog || []).length ? ` (${bhState.trafficLog.length})` : ''}</button>
         </div>
         <div class="bio-hub-toolbar-right">
           <label class="bio-toggle-pill">
@@ -350,29 +370,105 @@
         </div>
       </div>
 
-      <div class="bio-hub-receiver-banner">
-        <div>
-          <strong>LAN Biometric Receiver Active:</strong>
-          <code>${esc(lanIp)}:${esc(net.ebkn_http_port || 8080)}</code> (FkWeb / HS102 / ADMS) ·
-          <code>${esc(lanIp)}:${esc(net.ebkn_ws_port || 8089)}</code> (WebSocket) ·
-          <code>${esc(lanIp)}:${esc(net.ebkn_tcp_port || 5005)}</code> (TCP LogClient)
+      <div class="card bio-pull-studio">
+        <div class="bio-pull-studio-head">
+          <div>
+            <h3 style="margin:0 0 2px;">Pull Saved Biometric Data from Device</h3>
+            <div class="muted small">Download Total Saved Data, Specific Date Range, Monthly, Daywise, or Individual Employee punches — 1st Punch = Check-In, Last Punch = Check-Out.</div>
+          </div>
+          <span class="badge ${net.bio_lan_enabled ? 'badge-pass' : 'badge-warn'}">${net.bio_lan_enabled ? `LAN RECEIVER ON · ${esc(lanIp)}:${esc(net.ebkn_tcp_port || 5005)}` : 'RECEIVER OFF'}</span>
         </div>
-        <span class="badge ${net.bio_lan_enabled ? 'badge-pass' : 'badge-warn'}">${net.bio_lan_enabled ? 'RECEIVER LISTENING' : 'RECEIVER OFF'}</span>
+        <div class="bio-pull-studio-grid">
+          <label>Target Device
+            <select id="bh-ps-dev">
+              <option value="ALL" ${bhState.pullDeviceId === 'ALL' ? 'selected' : ''}>All Active Devices (${activeDevs.length})</option>
+              ${devs.map((d) => `<option value="${esc(d.id)}" ${bhState.pullDeviceId === d.id ? 'selected' : ''}>${esc(d.name)} · ${esc(d.branch || 'HQ')} (${esc(d.ip || d.serial_number || '')})</option>`).join('')}
+            </select>
+          </label>
+          <label>Pull Option
+            <select id="bh-ps-mode">
+              <option value="all" ${pMode === 'all' ? 'selected' : ''}>Pull Total Saved Data (All History)</option>
+              <option value="datewise" ${pMode === 'datewise' ? 'selected' : ''}>Specific Date Range Pull</option>
+              <option value="monthwise" ${pMode === 'monthwise' ? 'selected' : ''}>Monthly Data Pull</option>
+              <option value="daywise" ${pMode === 'daywise' ? 'selected' : ''}>Daywise Data Pull</option>
+              <option value="individual" ${pMode === 'individual' ? 'selected' : ''}>Individual Employee Data Pull</option>
+            </select>
+          </label>
+          ${pMode === 'datewise' ? `
+            <label>From Date<input type="date" id="bh-ps-from" value="${esc(pFrom)}" /></label>
+            <label>To Date<input type="date" id="bh-ps-to" value="${esc(pTo)}" /></label>
+          ` : ''}
+          ${pMode === 'monthwise' ? `
+            <label>Month<input type="month" id="bh-ps-month" value="${esc(pMonth)}" /></label>
+          ` : ''}
+          ${pMode === 'daywise' ? `
+            <label>Date<input type="date" id="bh-ps-date" value="${esc(pDate)}" /></label>
+          ` : ''}
+          ${pMode === 'individual' ? `
+            <label>Employee
+              <select id="bh-ps-emp">
+                <option value="">— Choose Employee —</option>
+                ${allEmps.map((e) => `<option value="${esc(e.id)}" ${bhState.pullEmployeeId === e.id ? 'selected' : ''}>${esc(e.name)} (${esc(e.code)}${e.biometric_pin ? ` · PIN ${esc(e.biometric_pin)}` : ''} · ${esc(e.branch || '')})</option>`).join('')}
+              </select>
+            </label>
+            <label>Or PIN / Code<input type="text" id="bh-ps-pin" placeholder="e.g. 15" value="${esc(bhState.pullPin)}" /></label>
+            <label>From (Optional)<input type="date" id="bh-ps-from" value="${esc(bhState.pullFrom)}" /></label>
+            <label>To (Optional)<input type="date" id="bh-ps-to" value="${esc(bhState.pullTo)}" /></label>
+          ` : ''}
+          <div style="display:flex;align-items:flex-end;">
+            <button type="button" class="btn btn-primary" id="bh-ps-run" style="width:100%;">⬇ Pull Saved Data Now</button>
+          </div>
+        </div>
       </div>
 
-      <div class="card bio-hub-card" style="border-left:4px solid var(--accent);">
-        <div class="card-head">
-          <h3>Secureye / EBKN Terminal Setup Guide (This Computer: <code>${esc(lanIp)}</code>)</h3>
-          <span class="badge badge-pass">Zero-Padded PINs Auto-Matched</span>
+      ${bhState.showSetupDrawer ? `
+        <div class="card bio-setup-drawer">
+          <div class="card-head">
+            <h3>Device Settings, Keypad Guide &amp; Live Receiver Traffic</h3>
+            <div class="bio-hub-actions">
+              <button type="button" class="btn btn-sm" id="bh-dl-sample-xlsx">⬇ Sample Biometric Excel</button>
+              <button type="button" class="btn btn-sm" id="bh-close-setup">Hide Settings</button>
+            </div>
+          </div>
+          <div class="bio-hub-receiver-banner" style="margin-bottom:12px;">
+            <div>
+              <strong>LAN Receiver Endpoints (${esc(lanIp)}):</strong>
+              TCP LogClient <code>${esc(lanIp)}:${esc(net.ebkn_tcp_port || 5005)}</code> ·
+              FkWeb HTTP <code>${esc(lanIp)}:${esc(net.ebkn_http_port || 8080)}</code> ·
+              WebSocket <code>ws://${esc(lanIp)}:${esc(net.ebkn_ws_port || 8089)}</code>
+            </div>
+            <span class="badge badge-pass">Branch-Isolated PIN Matching</span>
+          </div>
+          <div class="small" style="line-height:1.65;margin-bottom:14px;">
+            <strong>Secureye S-FB4K / S-FB3K Keypad (Menu → Communication):</strong><br/>
+            • <strong>TCP LogClient (Recommended):</strong> Event Transfer Mode = <strong>TCP/IP</strong> · Host PC Addr = <code>${esc(lanIp)}</code> · Host PC Port = <code>${esc(net.ebkn_tcp_port || 5005)}</code><br/>
+            • <strong>FkWeb HTTP Push:</strong> Server IP <code>${esc(lanIp)}</code> · Server Port <code>${esc(net.ebkn_http_port || 8080)}</code> · Enable Push = <strong>ON</strong><br/>
+            • <strong>Employee PINs:</strong> Use <strong>Employee PIN Mapper</strong> above (PIN <code>1</code> auto-matches <code>00000001</code> within the device's branch).
+          </div>
+          <h4 style="margin:0 0 8px;font-size:13px;">Live Receiver Traffic Inspector (${(bhState.trafficLog || []).length} Recent Packets)</h4>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Time</th><th>Source IP</th><th>Port</th><th>Protocol</th><th>Command</th><th>Serial</th><th>Bytes</th><th>Punches</th><th>Status</th></tr>
+              </thead>
+              <tbody>
+                ${(bhState.trafficLog && bhState.trafficLog.length) ? bhState.trafficLog.slice(0, 12).map((t) => `
+                  <tr>
+                    <td class="small"><code>${esc((t.time || '').replace('T', ' ').slice(11, 19))}</code></td>
+                    <td><code>${esc(t.ip || '—')}</code></td>
+                    <td><code>${esc(t.port || '')}</code></td>
+                    <td class="small">${esc(t.protocol || '')}</td>
+                    <td><code>${esc(t.request_code || t.path || '/')}</code></td>
+                    <td><code>${esc(t.device_sn || '—')}</code></td>
+                    <td class="small">${esc(t.bytes || 0)}</td>
+                    <td><strong>${esc(t.punches || 0)}</strong></td>
+                    <td><span class="badge ${t.status === 'ok' || t.status === 'cmd_sent' || t.status === 'connected' ? 'badge-pass' : 'badge-warn'}">${esc((t.status || 'ok').toUpperCase())}</span></td>
+                  </tr>`).join('') : '<tr><td colspan="9" class="muted" style="text-align:center;padding:14px;">Waiting for incoming packets on ports 5005 / 8080 / 8089.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
         </div>
-        <div class="small" style="line-height:1.65;">
-          On your Secureye S-FB4K / S-FB3K keypad, open <strong>Menu → Communication</strong> and enter:<br/>
-          • <strong>Option A — Host PC / LogClient TCP (S-FB4K / S-FB3K):</strong> Event Transfer Mode = <strong>TCP/IP</strong> · Host PC Addr = <code>${esc(lanIp)}</code> · Host PC Port = <code>${esc(net.ebkn_tcp_port || 5005)}</code><br/>
-          • <strong>Option B — FkWeb HTTP (Cloud Server Setting):</strong> Server IP <code>${esc(lanIp)}</code> · Server Port <code>${esc(net.ebkn_http_port || 8080)}</code> · Enable Push = <strong>ON</strong><br/>
-          • <strong>Option C — WebSocket (M61/F500):</strong> Server URL <code>ws://${esc(lanIp)}:${esc(net.ebkn_ws_port || 8089)}</code> · Enable = <strong>ON</strong><br/>
-          • <strong>Employee PINs:</strong> Open <strong>Employee PIN Mapper</strong> above and enter each employee's Device User ID (e.g. <code>1</code> automatically matches <code>00000001</code>).
-        </div>
-      </div>
+      ` : ''}
 
       ${pendingBlock}
       ${lanResultsBlock}
@@ -380,6 +476,7 @@
       <div class="card bio-hub-card">
         <div class="card-head">
           <h3>Registered Biometric Terminals (${devs.length})</h3>
+          <button type="button" class="btn btn-sm" id="bh-btn-pull-all">⬇ Quick Pull All</button>
         </div>
         <div class="table-wrap">
           <table class="data-table">
@@ -395,34 +492,6 @@
               </tr>
             </thead>
             <tbody>${devRows}</tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="card bio-hub-card">
-        <div class="card-head">
-          <h3>Live Receiver Traffic Inspector (${(bhState.trafficLog || []).length} Recent Packets)</h3>
-          <span class="small muted">Shows every raw packet arriving from biometric devices on ports 8080 / 8089 / 5005</span>
-        </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr><th>Time</th><th>Source IP</th><th>Port</th><th>Protocol</th><th>Command</th><th>Serial</th><th>Bytes</th><th>Punches</th><th>Status</th></tr>
-            </thead>
-            <tbody>
-              ${(bhState.trafficLog && bhState.trafficLog.length) ? bhState.trafficLog.slice(0, 12).map((t) => `
-                <tr>
-                  <td class="small"><code>${esc((t.time || '').replace('T', ' ').slice(11, 19))}</code></td>
-                  <td><code>${esc(t.ip || '—')}</code></td>
-                  <td><code>${esc(t.port || '')}</code></td>
-                  <td class="small">${esc(t.protocol || '')}</td>
-                  <td><code>${esc(t.request_code || t.path || '/')}</code></td>
-                  <td><code>${esc(t.device_sn || '—')}</code></td>
-                  <td class="small">${esc(t.bytes || 0)}</td>
-                  <td><strong>${esc(t.punches || 0)}</strong></td>
-                  <td><span class="badge ${t.status === 'ok' || t.status === 'cmd_sent' || t.status === 'connected' ? 'badge-pass' : 'badge-warn'}">${esc((t.status || 'ok').toUpperCase())}</span></td>
-                </tr>`).join('') : '<tr><td colspan="9" class="muted" style="text-align:center;padding:16px;">Waiting for incoming packets from your biometric terminal. If this stays empty after you punch, verify the terminal&apos;s Cloud Server IP is set to <code>' + esc(lanIp) + '</code> on port <code>' + esc(net.ebkn_http_port || 8080) + '</code>.</td></tr>'}
-            </tbody>
           </table>
         </div>
       </div>
@@ -995,7 +1064,7 @@
         </div>
 
         <div class="bio-hub-tabs">
-          <button type="button" class="bio-tab-btn ${bhState.tab === 'devices' ? 'active' : ''}" data-tab="devices">1. Devices &amp; Live Stream</button>
+          <button type="button" class="bio-tab-btn ${bhState.tab === 'devices' ? 'active' : ''}" data-tab="devices">1. Devices &amp; Data Pull</button>
           <button type="button" class="bio-tab-btn ${bhState.tab === 'punches' ? 'active' : ''}" data-tab="punches">2. Punch Data &amp; In/Out Report</button>
           <button type="button" class="bio-tab-btn ${bhState.tab === 'matrix' ? 'active' : ''}" data-tab="matrix">3. Daily Matrix &amp; Cell Remarks</button>
           <button type="button" class="bio-tab-btn ${bhState.tab === 'ai_sync' ? 'active' : ''}" data-tab="ai_sync">4. AI Check &amp; Attendance Sync</button>
@@ -1193,11 +1262,124 @@
       });
     });
 
-    // Tab 1: Devices & Live Stream
+    // Tab 1: Devices & Data Pull
     document.getElementById('bh-btn-add-device')?.addEventListener('click', () => openDeviceModal());
     document.getElementById('bh-btn-pin-mapper')?.addEventListener('click', () => {
       if (window.HRMS_V2?.openPinMapperDrawer) window.HRMS_V2.openPinMapperDrawer();
-      else showToast('PIN Mapper is available in Biometric & Ops Hub.', 'warn');
+      else showToast('PIN Mapper is initializing — please reload.', 'warn');
+    });
+    document.getElementById('bh-toggle-setup')?.addEventListener('click', () => {
+      bhState.showSetupDrawer = !bhState.showSetupDrawer;
+      window.render();
+    });
+    document.getElementById('bh-close-setup')?.addEventListener('click', () => {
+      bhState.showSetupDrawer = false;
+      window.render();
+    });
+    document.getElementById('bh-dl-sample-xlsx')?.addEventListener('click', () => {
+      window.location.href = '/api/biometric/sample-excel';
+    });
+    document.getElementById('bh-import-excel-file')?.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const b64 = String(reader.result || '').split(',')[1] || '';
+        if (!b64) return showToast('Unable to read selected biometric file.', 'err');
+        showToast(`Importing ${file.name}...`);
+        const res = await apiJson('/api/biometric/import-excel', {
+          method: 'POST',
+          body: JSON.stringify({ file_name: file.name, file_base64: b64, month: getActiveMonth() })
+        });
+        if (!res.ok) return showToast(res.data.error || 'Biometric Excel import failed', 'err');
+        showToast(res.data.message || `Imported ${res.data.imported || 0} punch(es) from ${file.name}.`);
+        bhState.tab = 'punches';
+        bhState.punchView = 'inout';
+        await loadData(true);
+        window.render();
+      };
+      reader.readAsDataURL(file);
+      e.target.value = '';
+    });
+    document.getElementById('bh-ps-dev')?.addEventListener('change', (e) => {
+      bhState.pullDeviceId = e.target.value || 'ALL';
+    });
+    document.getElementById('bh-ps-mode')?.addEventListener('change', (e) => {
+      bhState.pullMode = e.target.value || 'all';
+      window.render();
+    });
+    document.getElementById('bh-ps-run')?.addEventListener('click', async (e) => {
+      const devs = (bhState.devices || []).filter((d) => d.active !== false);
+      if (!devs.length) return showToast('Register an active biometric device first.', 'warn');
+      const targetDev = document.getElementById('bh-ps-dev')?.value || bhState.pullDeviceId || 'ALL';
+      const mode = document.getElementById('bh-ps-mode')?.value || bhState.pullMode || 'all';
+      const fromDate = document.getElementById('bh-ps-from')?.value || '';
+      const toDate = document.getElementById('bh-ps-to')?.value || '';
+      const monthVal = document.getElementById('bh-ps-month')?.value || getActiveMonth();
+      const dateVal = document.getElementById('bh-ps-date')?.value || new Date().toISOString().slice(0, 10);
+      const empId = document.getElementById('bh-ps-emp')?.value || '';
+      const pinVal = (document.getElementById('bh-ps-pin')?.value || '').trim();
+      bhState.pullDeviceId = targetDev;
+      bhState.pullMode = mode;
+      bhState.pullFrom = fromDate;
+      bhState.pullTo = toDate;
+      bhState.pullMonth = monthVal;
+      bhState.pullDate = dateVal;
+      bhState.pullEmployeeId = empId;
+      bhState.pullPin = pinVal;
+      if (mode === 'individual' && !empId && !pinVal) {
+        return showToast('Choose an Employee or enter a Biometric PIN / Code for Individual Pull.', 'warn');
+      }
+      const payload = {
+        mode: mode === 'individual' ? (fromDate || toDate ? 'datewise' : 'all') : mode,
+        date: dateVal,
+        month: monthVal,
+        from_date: fromDate,
+        to_date: toDate,
+        employee_id: mode === 'individual' ? empId : '',
+        pin: mode === 'individual' ? pinVal : ''
+      };
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = 'Pulling from device...';
+      const list = targetDev === 'ALL' ? devs : devs.filter((d) => d.id === targetDev);
+      let totalImp = 0;
+      let lastMsg = '';
+      try {
+        for (const d of list) {
+          const res = await apiJson(`/api/biometric/devices/${encodeURIComponent(d.id)}/pull`, {
+            method: 'POST',
+            body: JSON.stringify(payload)
+          });
+          if (res.ok) {
+            totalImp += Number(res.data.imported || 0);
+            lastMsg = res.data.message || lastMsg;
+          } else {
+            lastMsg = res.data.error || lastMsg;
+          }
+        }
+        if (mode === 'individual') {
+          bhState.indEmployeeId = empId;
+          bhState.indPinQuery = empId ? '' : pinVal;
+          bhState.indMode = fromDate || toDate ? 'datewise' : 'all';
+          if (fromDate) bhState.indFrom = fromDate;
+          if (toDate) bhState.indTo = toDate;
+          bhState.tab = 'individual';
+        } else {
+          bhState.summaryMode = mode;
+          if (mode === 'daywise') bhState.summaryDate = dateVal;
+          if (mode === 'datewise') { bhState.summaryFrom = fromDate; bhState.summaryTo = toDate; }
+          if (mode === 'monthwise' && monthVal) bhState.month = monthVal;
+          bhState.punchView = 'inout';
+          bhState.tab = 'punches';
+        }
+        await loadData(true);
+        window.render();
+        showToast(totalImp > 0 ? `Pulled ${totalImp} saved punch(es) from ${list.length} device(s).` : (lastMsg || 'Pull command completed.'));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '⬇ Pull Saved Data Now';
+      }
     });
     document.getElementById('bh-chk-autorefresh')?.addEventListener('change', (e) => {
       bhState.autoRefresh = Boolean(e.target.checked);
