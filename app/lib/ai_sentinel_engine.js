@@ -22,6 +22,7 @@ const {
 } = require('./db');
 const { decryptPII, maskPII } = require('./security');
 const math = require('./payroll_math');
+const { runBiometricAiAudit } = require('./biometric_engine');
 
 const BRAIN_PATH = path.join(DATA_DIR, 'ai_sentinel_brain.json');
 
@@ -491,12 +492,34 @@ function runSentinelScan(rawStore, { activeMonth = '', recordLearning = true, br
       severity: 'warning',
       title: `${pendingBio.length} Biometric Device(s) Waiting Approval`,
       message: `${pendingBio.length} newly discovered biometric device(s) are currently quarantined.`,
-      suggestion: `Open Biometric & Ops Hub to approve trusted devices or ignore unknown LAN hardware.`,
-      target_view: 'operations',
+      suggestion: `Open Biometric Devices Hub to approve trusted devices or ignore unknown LAN hardware.`,
+      target_view: 'biometric',
       scopeKey: cmpId,
       detailKey: `bio:${pendingBio.length}`,
       baseConfidence: 90
     });
+  }
+
+  // Sync Dedicated Biometric AI Audit into Sentinel Findings
+  try {
+    const bioAudit = runBiometricAiAudit(store, { month: ym });
+    for (const issue of (bioAudit.issues || [])) {
+      const sev = issue.severity === 'error' ? 'error' : (issue.severity === 'info' ? 'insight' : 'warning');
+      pushFinding({
+        code: `BIO_${String(issue.id || 'ANOMALY').replace(/^bio-/, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`,
+        severity: sev,
+        title: issue.title,
+        message: issue.detail || issue.title,
+        suggestion: issue.recommendation || 'Open Biometric Devices Hub to review and sync.',
+        target_view: 'biometric',
+        scopeKey: `${cmpId}:${ym}`,
+        detailKey: issue.id || issue.title,
+        baseConfidence: sev === 'error' ? 95 : 90,
+        metrics: bioAudit.metrics || {}
+      });
+    }
+  } catch (bioErr) {
+    console.warn('[AI Sentinel] Biometric audit sync warning:', bioErr.message);
   }
 
   // --------------------------------------------------------------------------
@@ -793,7 +816,14 @@ function answerDatabaseQuestion(rawStore, question = '', { activeMonth = '', bra
       `AI Brain Status: ${scan.brain_summary.intelligence_level} (${scan.brain_summary.patterns_learned} patterns learned, ${scan.brain_summary.accuracy_pct}% precision)`
     ];
     target_view = 'qa';
-  } else if (/\b(left|exit|fnf|resign|settlement|attendance|leave|biometric)\b/.test(ql)) {
+  } else if (/\b(biometric|punch|device|secureye|zkteco|essl|ebkn|terminal)\b/.test(ql)) {
+    const bioAudit = runBiometricAiAudit(store, { month: ym });
+    title = `Biometric Device & Punch Intelligence (${ym})`;
+    summary = `Biometric Health ${bioAudit.score}/100 (${bioAudit.status}) · ${bioAudit.metrics.devices_total} device(s) (${bioAudit.metrics.devices_online} online) · ${bioAudit.metrics.punches_in_month} punch(es) in ${ym} · ${bioAudit.metrics.daily_remarks} daily remark(s) · ${bioAudit.metrics.employees_needing_sync} staff pending Attendance sync.`;
+    bullets = (bioAudit.issues || []).map((i) => `[${String(i.severity || 'info').toUpperCase()}] ${i.title} — ${i.recommendation}`);
+    if (!bullets.length) bullets = ['All biometric terminals, PIN mappings, punches, and Attendance sync are 100% healthy.'];
+    target_view = 'biometric';
+  } else if (/\b(left|exit|fnf|resign|settlement|attendance|leave)\b/.test(ql)) {
     title = 'Workforce, Attendance & Exit Operations';
     const fnfSet = new Set((store.fnf_settlements || []).map((f) => f.employee_id));
     const pendingFnf = leftEmps.filter((e) => !fnfSet.has(e.id));

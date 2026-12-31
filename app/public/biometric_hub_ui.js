@@ -1,0 +1,1137 @@
+// Simple HR — Dedicated Biometric Device & Punch Management Hub (v3.7 Final Build)
+// 100% On-Device · Zero External Dependencies · Zero Inline Handlers · Zero Native Dialogs
+(function () {
+  'use strict';
+
+  const bhState = {
+    tab: 'devices', // 'devices' | 'punches' | 'matrix' | 'ai_sync'
+    month: '',
+    dateFilter: '',
+    employeeFilter: '',
+    deviceFilter: '',
+    searchFilter: '',
+    autoRefresh: true,
+    autoRefreshTimer: null,
+    loading: false,
+    devices: [],
+    pendingDevices: [],
+    unmappedPins: [],
+    liveBoard: null,
+    recentPunches: [],
+    network: null,
+    lanScanResults: [],
+    punches: [],
+    punchTotal: 0,
+    dailyGrid: null,
+    aiAudit: null,
+    syncPreview: null,
+    onlyWithBioData: true
+  };
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function getActiveMonth() {
+    if (bhState.month) return bhState.month;
+    const m = window.HRMS_ACTIVE_MONTH?.() || window.state?.selectedMonth || new Date().toISOString().slice(0, 7);
+    bhState.month = m;
+    return m;
+  }
+
+  function getCsrf() {
+    return window.HRMS_V2?.state?.csrfToken || '';
+  }
+
+  function showToast(msg, type = 'ok') {
+    if (typeof window.toast === 'function') window.toast(msg, type);
+    else console.log(`[Biometric Hub] ${msg}`);
+  }
+
+  async function apiJson(url, opts = {}) {
+    const headers = { ...(opts.headers || {}) };
+    if (opts.method && opts.method !== 'GET') {
+      headers['Content-Type'] = headers['Content-Type'] || 'application/json';
+      if (getCsrf()) headers['X-CSRF-Token'] = getCsrf();
+    }
+    const res = await fetch(url, { ...opts, headers });
+    const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+    return { status: res.status, ok: res.ok && data.ok !== false, data };
+  }
+
+  function openModal(title, htmlBody, onBind) {
+    const existing = document.getElementById('bio-hub-modal-backdrop');
+    if (existing) existing.remove();
+    const bd = document.createElement('div');
+    bd.id = 'bio-hub-modal-backdrop';
+    bd.className = 'modal-backdrop';
+    bd.style.display = 'flex';
+    bd.innerHTML = `
+      <div class="modal-card bio-hub-modal" role="dialog" aria-modal="true">
+        <div class="modal-head">
+          <h3>${esc(title)}</h3>
+          <button type="button" class="btn btn-sm" id="bio-hub-modal-close">✕</button>
+        </div>
+        <div class="modal-body">${htmlBody}</div>
+      </div>`;
+    document.body.appendChild(bd);
+    const close = () => bd.remove();
+    bd.addEventListener('click', (e) => { if (e.target === bd) close(); });
+    bd.querySelector('#bio-hub-modal-close')?.addEventListener('click', close);
+    if (typeof onBind === 'function') onBind(bd, close);
+  }
+
+  async function loadData(forceAll = false) {
+    bhState.loading = true;
+    const ym = getActiveMonth();
+    const today = new Date().toISOString().slice(0, 10);
+    try {
+      const qs = new URLSearchParams({ month: ym, limit: '500' });
+      if (bhState.dateFilter) qs.set('date', bhState.dateFilter);
+      if (bhState.employeeFilter) qs.set('employee_id', bhState.employeeFilter);
+      if (bhState.deviceFilter) qs.set('device_id', bhState.deviceFilter);
+      if (bhState.searchFilter) qs.set('search', bhState.searchFilter);
+
+      const tasks = [
+        apiJson(`/api/biometric/devices?date=${encodeURIComponent(today)}`),
+        apiJson(`/api/biometric/punches?${qs.toString()}`)
+      ];
+      if (forceAll || bhState.tab === 'matrix' || !bhState.dailyGrid) {
+        tasks.push(apiJson(`/api/biometric/daily-grid?month=${encodeURIComponent(ym)}`));
+      } else {
+        tasks.push(Promise.resolve(null));
+      }
+      if (forceAll || bhState.tab === 'ai_sync' || !bhState.syncPreview) {
+        tasks.push(apiJson(`/api/biometric/sync-attendance/preview?month=${encodeURIComponent(ym)}`));
+      } else {
+        tasks.push(Promise.resolve(null));
+      }
+
+      const [devRes, punchRes, gridRes, syncRes] = await Promise.all(tasks);
+      if (devRes?.ok) {
+        bhState.devices = devRes.data.devices || [];
+        bhState.pendingDevices = devRes.data.pending_devices || [];
+        bhState.unmappedPins = devRes.data.unmapped_pins || [];
+        bhState.liveBoard = devRes.data.live_board || null;
+        bhState.recentPunches = devRes.data.recent_punches || [];
+        bhState.network = devRes.data.network || null;
+      }
+      if (punchRes?.ok) {
+        bhState.punches = punchRes.data.punches || [];
+        bhState.punchTotal = Number(punchRes.data.total || bhState.punches.length);
+      }
+      if (gridRes?.ok) {
+        bhState.dailyGrid = gridRes.data;
+      }
+      if (syncRes?.ok) {
+        bhState.syncPreview = syncRes.data;
+      }
+    } catch (err) {
+      console.warn('[Biometric Hub] Load error:', err.message);
+      showToast(`Biometric Hub load failed: ${err.message}`, 'err');
+    } finally {
+      bhState.loading = false;
+    }
+  }
+
+  function stopAutoRefresh() {
+    if (bhState.autoRefreshTimer) {
+      clearInterval(bhState.autoRefreshTimer);
+      bhState.autoRefreshTimer = null;
+    }
+  }
+
+  function syncAutoRefreshTimer() {
+    stopAutoRefresh();
+    if (!bhState.autoRefresh) return;
+    if (window.state?.view !== 'biometric' || bhState.tab !== 'devices') return;
+    bhState.autoRefreshTimer = setInterval(async () => {
+      if (window.state?.view !== 'biometric' || bhState.tab !== 'devices' || !bhState.autoRefresh) {
+        stopAutoRefresh();
+        return;
+      }
+      if (document.getElementById('bio-hub-modal-backdrop')) return;
+      await loadData(false);
+      if (window.state?.view === 'biometric') window.render();
+    }, 5000);
+  }
+
+  function renderMonthOptions() {
+    const months = Object.keys(window.state?.store?.payroll_months || {}).sort().reverse();
+    const ym = getActiveMonth();
+    if (!months.includes(ym)) months.unshift(ym);
+    return months.map((m) => `<option value="${esc(m)}" ${m === ym ? 'selected' : ''}>${esc(m)}</option>`).join('');
+  }
+
+  function renderEmployeeOptions(selectedId = '') {
+    const emps = (window.state?.store?.employees || []).filter((e) => (e.status || 'active') === 'active');
+    return emps.map((e) => `<option value="${esc(e.id)}" ${e.id === selectedId ? 'selected' : ''}>${esc(e.name)} (${esc(e.code || e.id)})</option>`).join('');
+  }
+
+  function renderDevicesTab() {
+    const devs = bhState.devices || [];
+    const pending = bhState.pendingDevices || [];
+    const unmapped = bhState.unmappedPins || [];
+    const net = bhState.network || {};
+    const lanIp = net.primary_ip || '127.0.0.1';
+    const recent = bhState.recentPunches || [];
+
+    const devRows = devs.length
+      ? devs.map((d) => {
+          const online = d.last_ping_ok === true;
+          const badge = !d.active
+            ? '<span class="badge badge-warn">PAUSED</span>'
+            : (online ? `<span class="badge badge-pass">ONLINE${d.last_ping_ms ? ` · ${d.last_ping_ms}ms` : ''}</span>` : '<span class="badge badge-risk">OFFLINE / IDLE</span>');
+          return `
+            <tr>
+              <td>
+                <strong>${esc(d.name)}</strong>
+                <div class="muted small">${esc(d.model || 'Biometric Terminal')} · ${esc(d.branch || 'HQ')}</div>
+              </td>
+              <td><code>${esc(d.serial_number || d.id)}</code></td>
+              <td><code>${esc(d.ip || 'Push Only')}${d.port ? `:${esc(d.port)}` : ''}</code></td>
+              <td>${badge}</td>
+              <td>${esc(d.total_punches || 0)}</td>
+              <td class="small muted">${esc(d.last_seen_at ? d.last_seen_at.replace('T', ' ').slice(0, 19) : 'Never')}</td>
+              <td>
+                <div class="bio-hub-actions">
+                  <button type="button" class="btn btn-sm btn-primary bh-btn-pull" data-id="${esc(d.id)}">⬇ Download Punches</button>
+                  <button type="button" class="btn btn-sm bh-btn-ping" data-id="${esc(d.id)}">Ping</button>
+                  <button type="button" class="btn btn-sm bh-btn-edit-dev" data-id="${esc(d.id)}">Edit</button>
+                  <button type="button" class="btn btn-sm bh-btn-toggle-dev" data-id="${esc(d.id)}" data-active="${d.active ? '1' : '0'}">${d.active ? 'Pause' : 'Resume'}</button>
+                  <button type="button" class="btn btn-sm bh-btn-rotate-dev" data-id="${esc(d.id)}">Rotate Key</button>
+                  <button type="button" class="btn btn-sm btn-danger bh-btn-del-dev" data-id="${esc(d.id)}">Revoke</button>
+                </div>
+              </td>
+            </tr>`;
+        }).join('')
+      : '<tr><td colspan="7" class="muted" style="text-align:center;padding:24px;">No biometric devices registered yet. Click <strong>+ Register Device</strong> or <strong>Scan LAN</strong> to connect your terminal.</td></tr>';
+
+    const pendingBlock = pending.length ? `
+      <div class="card bio-hub-card" style="border-left:4px solid var(--warn);">
+        <div class="card-head">
+          <h3>Quarantined LAN Devices Waiting Approval (${pending.length})</h3>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Serial Number</th><th>IP Address</th><th>Protocol</th><th>Last Seen</th><th>Action</th></tr></thead>
+            <tbody>
+              ${pending.map((p) => `
+                <tr>
+                  <td><code>${esc(p.serial_number)}</code></td>
+                  <td><code>${esc(p.ip || 'Unknown')}</code></td>
+                  <td>${esc(p.protocol || 'ebkn_fkweb')}</td>
+                  <td class="small muted">${esc((p.last_seen_at || '').replace('T', ' ').slice(0, 19))}</td>
+                  <td>
+                    <button type="button" class="btn btn-sm btn-primary bh-btn-approve-pending" data-sn="${esc(p.serial_number)}">Approve</button>
+                    <button type="button" class="btn btn-sm btn-danger bh-btn-dismiss-pending" data-sn="${esc(p.serial_number)}">Dismiss</button>
+                  </td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>` : '';
+
+    const lanResultsBlock = bhState.lanScanResults.length ? `
+      <div class="card bio-hub-card">
+        <div class="card-head">
+          <h3>LAN Scan Discoveries (${bhState.lanScanResults.length})</h3>
+          <button type="button" class="btn btn-sm" id="bh-clear-lan-res">Clear</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>IP Address</th><th>Open Ports</th><th>Latency</th><th>Action</th></tr></thead>
+            <tbody>
+              ${bhState.lanScanResults.map((h) => `
+                <tr>
+                  <td><code>${esc(h.ip)}</code></td>
+                  <td>${esc((h.open_ports || [h.port]).filter(Boolean).join(', '))}</td>
+                  <td>${esc(h.latency_ms || 0)} ms</td>
+                  <td><button type="button" class="btn btn-sm btn-primary bh-btn-add-from-lan" data-ip="${esc(h.ip)}" data-port="${esc((h.open_ports && h.open_ports[0]) || h.port || 5005)}">Register</button></td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>` : '';
+
+    return `
+      <div class="bio-hub-toolbar card">
+        <div class="bio-hub-toolbar-left">
+          <button type="button" class="btn btn-primary" id="bh-btn-add-device">+ Register Device</button>
+          <button type="button" class="btn" id="bh-btn-pull-all">⬇ Download All Devices</button>
+          <button type="button" class="btn" id="bh-btn-scan-lan">Scan LAN</button>
+          <button type="button" class="btn" id="bh-btn-pin-mapper">Employee PIN Mapper${unmapped.length ? ` (${unmapped.length} Unmapped)` : ''}</button>
+        </div>
+        <div class="bio-hub-toolbar-right">
+          <label class="bio-toggle-pill">
+            <input type="checkbox" id="bh-chk-autorefresh" ${bhState.autoRefresh ? 'checked' : ''} />
+            <span>Live Auto-Refresh (5s)</span>
+          </label>
+          <button type="button" class="btn btn-sm" id="bh-btn-refresh-now">↻ Refresh</button>
+        </div>
+      </div>
+
+      <div class="bio-hub-receiver-banner">
+        <div>
+          <strong>LAN Biometric Receiver Active:</strong>
+          <code>${esc(lanIp)}:${esc(net.ebkn_http_port || 8080)}</code> (HTTP/ADMS) ·
+          <code>${esc(lanIp)}:${esc(net.ebkn_ws_port || 8089)}</code> (WebSocket) ·
+          <code>${esc(lanIp)}:${esc(net.ebkn_tcp_port || 5005)}</code> (TCP LogClient)
+        </div>
+        <span class="badge ${net.bio_lan_enabled ? 'badge-pass' : 'badge-warn'}">${net.bio_lan_enabled ? 'RECEIVER LISTENING' : 'RECEIVER OFF'}</span>
+      </div>
+
+      ${pendingBlock}
+      ${lanResultsBlock}
+
+      <div class="card bio-hub-card">
+        <div class="card-head">
+          <h3>Registered Biometric Terminals (${devs.length})</h3>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Device &amp; Branch</th>
+                <th>Serial Number</th>
+                <th>IP : Port</th>
+                <th>Status</th>
+                <th>Total Punches</th>
+                <th>Last Seen</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>${devRows}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card bio-hub-card">
+        <div class="card-head">
+          <h3>Live Punch Stream (Latest ${recent.length})</h3>
+          <button type="button" class="btn btn-sm" id="bh-jump-punches">Manage All Punches →</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Date &amp; Time</th><th>Employee</th><th>PIN</th><th>Mode</th><th>Punctuality</th><th>Device</th><th>Remark</th></tr>
+            </thead>
+            <tbody>
+              ${recent.length ? recent.slice(0, 20).map((p) => `
+                <tr>
+                  <td><code>${esc(p.date || '')} ${esc(p.time || '')}</code></td>
+                  <td><strong>${esc(p.employee_name || 'Unmapped PIN')}</strong> <span class="muted small">${esc(p.employee_code || '')}</span></td>
+                  <td><code>${esc(p.pin)}</code></td>
+                  <td><span class="badge ${Number(p.in_out_mode) === 1 ? 'badge-warn' : 'badge-pass'}">${Number(p.in_out_mode) === 1 ? 'OUT' : 'IN'}</span></td>
+                  <td><span class="badge ${p.status === 'late' ? 'badge-risk' : 'badge-pass'}">${esc((p.status || 'on_time').toUpperCase())}</span></td>
+                  <td class="small">${esc(p.device_name || p.device_id || 'Terminal')}</td>
+                  <td class="small muted">${esc(p.remark || (p.manual ? 'Manual Entry' : '—'))}</td>
+                </tr>`).join('') : '<tr><td colspan="7" class="muted" style="text-align:center;padding:18px;">No live punches recorded yet. Punch on your device, click <strong>Download Punches</strong>, or add a manual punch.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+
+  function renderPunchesTab() {
+    const ym = getActiveMonth();
+    const punches = bhState.punches || [];
+    const devs = bhState.devices || [];
+
+    const rows = punches.length
+      ? punches.map((p) => `
+          <tr>
+            <td><code>${esc(p.date || '')}</code></td>
+            <td><code>${esc(p.time || '')}</code></td>
+            <td>
+              <strong>${esc(p.employee_name || 'Unmapped PIN')}</strong>
+              <div class="muted small">${esc(p.employee_code || '')} ${p.manual ? '· Manual' : ''}</div>
+            </td>
+            <td><code>${esc(p.pin || '')}</code></td>
+            <td><span class="badge ${Number(p.in_out_mode) === 1 ? 'badge-warn' : 'badge-pass'}">${Number(p.in_out_mode) === 1 ? 'CHECK-OUT' : 'CHECK-IN'}</span></td>
+            <td><span class="badge ${p.status === 'late' ? 'badge-risk' : 'badge-pass'}">${esc((p.status || 'on_time').toUpperCase())}</span></td>
+            <td class="small">${esc(p.device_name || p.device_id || 'Terminal')}</td>
+            <td class="small">${esc(p.remark || '—')}</td>
+            <td>
+              <div class="bio-hub-actions">
+                <button type="button" class="btn btn-sm bh-btn-edit-punch" data-id="${esc(p.id)}">Edit</button>
+                <button type="button" class="btn btn-sm btn-danger bh-btn-del-punch" data-id="${esc(p.id)}">Delete</button>
+              </div>
+            </td>
+          </tr>`).join('')
+      : '<tr><td colspan="9" class="muted" style="text-align:center;padding:24px;">No punches match the current filters. Click <strong>+ Add Manual Punch</strong> or download punches from a device.</td></tr>';
+
+    return `
+      <div class="card bio-hub-toolbar">
+        <div class="bio-hub-toolbar-left">
+          <button type="button" class="btn btn-primary" id="bh-btn-add-punch">+ Add Manual Punch</button>
+          <button type="button" class="btn" id="bh-exp-xlsx">⬇ Export Excel (.xlsx)</button>
+          <button type="button" class="btn" id="bh-exp-csv">⬇ Export CSV</button>
+          <button type="button" class="btn" id="bh-exp-json">⬇ Export JSON</button>
+        </div>
+        <div class="bio-hub-toolbar-right small muted">
+          Showing <strong>${punches.length}</strong> of <strong>${bhState.punchTotal}</strong> punches (${esc(ym)})
+        </div>
+      </div>
+
+      <div class="card bio-hub-filters">
+        <label>Date
+          <input type="date" id="bh-flt-date" value="${esc(bhState.dateFilter)}" />
+        </label>
+        <label>Employee
+          <select id="bh-flt-emp">
+            <option value="">All Employees</option>
+            ${renderEmployeeOptions(bhState.employeeFilter)}
+          </select>
+        </label>
+        <label>Device
+          <select id="bh-flt-dev">
+            <option value="">All Devices</option>
+            <option value="MANUAL-ENTRY" ${bhState.deviceFilter === 'MANUAL-ENTRY' ? 'selected' : ''}>Manual Entry</option>
+            ${devs.map((d) => `<option value="${esc(d.id)}" ${bhState.deviceFilter === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}
+          </select>
+        </label>
+        <label>Search
+          <input type="text" id="bh-flt-search" placeholder="Name, PIN, remark..." value="${esc(bhState.searchFilter)}" />
+        </label>
+        <button type="button" class="btn btn-sm" id="bh-flt-apply">Apply</button>
+        <button type="button" class="btn btn-sm" id="bh-flt-reset">Reset</button>
+      </div>
+
+      <div class="card bio-hub-card">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Time</th>
+                <th>Employee</th>
+                <th>PIN</th>
+                <th>Mode</th>
+                <th>Status</th>
+                <th>Device</th>
+                <th>Remark</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+
+  function renderMatrixTab() {
+    const grid = bhState.dailyGrid;
+    const ym = getActiveMonth();
+    if (!grid || !Array.isArray(grid.rows)) {
+      return '<div class="card bio-hub-card"><p class="muted">Loading Daily Matrix &amp; Cell Remarks...</p></div>';
+    }
+    const days = Number(grid.total_days || grid.days_in_month || 30);
+    const dayHeaders = Array.from({ length: days }, (_, i) => `<th class="bio-day-th">${i + 1}</th>`).join('');
+
+    const bodyRows = grid.rows.length
+      ? grid.rows.map((r) => {
+          const cellList = Array.isArray(r.cells)
+            ? r.cells
+            : Array.from({ length: days }, (_, i) => (r.cells && r.cells[i + 1]) || { day: i + 1, date: `${ym}-${String(i + 1).padStart(2, '0')}`, code: '' });
+          const cellsHtml = cellList.map((c) => {
+            const st = String(c.code || c.status || '').toUpperCase();
+            const cls = st === 'P' ? 'bio-st-p'
+              : st === 'HD' ? 'bio-st-hd'
+              : st === 'A' ? 'bio-st-a'
+              : st === 'L' ? 'bio-st-l'
+              : st === 'WO' || st === 'H' ? 'bio-st-wo'
+              : 'bio-st-empty';
+            const dot = c.remark ? '<span class="bio-remark-dot" title="Has Daily Remark"></span>' : '';
+            const singleWarn = (Number(c.punch_count || 0) === 1 && !c.status_override) ? '<span class="bio-single-dot" title="Single punch (missing Check-Out)">!</span>' : '';
+            const tip = [
+              `${r.name} · ${c.date}`,
+              c.first_in ? `In: ${c.first_in}` : '',
+              c.last_out ? `Out: ${c.last_out}` : '',
+              c.remark ? `Remark: ${c.remark}` : 'Click to add daily remark'
+            ].filter(Boolean).join(' | ');
+            return `
+              <td class="bio-cell-td">
+                <button type="button" class="bio-cell-btn ${cls}" title="${esc(tip)}"
+                  data-emp-id="${esc(r.employee_id)}"
+                  data-emp-name="${esc(r.name)}"
+                  data-date="${esc(c.date)}"
+                  data-remark="${esc(c.remark || '')}"
+                  data-override="${esc(c.status_override || '')}"
+                  data-in="${esc(c.first_in || '')}"
+                  data-out="${esc(c.last_out || '')}">
+                  <span>${esc(st || '·')}</span>${dot}${singleWarn}
+                </button>
+              </td>`;
+          }).join('');
+          return `
+            <tr>
+              <td class="bio-emp-col">
+                <strong>${esc(r.name)}</strong>
+                <div class="muted small">${esc(r.code || '')} · ${esc(r.branch || 'HQ')}</div>
+              </td>
+              <td class="small"><strong>${esc(r.present_days)}</strong>P / ${esc(r.late_count)}L</td>
+              ${cellsHtml}
+            </tr>`;
+        }).join('')
+      : `<tr><td colspan="${days + 2}" class="muted" style="text-align:center;padding:24px;">No active employees found for ${esc(ym)}.</td></tr>`;
+
+    return `
+      <div class="card bio-hub-toolbar">
+        <div class="bio-hub-toolbar-left">
+          <span class="badge badge-pass">P = Present</span>
+          <span class="badge badge-warn">HD = Half Day</span>
+          <span class="badge badge-risk">A = Absent</span>
+          <span class="badge">L = Leave · WO/H = Off/Holiday</span>
+          <span class="small muted">Blue dot = Daily Remark · <strong>!</strong> = Single Punch</span>
+        </div>
+        <div class="bio-hub-toolbar-right small muted">
+          Click any daily cell to add/edit a <strong>Daily Remark</strong>, override status, or log a manual punch.
+        </div>
+      </div>
+
+      <div class="card bio-hub-card">
+        <div class="card-head">
+          <h3>Daily Attendance Matrix &amp; Cell Remarks — ${esc(ym)} (${grid.total_remarks || 0} remarks · ${grid.total_single_punch_days || 0} single-punch alerts)</h3>
+        </div>
+        <div class="table-wrap bio-matrix-wrap">
+          <table class="data-table bio-matrix-table">
+            <thead>
+              <tr>
+                <th class="bio-emp-col">Employee</th>
+                <th>Summary</th>
+                ${dayHeaders}
+              </tr>
+            </thead>
+            <tbody>${bodyRows}</tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+
+  function renderAiSyncTab() {
+    const ym = getActiveMonth();
+    const audit = bhState.aiAudit;
+    const prev = bhState.syncPreview;
+    const locked = Boolean(prev && (prev.month_status === 'locked' || prev.month_status === 'paid'));
+
+    const auditHtml = audit ? `
+      <div class="bio-ai-score-bar">
+        <div>
+          <div class="small muted">Biometric AI Health Score (${esc(audit.month)})</div>
+          <div class="bio-ai-score-val">${esc(audit.score)} / 100 <span class="badge ${audit.score >= 90 ? 'badge-pass' : audit.score >= 70 ? 'badge-warn' : 'badge-risk'}">${esc(audit.status)}</span></div>
+        </div>
+        <div class="bio-ai-metrics-row">
+          <span class="badge">Devices Online: ${esc(audit.metrics.devices_online)}/${esc(audit.metrics.devices_total)}</span>
+          <span class="badge">Punches: ${esc(audit.metrics.punches_in_month)}</span>
+          <span class="badge">Unmapped PINs: ${esc(audit.metrics.unmapped_pins)}</span>
+          <span class="badge">Single-Punch Days: ${esc(audit.metrics.single_punch_days)}</span>
+          <span class="badge">Daily Remarks: ${esc(audit.metrics.daily_remarks)}</span>
+        </div>
+      </div>
+      <div class="bio-ai-issues">
+        ${(audit.issues && audit.issues.length)
+          ? audit.issues.map((iss) => `
+              <div class="bio-ai-issue bio-ai-sev-${esc(iss.severity || 'info')}">
+                <div class="bio-ai-issue-head">
+                  <strong>${esc(iss.title)}</strong>
+                  <span class="badge ${iss.severity === 'error' ? 'badge-risk' : iss.severity === 'warning' ? 'badge-warn' : 'badge-pass'}">${esc(iss.category || iss.severity)}</span>
+                </div>
+                <div class="small">${esc(iss.detail || '')}</div>
+                <div class="small muted" style="margin-top:4px;"><strong>AI Recommendation:</strong> ${esc(iss.recommendation || '')}</div>
+              </div>`).join('')
+          : '<div class="bio-ai-issue bio-ai-sev-ok"><strong>All Biometric Checks Passed</strong><div class="small muted">Zero offline terminals, zero unmapped PINs, zero single-punch anomalies, and Attendance is in sync.</div></div>'}
+      </div>`
+      : '<p class="muted">Click <strong>Run Biometric AI Check &amp; Sync with AI Hub</strong> to inspect device health, missed check-outs, unmapped PINs, and push alerts directly to the global AI Intelligence Hub &amp; Header Bell.</p>';
+
+    const syncItems = (prev && Array.isArray(prev.items)) ? prev.items : [];
+    const syncRows = syncItems.length
+      ? syncItems.map((r) => `
+          <tr>
+            <td><strong>${esc(r.name)}</strong> <span class="muted small">${esc(r.code || '')}</span></td>
+            <td>${r.current_present == null ? '—' : `${esc(r.current_present)} P / ${esc(r.current_late || 0)} L`}</td>
+            <td><strong>${esc(r.bio_present)} P</strong> / ${esc(r.bio_late)} L</td>
+            <td><span class="badge ${r.delta_present !== 0 || r.delta_late !== 0 ? 'badge-warn' : 'badge-pass'}">${r.delta_present >= 0 ? '+' : ''}${esc(r.delta_present)} P</span></td>
+            <td>${esc(r.remark_count || 0)}</td>
+            <td><span class="badge ${r.needs_sync ? 'badge-warn' : 'badge-pass'}">${r.needs_sync ? 'NEEDS SYNC' : 'IN SYNC'}</span></td>
+          </tr>`).join('')
+      : '<tr><td colspan="6" class="muted" style="text-align:center;padding:18px;">No payroll/attendance records initialized for this month yet.</td></tr>';
+
+    return `
+      <div class="card bio-hub-card">
+        <div class="card-head">
+          <h3>On-Device Biometric AI Audit &amp; AI Sentinel Sync</h3>
+          <div class="bio-hub-actions">
+            <button type="button" class="btn btn-primary" id="bh-btn-run-ai">✦ Run Biometric AI Check &amp; Sync with AI Hub</button>
+            <button type="button" class="btn btn-sm" id="bh-btn-open-ai-hub">Open AI Intelligence Hub →</button>
+          </div>
+        </div>
+        ${auditHtml}
+      </div>
+
+      <div class="card bio-hub-card">
+        <div class="card-head">
+          <h3>Sync with Attendance Management Module (${esc(ym)})</h3>
+          <div class="bio-hub-actions">
+            <label class="bio-toggle-pill">
+              <input type="checkbox" id="bh-chk-only-bio" ${bhState.onlyWithBioData ? 'checked' : ''} />
+              <span>Only staff with biometric/remark data</span>
+            </label>
+            <button type="button" class="btn btn-primary" id="bh-btn-sync-att" ${locked ? 'disabled' : ''}>⇄ Sync to Attendance Management</button>
+            <button type="button" class="btn btn-sm" id="bh-btn-open-att">Open Attendance &amp; Leaves →</button>
+          </div>
+        </div>
+        ${locked ? `<div class="bio-hub-receiver-banner" style="border-color:var(--danger);margin-bottom:12px;"><strong>Month Locked (${esc((prev.month_status || '').toUpperCase())}):</strong> Reopen ${esc(ym)} in Monthly Payroll before syncing attendance changes.</div>` : ''}
+        <div class="small muted" style="margin-bottom:10px;">
+          ${prev ? `<strong>${esc(prev.employees_needing_sync || 0)}</strong> employee(s) have updated biometric Present Days, Late Counts, or Daily Cell Remarks ready to sync into Attendance Management.` : ''}
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Employee</th>
+                <th>Current Attendance</th>
+                <th>Biometric Calculated</th>
+                <th>Delta</th>
+                <th>Daily Remarks</th>
+                <th>Sync Status</th>
+              </tr>
+            </thead>
+            <tbody>${syncRows}</tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+
+  function renderView() {
+    const ym = getActiveMonth();
+    const devs = bhState.devices || [];
+    const onlineDevs = devs.filter((d) => d.last_ping_ok === true).length;
+    const remarksCount = bhState.dailyGrid?.total_remarks || 0;
+    const needSync = bhState.syncPreview?.employees_needing_sync || 0;
+
+    let body = '';
+    if (bhState.tab === 'devices') body = renderDevicesTab();
+    else if (bhState.tab === 'punches') body = renderPunchesTab();
+    else if (bhState.tab === 'matrix') body = renderMatrixTab();
+    else body = renderAiSyncTab();
+
+    return `
+      <div class="bio-hub-shell">
+        <div class="bio-hub-hero card">
+          <div>
+            <h2 style="margin:0 0 4px;">Biometric Device &amp; Punch Management Hub</h2>
+            <div class="muted small">Manage Secureye/EBKN/ZKTeco terminals, download &amp; export punches, log manual entries, annotate daily cells, check with AI, and sync with Attendance Management.</div>
+          </div>
+          <div class="bio-hub-month-pick">
+            <label class="small muted">Active Month
+              <select id="bh-month-select">${renderMonthOptions()}</select>
+            </label>
+          </div>
+        </div>
+
+        <div class="bio-hub-kpi-grid">
+          <div class="kpi-card"><div class="kpi-label">Registered Devices</div><div class="kpi-val">${devs.length}</div><div class="kpi-sub">${onlineDevs} online now</div></div>
+          <div class="kpi-card"><div class="kpi-label">Managed Punches (${esc(ym)})</div><div class="kpi-val">${bhState.punchTotal}</div><div class="kpi-sub">${bhState.unmappedPins.length} unmapped PIN(s)</div></div>
+          <div class="kpi-card"><div class="kpi-label">Daily Cell Remarks</div><div class="kpi-val">${remarksCount}</div><div class="kpi-sub">${bhState.dailyGrid?.total_single_punch_days || 0} single-punch alerts</div></div>
+          <div class="kpi-card"><div class="kpi-label">Attendance Sync</div><div class="kpi-val">${needSync}</div><div class="kpi-sub">${needSync === 0 ? 'All synced' : 'Pending sync'}</div></div>
+        </div>
+
+        <div class="bio-hub-tabs">
+          <button type="button" class="bio-tab-btn ${bhState.tab === 'devices' ? 'active' : ''}" data-tab="devices">1. Devices &amp; Live Stream</button>
+          <button type="button" class="bio-tab-btn ${bhState.tab === 'punches' ? 'active' : ''}" data-tab="punches">2. Punch Data &amp; Export</button>
+          <button type="button" class="bio-tab-btn ${bhState.tab === 'matrix' ? 'active' : ''}" data-tab="matrix">3. Daily Matrix &amp; Cell Remarks</button>
+          <button type="button" class="bio-tab-btn ${bhState.tab === 'ai_sync' ? 'active' : ''}" data-tab="ai_sync">4. AI Check &amp; Attendance Sync</button>
+        </div>
+
+        ${body}
+      </div>`;
+  }
+
+  function openDeviceModal(dev = null, prefill = {}) {
+    const isEdit = Boolean(dev);
+    const branches = (window.state?.store?.policies?.branches || []).map((b) => b.name);
+    if (!branches.length) branches.push('Tamluk', 'Contai', 'Kolkata');
+    const curBranch = dev?.branch || prefill.branch || branches[0];
+    const html = `
+      <form id="bh-dev-form" class="bio-form-grid">
+        <label>Device Name
+          <input type="text" name="name" required value="${esc(dev?.name || prefill.name || 'Secureye Terminal')}" />
+        </label>
+        <label>Branch
+          <select name="branch">
+            ${branches.map((b) => `<option value="${esc(b)}" ${b === curBranch ? 'selected' : ''}>${esc(b)}</option>`).join('')}
+          </select>
+        </label>
+        <label>Model
+          <input type="text" name="model" value="${esc(dev?.model || 'Secureye / EBKN M61')}" />
+        </label>
+        <label>Serial Number
+          <input type="text" name="serial_number" required value="${esc(dev?.serial_number || '')}" placeholder="e.g. 102022030000365" />
+        </label>
+        <label>LAN IP Address
+          <input type="text" name="ip" value="${esc(dev?.ip || prefill.ip || '')}" placeholder="192.168.x.x" />
+        </label>
+        <label>Port
+          <input type="number" name="port" value="${esc(dev?.port || prefill.port || 5005)}" />
+        </label>
+        <label>Protocol
+          <select name="protocol">
+            <option value="ebkn_fkweb" ${(dev?.protocol || 'ebkn_fkweb') === 'ebkn_fkweb' ? 'selected' : ''}>Secureye / EBKN FkWeb HTTP</option>
+            <option value="ebkn_ws" ${dev?.protocol === 'ebkn_ws' ? 'selected' : ''}>EBKN F500 WebSocket</option>
+            <option value="ebkn_logclient" ${dev?.protocol === 'ebkn_logclient' ? 'selected' : ''}>EBKN TCP LogClient</option>
+            <option value="zkteco_adms" ${dev?.protocol === 'zkteco_adms' ? 'selected' : ''}>ZKTeco / eSSL ADMS</option>
+          </select>
+        </label>
+        <div class="bio-form-actions">
+          <button type="submit" class="btn btn-primary">${isEdit ? 'Save Device Changes' : 'Register Device'}</button>
+        </div>
+      </form>`;
+    openModal(isEdit ? `Edit Device — ${dev.name}` : 'Register Biometric Device', html, (bd, close) => {
+      bd.querySelector('#bh-dev-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const payload = Object.fromEntries(fd.entries());
+        payload.port = Number(payload.port || 5005);
+        const res = isEdit
+          ? await apiJson(`/api/biometric/devices/${encodeURIComponent(dev.id)}`, { method: 'PUT', body: JSON.stringify(payload) })
+          : await apiJson('/api/biometric/devices', { method: 'POST', body: JSON.stringify(payload) });
+        if (!res.ok) return showToast(res.data.error || 'Failed to save device', 'err');
+        close();
+        showToast(isEdit ? 'Device updated.' : 'Device registered successfully.');
+        await loadData(false);
+        window.render();
+      });
+    });
+  }
+
+  function openPunchModal(punch = null, prefill = {}) {
+    const isEdit = Boolean(punch);
+    const defaultDate = punch?.date || prefill.date || new Date().toISOString().slice(0, 10);
+    const defaultTime = punch?.time || prefill.time || '09:30:00';
+    const html = `
+      <form id="bh-punch-form" class="bio-form-grid">
+        <label>Employee
+          <select name="employee_id" required>
+            <option value="">Select Employee...</option>
+            ${renderEmployeeOptions(punch?.employee_id || prefill.employee_id || '')}
+          </select>
+        </label>
+        <label>Date
+          <input type="date" name="date" required value="${esc(defaultDate)}" />
+        </label>
+        <label>Time (HH:MM:SS)
+          <input type="time" step="1" name="time" required value="${esc(defaultTime.slice(0, 8))}" />
+        </label>
+        <label>Punch Mode
+          <select name="in_out_mode">
+            <option value="0" ${Number(punch?.in_out_mode || 0) === 0 ? 'selected' : ''}>Check-In (IN)</option>
+            <option value="1" ${Number(punch?.in_out_mode) === 1 ? 'selected' : ''}>Check-Out (OUT)</option>
+          </select>
+        </label>
+        <label style="grid-column:1 / -1;">Remark / Reason
+          <input type="text" name="remark" value="${esc(punch?.remark || '')}" placeholder="e.g. Forgot to punch at gate / Field visit" />
+        </label>
+        <div class="bio-form-actions">
+          <button type="submit" class="btn btn-primary">${isEdit ? 'Update Punch' : 'Save Manual Punch'}</button>
+        </div>
+      </form>`;
+    openModal(isEdit ? 'Edit Punch Record' : 'Add Manual Punch', html, (bd, close) => {
+      bd.querySelector('#bh-punch-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const dt = String(fd.get('date') || '').trim();
+        let tm = String(fd.get('time') || '09:30:00').trim();
+        if (tm.length === 5) tm += ':00';
+        const payload = {
+          employee_id: String(fd.get('employee_id') || ''),
+          timestamp: `${dt}T${tm}`,
+          in_out_mode: Number(fd.get('in_out_mode') || 0),
+          remark: String(fd.get('remark') || '').trim()
+        };
+        const res = isEdit
+          ? await apiJson(`/api/biometric/punches/${encodeURIComponent(punch.id)}`, { method: 'PUT', body: JSON.stringify(payload) })
+          : await apiJson('/api/biometric/punches', { method: 'POST', body: JSON.stringify(payload) });
+        if (!res.ok) return showToast(res.data.error || 'Punch save failed', 'err');
+        close();
+        showToast(isEdit ? 'Punch updated.' : 'Manual punch added.');
+        await loadData(true);
+        window.render();
+      });
+    });
+  }
+
+  function openDailyCellModal(cellInfo) {
+    const ym = getActiveMonth();
+    const html = `
+      <div class="small muted" style="margin-bottom:12px;">
+        <strong>${esc(cellInfo.empName)}</strong> · Date: <code>${esc(cellInfo.date)}</code>
+        ${cellInfo.firstIn ? ` · In: <code>${esc(cellInfo.firstIn)}</code>` : ''}
+        ${cellInfo.lastOut ? ` · Out: <code>${esc(cellInfo.lastOut)}</code>` : ''}
+      </div>
+      <form id="bh-cell-form" class="bio-form-grid">
+        <label style="grid-column:1 / -1;">Daily Cell Remark
+          <textarea name="remark" rows="3" placeholder="Enter daily remark (e.g. Client site visit, approved late arrival, half-day medical)...">${esc(cellInfo.remark || '')}</textarea>
+        </label>
+        <label>Status Override (Optional)
+          <select name="status_override">
+            <option value="" ${!cellInfo.override ? 'selected' : ''}>Auto (From Punches)</option>
+            <option value="P" ${cellInfo.override === 'P' ? 'selected' : ''}>P — Present</option>
+            <option value="HD" ${cellInfo.override === 'HD' ? 'selected' : ''}>HD — Half Day</option>
+            <option value="A" ${cellInfo.override === 'A' ? 'selected' : ''}>A — Absent</option>
+            <option value="L" ${cellInfo.override === 'L' ? 'selected' : ''}>L — Leave</option>
+            <option value="WO" ${cellInfo.override === 'WO' ? 'selected' : ''}>WO — Weekly Off</option>
+            <option value="H" ${cellInfo.override === 'H' ? 'selected' : ''}>H — Holiday</option>
+          </select>
+        </label>
+        <div class="bio-form-actions" style="justify-content:space-between;">
+          <button type="button" class="btn" id="bh-cell-add-punch">+ Add Manual Punch for This Day</button>
+          <button type="submit" class="btn btn-primary">Save Daily Cell Remark</button>
+        </div>
+      </form>`;
+    openModal(`Daily Cell — ${cellInfo.empName} (${cellInfo.date})`, html, (bd, close) => {
+      bd.querySelector('#bh-cell-add-punch')?.addEventListener('click', () => {
+        close();
+        openPunchModal(null, { employee_id: cellInfo.empId, date: cellInfo.date });
+      });
+      bd.querySelector('#bh-cell-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const res = await apiJson('/api/biometric/daily-remark', {
+          method: 'PUT',
+          body: JSON.stringify({
+            month: ym,
+            employee_id: cellInfo.empId,
+            date: cellInfo.date,
+            remark: String(fd.get('remark') || '').trim(),
+            status_override: String(fd.get('status_override') || '')
+          })
+        });
+        if (!res.ok) return showToast(res.data.error || 'Failed to save remark', 'err');
+        close();
+        showToast('Daily cell remark saved.');
+        await loadData(true);
+        window.render();
+      });
+    });
+  }
+
+  function bindEvents() {
+    syncAutoRefreshTimer();
+
+    document.getElementById('bh-month-select')?.addEventListener('change', async (e) => {
+      bhState.month = e.target.value;
+      await loadData(true);
+      window.render();
+    });
+
+    document.querySelectorAll('.bio-tab-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        bhState.tab = btn.dataset.tab;
+        await loadData(bhState.tab === 'matrix' || bhState.tab === 'ai_sync');
+        window.render();
+      });
+    });
+
+    // Tab 1: Devices & Live Stream
+    document.getElementById('bh-btn-add-device')?.addEventListener('click', () => openDeviceModal());
+    document.getElementById('bh-btn-pin-mapper')?.addEventListener('click', () => {
+      if (window.HRMS_V2?.openPinMapperDrawer) window.HRMS_V2.openPinMapperDrawer();
+      else showToast('PIN Mapper is available in Biometric & Ops Hub.', 'warn');
+    });
+    document.getElementById('bh-chk-autorefresh')?.addEventListener('change', (e) => {
+      bhState.autoRefresh = Boolean(e.target.checked);
+      syncAutoRefreshTimer();
+    });
+    document.getElementById('bh-btn-refresh-now')?.addEventListener('click', async () => {
+      await loadData(false);
+      window.render();
+      showToast('Live biometric data refreshed.');
+    });
+    document.getElementById('bh-jump-punches')?.addEventListener('click', async () => {
+      bhState.tab = 'punches';
+      await loadData(false);
+      window.render();
+    });
+
+    document.getElementById('bh-btn-scan-lan')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = 'Scanning LAN...';
+      try {
+        const res = await apiJson('/api/biometric/scan-lan', { method: 'POST', body: JSON.stringify({}) });
+        if (!res.ok) showToast(res.data.error || 'LAN scan failed', 'err');
+        else {
+          bhState.lanScanResults = res.data.devices || res.data.hosts || [];
+          showToast(`LAN scan complete: ${bhState.lanScanResults.length} biometric port(s) found.`);
+          window.render();
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Scan LAN';
+      }
+    });
+
+    document.getElementById('bh-clear-lan-res')?.addEventListener('click', () => {
+      bhState.lanScanResults = [];
+      window.render();
+    });
+
+    document.querySelectorAll('.bh-btn-add-from-lan').forEach((btn) => {
+      btn.addEventListener('click', () => openDeviceModal(null, { ip: btn.dataset.ip, port: Number(btn.dataset.port || 5005) }));
+    });
+
+    document.getElementById('bh-btn-pull-all')?.addEventListener('click', async (e) => {
+      const activeDevs = (bhState.devices || []).filter((d) => d.active);
+      if (!activeDevs.length) return showToast('No active biometric devices to download from.', 'warn');
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = 'Downloading...';
+      let totalImported = 0;
+      try {
+        for (const d of activeDevs) {
+          const res = await apiJson(`/api/biometric/devices/${encodeURIComponent(d.id)}/pull`, { method: 'POST', body: JSON.stringify({}) });
+          if (res.ok) totalImported += Number(res.data.imported || 0);
+        }
+        await loadData(true);
+        window.render();
+        showToast(`Download All finished: ${totalImported} new punch(es) imported across ${activeDevs.length} device(s).`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '⬇ Download All Devices';
+      }
+    });
+
+    document.querySelectorAll('.bh-btn-pull').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.id;
+        btn.disabled = true;
+        btn.textContent = 'Downloading...';
+        try {
+          const res = await apiJson(`/api/biometric/devices/${encodeURIComponent(id)}/pull`, { method: 'POST', body: JSON.stringify({}) });
+          if (!res.ok) showToast(res.data.error || 'Download failed', 'err');
+          else {
+            showToast(res.data.message || `Downloaded ${res.data.imported || 0} punch(es).`);
+            await loadData(true);
+            window.render();
+          }
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    document.querySelectorAll('.bh-btn-ping').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.id;
+        const res = await apiJson(`/api/biometric/devices/${encodeURIComponent(id)}/ping`, { method: 'POST', body: JSON.stringify({}) });
+        if (!res.ok) showToast(res.data.error || 'Ping failed', 'err');
+        else {
+          showToast(res.data.reachable ? `Device ONLINE (${res.data.latency_ms}ms)` : 'Device unreachable on LAN', res.data.reachable ? 'ok' : 'warn');
+          await loadData(false);
+          window.render();
+        }
+      });
+    });
+
+    document.querySelectorAll('.bh-btn-edit-dev').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const dev = (bhState.devices || []).find((d) => d.id === btn.dataset.id);
+        if (dev) openDeviceModal(dev);
+      });
+    });
+
+    document.querySelectorAll('.bh-btn-toggle-dev').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const nextActive = btn.dataset.active !== '1';
+        const res = await apiJson(`/api/biometric/devices/${encodeURIComponent(btn.dataset.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ active: nextActive })
+        });
+        if (!res.ok) return showToast(res.data.error || 'Update failed', 'err');
+        showToast(nextActive ? 'Device resumed.' : 'Device paused.');
+        await loadData(false);
+        window.render();
+      });
+    });
+
+    document.querySelectorAll('.bh-btn-rotate-dev').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const ok = await window.uiConfirm('Rotate Device Secret Key', 'Generate a new authentication token for this biometric terminal? The old token will stop working immediately.');
+        if (!ok) return;
+        const res = await apiJson(`/api/biometric/devices/${encodeURIComponent(btn.dataset.id)}/rotate-token`, { method: 'POST', body: JSON.stringify({}) });
+        if (!res.ok) return showToast(res.data.error || 'Key rotation failed', 'err');
+        showToast('New device token generated and saved.');
+        await loadData(false);
+        window.render();
+      });
+    });
+
+    document.querySelectorAll('.bh-btn-del-dev').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const ok = await window.uiConfirm('Revoke Biometric Device', 'Remove this terminal from the registered devices list? Existing punch logs will remain preserved.');
+        if (!ok) return;
+        const res = await apiJson(`/api/biometric/devices/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+        if (!res.ok) return showToast(res.data.error || 'Revoke failed', 'err');
+        showToast('Device revoked.');
+        await loadData(false);
+        window.render();
+      });
+    });
+
+    document.querySelectorAll('.bh-btn-approve-pending').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const res = await apiJson(`/api/biometric/pending/${encodeURIComponent(btn.dataset.sn)}/approve`, { method: 'POST', body: JSON.stringify({}) });
+        if (!res.ok) return showToast(res.data.error || 'Approve failed', 'err');
+        showToast(`Approved device ${btn.dataset.sn}.`);
+        await loadData(false);
+        window.render();
+      });
+    });
+
+    document.querySelectorAll('.bh-btn-dismiss-pending').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const res = await apiJson(`/api/biometric/pending/${encodeURIComponent(btn.dataset.sn)}`, { method: 'DELETE' });
+        if (!res.ok) return showToast(res.data.error || 'Dismiss failed', 'err');
+        showToast('Quarantined device dismissed.');
+        await loadData(false);
+        window.render();
+      });
+    });
+
+    // Tab 2: Punch Data & Export
+    document.getElementById('bh-btn-add-punch')?.addEventListener('click', () => openPunchModal());
+    const triggerExport = (fmt) => {
+      const ym = getActiveMonth();
+      window.location.href = `/api/biometric/export-punches?month=${encodeURIComponent(ym)}&format=${encodeURIComponent(fmt)}`;
+    };
+    document.getElementById('bh-exp-xlsx')?.addEventListener('click', () => triggerExport('xlsx'));
+    document.getElementById('bh-exp-csv')?.addEventListener('click', () => triggerExport('csv'));
+    document.getElementById('bh-exp-json')?.addEventListener('click', () => triggerExport('json'));
+
+    document.getElementById('bh-flt-apply')?.addEventListener('click', async () => {
+      bhState.dateFilter = document.getElementById('bh-flt-date')?.value || '';
+      bhState.employeeFilter = document.getElementById('bh-flt-emp')?.value || '';
+      bhState.deviceFilter = document.getElementById('bh-flt-dev')?.value || '';
+      bhState.searchFilter = document.getElementById('bh-flt-search')?.value.trim() || '';
+      await loadData(false);
+      window.render();
+    });
+    document.getElementById('bh-flt-reset')?.addEventListener('click', async () => {
+      bhState.dateFilter = '';
+      bhState.employeeFilter = '';
+      bhState.deviceFilter = '';
+      bhState.searchFilter = '';
+      await loadData(false);
+      window.render();
+    });
+
+    document.querySelectorAll('.bh-btn-edit-punch').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const p = (bhState.punches || []).find((x) => x.id === btn.dataset.id);
+        if (p) openPunchModal(p);
+      });
+    });
+
+    document.querySelectorAll('.bh-btn-del-punch').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const ok = await window.uiConfirm('Delete Punch Record', 'Permanently delete this punch log from biometric history?');
+        if (!ok) return;
+        const res = await apiJson(`/api/biometric/punches/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+        if (!res.ok) return showToast(res.data.error || 'Delete failed', 'err');
+        showToast('Punch deleted.');
+        await loadData(true);
+        window.render();
+      });
+    });
+
+    // Tab 3: Daily Matrix & Cell Remarks
+    document.querySelectorAll('.bio-cell-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openDailyCellModal({
+          empId: btn.dataset.empId,
+          empName: btn.dataset.empName,
+          date: btn.dataset.date,
+          remark: btn.dataset.remark,
+          override: btn.dataset.override,
+          firstIn: btn.dataset.in,
+          lastOut: btn.dataset.out
+        });
+      });
+    });
+
+    // Tab 4: AI Check & Attendance Sync
+    document.getElementById('bh-btn-run-ai')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = 'Running AI Check...';
+      try {
+        const ym = getActiveMonth();
+        const res = await apiJson('/api/biometric/ai-audit', {
+          method: 'POST',
+          body: JSON.stringify({ month: ym })
+        });
+        if (!res.ok) return showToast(res.data.error || 'Biometric AI check failed', 'err');
+        bhState.aiAudit = res.data.audit;
+        if (window.AI_SENTINEL?.refresh) {
+          try { await window.AI_SENTINEL.refresh(); } catch (err) { console.warn('[Biometric Hub] AI Sentinel bell refresh warning:', err.message); }
+        }
+        showToast(`Biometric AI Check complete (${bhState.aiAudit.score}/100) and synced with AI Hub.`);
+        window.render();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById('bh-btn-open-ai-hub')?.addEventListener('click', () => {
+      if (window.HRMS_V2?.jumpView) window.HRMS_V2.jumpView('ai');
+      else { window.state.view = 'ai'; window.render(); }
+    });
+
+    document.getElementById('bh-btn-open-att')?.addEventListener('click', () => {
+      if (window.HRMS_V2?.jumpView) window.HRMS_V2.jumpView('attendance');
+      else { window.state.view = 'attendance'; window.render(); }
+    });
+
+    document.getElementById('bh-chk-only-bio')?.addEventListener('change', (e) => {
+      bhState.onlyWithBioData = Boolean(e.target.checked);
+    });
+
+    document.getElementById('bh-btn-sync-att')?.addEventListener('click', async () => {
+      const ym = getActiveMonth();
+      const ok = await window.uiConfirm(
+        'Sync Biometric Data to Attendance Management',
+        `Sync calculated Present Days, Late Counts, and Daily Cell Remarks for ${ym} into Attendance Management and recalculate monthly records?`
+      );
+      if (!ok) return;
+      const res = await apiJson('/api/biometric/sync-attendance', {
+        method: 'POST',
+        body: JSON.stringify({ month: ym, only_with_bio_data: bhState.onlyWithBioData })
+      });
+      if (!res.ok) return showToast(res.data.error || 'Attendance sync failed', 'err');
+      showToast(`Synced ${res.data.synced_employees || 0} employee(s) into Attendance Management (${ym}).`);
+      if (window.HRMS_LOAD_STORE) await window.HRMS_LOAD_STORE();
+      await loadData(true);
+      if (window.AI_SENTINEL?.refresh) {
+        try { await window.AI_SENTINEL.refresh(); } catch (err) { console.warn('[Biometric Hub] AI refresh warning:', err.message); }
+      }
+      window.render();
+    });
+  }
+
+  window.BIOMETRIC_HUB = {
+    state: bhState,
+    loadData,
+    renderView,
+    bindEvents,
+    setTab(tab) {
+      bhState.tab = tab;
+      loadData(true).then(() => window.render());
+    }
+  };
+})();

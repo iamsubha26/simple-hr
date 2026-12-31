@@ -39,7 +39,10 @@ const {
 
 const {
   createBiometricDevice, updateBiometricDevice, rotateDeviceToken, updateEmployeePinMap, getUnmappedLivePins,
-  verifyDeviceAuth, ingestLivePunch, getLiveAttendanceBoard, parseBiometricExcelAuto, generateSampleBiometricXlsx
+  verifyDeviceAuth, ingestLivePunch, getLiveAttendanceBoard, parseBiometricExcelAuto, generateSampleBiometricXlsx,
+  listManagedPunches, addManualPunch, editManagedPunch, deleteManagedPunch,
+  saveDailyCellRemark, getDailyRemarksGrid, buildAttendanceSyncPreview, syncBiometricToAttendance,
+  runBiometricAiAudit, exportBiometricPunches
 } = require('./lib/biometric_engine');
 
 const {
@@ -1387,6 +1390,172 @@ const server = http.createServer(async (req, res) => {
         result.applied_employees = applied;
       }
       return sendJson(res, 200, result);
+    }
+
+    // 10f-2. Dedicated Biometric Management Hub APIs: Punch CRUD, Daily Cell Remarks, Export, AI Audit & Attendance Sync
+    if (req.method === 'GET' && pathname === '/api/biometric/punches') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const store = readRawStore();
+      const punches = listManagedPunches(store, {
+        month: url.searchParams.get('month') || '',
+        date: url.searchParams.get('date') || '',
+        employeeId: url.searchParams.get('employee_id') || '',
+        deviceId: url.searchParams.get('device_id') || '',
+        search: url.searchParams.get('search') || '',
+        limit: Number(url.searchParams.get('limit') || 500)
+      });
+      return sendJson(res, 200, { ok: true, punches, total: punches.length });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/biometric/punches') {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = readRawStore();
+      const out = addManualPunch(store, {
+        employee_id: body.employee_id || '',
+        pin: body.pin || '',
+        device_id: body.device_id || 'MANUAL-ENTRY',
+        timestamp: body.timestamp || '',
+        in_out_mode: body.in_out_mode,
+        verify_mode: body.verify_mode || 'manual_hr',
+        remark: body.remark || '',
+        actor: sess.user.username
+      });
+      if (!out.ok) return sendJson(res, 400, out);
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'biometric_manual_punch_added',
+        auditReason: `Manual punch added for ${out.punch.employee_name || out.punch.pin} at ${out.punch.timestamp}`
+      });
+      return sendJson(res, 200, out);
+    }
+
+    if (req.method === 'PUT' && pathname.startsWith('/api/biometric/punches/')) {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const punchId = decodeURIComponent(pathname.replace('/api/biometric/punches/', ''));
+      const body = await readBody(req);
+      const store = readRawStore();
+      const out = editManagedPunch(store, punchId, body, sess.user.username);
+      if (!out.ok) return sendJson(res, out.error.includes('not found') ? 404 : 400, out);
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'biometric_punch_edited',
+        auditReason: `Edited punch ${punchId} (${out.punch.employee_name || out.punch.pin})`
+      });
+      return sendJson(res, 200, out);
+    }
+
+    if (req.method === 'DELETE' && pathname.startsWith('/api/biometric/punches/')) {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const punchId = decodeURIComponent(pathname.replace('/api/biometric/punches/', ''));
+      const store = readRawStore();
+      const out = deleteManagedPunch(store, punchId);
+      if (!out.ok) return sendJson(res, 404, out);
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'biometric_punch_deleted',
+        auditReason: `Deleted punch ${punchId} (${out.removed?.employee_name || out.removed?.pin || ''})`
+      });
+      return sendJson(res, 200, out);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/biometric/daily-grid') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const ym = url.searchParams.get('month') || new Date().toISOString().slice(0, 7);
+      const grid = getDailyRemarksGrid(readRawStore(), ym);
+      return sendJson(res, 200, { ok: true, ...grid });
+    }
+
+    if (req.method === 'PUT' && pathname === '/api/biometric/daily-remark') {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = readRawStore();
+      const out = saveDailyCellRemark(store, {
+        month: body.month || '',
+        employee_id: body.employee_id || '',
+        date: body.date || '',
+        remark: body.remark || '',
+        status_override: body.status_override || '',
+        actor: sess.user.username
+      });
+      if (!out.ok) return sendJson(res, 400, out);
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        bypassLockCheck: true,
+        auditAction: 'biometric_daily_remark_saved',
+        auditReason: `Saved daily remark for ${body.employee_id} on ${body.date}`
+      });
+      return sendJson(res, 200, out);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/biometric/export-punches') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const ym = url.searchParams.get('month') || new Date().toISOString().slice(0, 7);
+      const format = String(url.searchParams.get('format') || 'xlsx').toLowerCase();
+      if (!['xlsx', 'csv', 'json'].includes(format)) {
+        return sendJson(res, 400, { ok: false, error: 'Unsupported format. Use xlsx, csv, or json.' });
+      }
+      const exp = exportBiometricPunches(readRawStore(), { month: ym, format });
+      appendAudit({
+        actor: sess.user.username,
+        role: sess.user.role,
+        action: `biometric_punches_exported_${format}`,
+        entity_type: 'biometric',
+        entity_id: ym
+      });
+      res.writeHead(200, applySecurityHeaders({
+        'Content-Type': exp.contentType,
+        'Content-Disposition': `attachment; filename="${exp.filename}"`,
+        'Content-Length': exp.buffer.length,
+        'Cache-Control': 'no-store'
+      }));
+      return res.end(exp.buffer);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/biometric/ai-audit') {
+      const sess = requireAuth(req, res, 'view_all', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const ym = body.month || new Date().toISOString().slice(0, 7);
+      const store = readRawStore();
+      const audit = runBiometricAiAudit(store, { month: ym });
+      const sentinel = runSentinelScan(store, { activeMonth: ym, recordLearning: true });
+      return sendJson(res, 200, { ok: true, audit, sentinel });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/biometric/sync-attendance/preview') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const ym = url.searchParams.get('month') || new Date().toISOString().slice(0, 7);
+      const preview = buildAttendanceSyncPreview(readRawStore(), ym);
+      return sendJson(res, 200, { ok: true, ...preview });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/biometric/sync-attendance') {
+      const sess = requireAuth(req, res, 'import_biometric', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const ym = body.month || new Date().toISOString().slice(0, 7);
+      const store = readRawStore();
+      const out = syncBiometricToAttendance(store, {
+        month: ym,
+        employee_ids: Array.isArray(body.employee_ids) ? body.employee_ids : null,
+        only_with_bio_data: body.only_with_bio_data !== false,
+        actor: sess.user.username
+      });
+      if (!out.ok) return sendJson(res, out.status || 400, out);
+      saveStoreACID(store, sess.user.username, sess.user.role, {
+        auditAction: 'biometric_synced_to_attendance',
+        auditReason: `Synced ${out.synced_employees} staff from Biometric Hub into Attendance Management (${ym})`
+      });
+      const sentinel = runSentinelScan(store, { activeMonth: ym, recordLearning: true });
+      return sendJson(res, 200, { ...out, sentinel });
     }
 
     // 10g. Employee Bulk Suite: Sample Excel, Bulk Export Excel, Bulk Upload/Import/Update + On-Device AI Fix + Bulk Edit

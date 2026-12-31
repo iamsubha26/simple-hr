@@ -224,6 +224,7 @@ window.HRMS_V2 = (() => {
       { label: 'Employee Biometric PIN Mapper', sub: 'Search, filter, sort & bulk-map terminal UserIDs with duplicate protection', act: () => openPinMapperDrawer() },
       { label: 'FY Increments & YoY Report', sub: 'Apr–Mar appraisals & Reverse CTC sync', act: () => jumpView('increments') },
       { label: 'Attendance & Leaves', sub: 'Monthly sheet, Leave register & shifts', act: () => jumpView('attendance') },
+      { label: 'Biometric Devices, Punch Manager & Daily Remarks', sub: 'Download punches, manual punch, daily cell remarks, AI check & Attendance sync', act: () => jumpView('biometric') },
       { label: '2026 Compliance & Exports', sub: 'EPFO ECR, ESIC MC, WB P.Tax, Bank, GL, ZIP, TDS, FnF', act: () => jumpView('compliance') },
       { label: 'Biometric & Operations Hub', sub: 'Excel Auto-Arrange, Live Biometric, Arrears/Loans, Bank UTR Matcher', act: () => jumpView('operations') },
       { label: 'Company, Branches & Unified Data Transfer', sub: 'Company profile, logo, branches & 1-file full data Export/Import', act: () => jumpView('company') },
@@ -278,6 +279,10 @@ window.HRMS_V2 = (() => {
     window.state.view = v;
     if (v === 'operations' || v === 'compliance' || v === 'qa' || v === 'reports') {
       loadViewData(v).then(() => window.render());
+    } else if (v === 'biometric' && window.BIOMETRIC_HUB) {
+      window.BIOMETRIC_HUB.loadData(true).then(() => window.render());
+    } else if (v === 'ai' && window.AI_SENTINEL) {
+      window.AI_SENTINEL.loadHubData().then(() => window.render());
     } else {
       window.render();
     }

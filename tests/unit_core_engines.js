@@ -257,4 +257,83 @@ test('ebkn_protocol: ADMS plain-text ATTLOG parser, command queue & FkWeb ack', 
   assert.equal(ack.cmd, 'GET_LOG_DATA');
 });
 
+test('biometric_hub: manual punch CRUD, daily cell remarks, AI audit, export & attendance sync', () => {
+  const bio = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'biometric_engine'));
+  const sentinel = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'ai_sentinel_engine'));
+  const ym = '2026-12';
+  const mockStore = {
+    meta: { active_company_id: 'cmp-test' },
+    policies: { lates_per_half_day: 3, branches: [{ name: 'Tamluk', cap_enabled: true, extra_work_cap: 2 }] },
+    employees: [
+      { id: 'emp-1', code: 'EMP01', name: 'Arijit Sen', branch: 'Tamluk', status: 'active', base_gross: 18000, biometric_pin: '101' }
+    ],
+    biometric_devices: [
+      { id: 'BIO-1', name: 'Secureye 224', branch: 'Tamluk', serial_number: '102022030000365', ip: '192.168.29.224', port: 5005, active: true, last_ping_ok: true }
+    ],
+    biometric_live_punches: [],
+    payroll_months: {
+      [ym]: {
+        status: 'draft',
+        calendar_days: 31,
+        records: [
+          { employee_id: 'emp-1', code: 'EMP01', name: 'Arijit Sen', branch: 'Tamluk', base_gross: 18000, present_from_system: 0, late_count: 0, cl_used: 0 }
+        ]
+      }
+    }
+  };
+
+  // 1. Add Manual Punch (In + Out) & List
+  const p1 = bio.addManualPunch(mockStore, { employee_id: 'emp-1', timestamp: '2026-12-05T09:15:00', in_out_mode: 0, remark: '=SUM(A1)', actor: 'admin' });
+  assert.equal(p1.ok, true);
+  const p2 = bio.addManualPunch(mockStore, { employee_id: 'emp-1', timestamp: '2026-12-05T18:10:00', in_out_mode: 1, remark: 'Evening out', actor: 'admin' });
+  assert.equal(p2.ok, true);
+  const listed = bio.listManagedPunches(mockStore, { month: ym });
+  assert.equal(listed.length, 2);
+
+  // 2. Edit & Delete Punch
+  const edited = bio.editManagedPunch(mockStore, p2.punch.id, { remark: 'Updated checkout' }, 'admin');
+  assert.equal(edited.ok, true);
+  assert.equal(edited.punch.remark, 'Updated checkout');
+  const p3 = bio.addManualPunch(mockStore, { employee_id: 'emp-1', timestamp: '2026-12-06T09:20:00', in_out_mode: 0, actor: 'admin' });
+  assert.equal(p3.ok, true);
+  const del = bio.deleteManagedPunch(mockStore, p3.punch.id);
+  assert.equal(del.ok, true);
+
+  // 3. Daily Cell Remark & Grid
+  const rem = bio.saveDailyCellRemark(mockStore, { month: ym, employee_id: 'emp-1', date: '2026-12-05', remark: 'Client visit approved', status_override: 'P', actor: 'admin' });
+  assert.equal(rem.ok, true);
+  const grid = bio.getDailyRemarksGrid(mockStore, ym);
+  assert.equal(grid.total_remarks, 1);
+  assert.equal(grid.rows[0].present_days, 1);
+
+  // 4. Export XLSX, CSV (formula injection guarded) & JSON
+  const expXlsx = bio.exportBiometricPunches(mockStore, { month: ym, format: 'xlsx' });
+  assert.ok(Buffer.isBuffer(expXlsx.buffer) && expXlsx.buffer.slice(0, 2).toString('utf8') === 'PK');
+  const expCsv = bio.exportBiometricPunches(mockStore, { month: ym, format: 'csv' });
+  assert.ok(expCsv.buffer.toString('utf8').includes("'=SUM(A1)"));
+  const expJson = bio.exportBiometricPunches(mockStore, { month: ym, format: 'json' });
+  assert.equal(JSON.parse(expJson.buffer.toString('utf8')).punches.length, 2);
+
+  // 5. Biometric AI Audit & AI Sentinel integration
+  const aiAudit = bio.runBiometricAiAudit(mockStore, { month: ym });
+  assert.equal(aiAudit.ok, true);
+  assert.equal(typeof aiAudit.score, 'number');
+  const sent = sentinel.runSentinelScan(mockStore, { activeMonth: ym, recordLearning: false });
+  assert.equal(sent.ok, true);
+
+  // 6. Sync Preview & Sync to Attendance Management
+  const prev = bio.buildAttendanceSyncPreview(mockStore, ym);
+  assert.equal(prev.employees_needing_sync, 1);
+  const synced = bio.syncBiometricToAttendance(mockStore, { month: ym, actor: 'admin' });
+  assert.equal(synced.ok, true);
+  assert.equal(synced.synced_employees, 1);
+  assert.equal(mockStore.payroll_months[ym].records[0].present_from_system, 1);
+
+  // 7. Locked month protection (409)
+  mockStore.payroll_months[ym].status = 'locked';
+  const lockedRes = bio.syncBiometricToAttendance(mockStore, { month: ym, actor: 'admin' });
+  assert.equal(lockedRes.ok, false);
+  assert.equal(lockedRes.status, 409);
+});
+
 console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);

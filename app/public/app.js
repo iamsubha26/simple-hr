@@ -4421,6 +4421,7 @@ function render() {
     employees: 'Employees Directory',
     increments: 'FY Increments & Year-on-Year (YoY) Report',
     attendance: 'Attendance, Shifts & Leave Balances',
+    biometric: 'Biometric Device & Punch Management Hub',
     reports: 'Reports Studio & Custom Export Center',
     ai: 'AI Intelligence Hub — On-Device Sentinel & Insights',
     compliance: '2026 Indian Compliance & Exports Hub',
@@ -4444,6 +4445,7 @@ function render() {
   else if (state.view === 'employees') root.innerHTML = renderEmployees();
   else if (state.view === 'increments') root.innerHTML = renderIncrements();
   else if (state.view === 'attendance') root.innerHTML = renderAttendance();
+  else if (state.view === 'biometric' && window.BIOMETRIC_HUB) root.innerHTML = window.BIOMETRIC_HUB.renderView();
   else if (state.view === 'reports' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderReportsView();
   else if (state.view === 'ai' && window.AI_SENTINEL) root.innerHTML = window.AI_SENTINEL.renderHubView();
   else if (state.view === 'compliance' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderComplianceView();
@@ -4456,6 +4458,7 @@ function render() {
   animateKPIs();
   bindEvents();
   if (state.view === 'ai' && window.AI_SENTINEL) window.AI_SENTINEL.wireHubView();
+  if (state.view === 'biometric' && window.BIOMETRIC_HUB) window.BIOMETRIC_HUB.bindEvents();
   enhanceWideTables(root);
   if (sameView && savedScrolls.length) {
     const newWraps = root.querySelectorAll('.table-wrap');
@@ -5147,6 +5150,8 @@ document.querySelectorAll('.nav-btn').forEach((b) => {
       state.search = '';
       if (state.view === 'ai' && window.AI_SENTINEL) {
         await window.AI_SENTINEL.loadHubData();
+      } else if (state.view === 'biometric' && window.BIOMETRIC_HUB) {
+        await window.BIOMETRIC_HUB.loadData(true);
       } else if (window.HRMS_V2 && (state.view === 'compliance' || state.view === 'qa' || state.view === 'operations' || state.view === 'reports')) {
         await window.HRMS_V2.loadViewData(state.view);
       }

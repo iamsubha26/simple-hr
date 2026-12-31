@@ -840,6 +840,669 @@ function generateSampleBiometricXlsx(store, ym = new Date().toISOString().slice(
   ]);
 }
 
+
+// ============================================================================
+// Dedicated Biometric Hub — Punch CRUD, Daily Cell Remarks, AI Audit,
+// Multi-Format Export (XLSX/CSV/JSON) & Attendance Management Module Sync
+// ============================================================================
+
+const { recalcRecord } = require('./payroll_math');
+
+function safeCsvCell(val) {
+  const s = String(val ?? '');
+  const guarded = /^[=+\-@]/.test(s) ? "'" + s : s;
+  return '"' + guarded.replace(/"/g, '""') + '"';
+}
+
+function getDaysInMonth(ym) {
+  const m = String(ym || '').match(/^(\d{4})-(\d{2})$/);
+  if (!m) return 31;
+  return new Date(Number(m[1]), Number(m[2]), 0).getDate();
+}
+
+function ensureDailyRemarksStore(store, ym) {
+  store.biometric_daily_remarks = (store.biometric_daily_remarks && typeof store.biometric_daily_remarks === 'object')
+    ? store.biometric_daily_remarks
+    : {};
+  if (ym) {
+    store.biometric_daily_remarks[ym] = (store.biometric_daily_remarks[ym] && typeof store.biometric_daily_remarks[ym] === 'object')
+      ? store.biometric_daily_remarks[ym]
+      : {};
+  }
+  return store.biometric_daily_remarks;
+}
+
+function listManagedPunches(store, { month = '', date = '', employeeId = '', deviceId = '', search = '', limit = 500 } = {}) {
+  const punches = Array.isArray(store.biometric_live_punches) ? store.biometric_live_punches : [];
+  const devMap = new Map((store.biometric_devices || []).map((d) => [d.id, d.name]));
+  const empMap = new Map((store.employees || []).map((e) => [e.id, e]));
+  const remarksRoot = store.biometric_daily_remarks || {};
+  const q = String(search || '').trim().toLowerCase();
+
+  const out = [];
+  for (const p of punches) {
+    const pDate = String(p.date || (p.ts || '').slice(0, 10));
+    if (month && !pDate.startsWith(month)) continue;
+    if (date && pDate !== date) continue;
+    if (employeeId && p.employee_id !== employeeId) continue;
+    if (deviceId && p.device_id !== deviceId) continue;
+
+    const emp = p.employee_id ? empMap.get(p.employee_id) : null;
+    const empName = emp ? emp.name : (p.employee_name || `Unmapped (${p.pin})`);
+    const empCode = emp ? emp.code : (p.employee_code || p.pin);
+    const devName = devMap.get(p.device_id) || (p.device_id === 'MANUAL-ENTRY' ? 'Manual Entry' : p.device_id || 'Device');
+    const ym = pDate.slice(0, 7);
+    const cellRemark = (p.employee_id && remarksRoot[ym]?.[p.employee_id]?.[pDate]?.remark) || '';
+
+    if (q) {
+      const hay = `${empName} ${empCode} ${p.pin} ${devName} ${p.remark || ''} ${cellRemark} ${pDate}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+
+    out.push({
+      ...p,
+      date: pDate,
+      employee_name: empName,
+      employee_code: empCode,
+      mapped: Boolean(emp || p.employee_id),
+      device_name: devName,
+      source: p.source || (p.device_id === 'MANUAL-ENTRY' ? 'manual' : 'device'),
+      remark: p.remark || '',
+      daily_remark: cellRemark
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function addManualPunch(store, { employee_id = '', pin = '', device_id = 'MANUAL-ENTRY', timestamp = '', in_out_mode = 0, verify_mode = 'manual_hr', remark = '', actor = 'admin' } = {}) {
+  store.biometric_live_punches = Array.isArray(store.biometric_live_punches) ? store.biometric_live_punches : [];
+  const emps = store.employees || [];
+  let emp = employee_id ? emps.find((e) => e.id === employee_id) : null;
+  let resolvedPin = String(pin || '').trim();
+  if (!emp && resolvedPin) {
+    const match = buildEmployeeMatcher(emps);
+    emp = match(resolvedPin, '').emp;
+  }
+  if (emp && !resolvedPin) {
+    resolvedPin = String(emp.biometric_pin || emp.code || emp.id);
+  }
+  if (!resolvedPin) {
+    throw new Error('Employee or Biometric PIN is required to add a manual punch.');
+  }
+
+  const dt = timestamp ? new Date(String(timestamp).replace(' ', 'T')) : new Date();
+  if (Number.isNaN(dt.getTime())) {
+    throw new Error('Invalid punch timestamp. Use YYYY-MM-DD HH:MM or ISO date format.');
+  }
+  const isoTs = dt.toISOString();
+  const dateStr = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  const timeStr = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+
+  const shiftRule = getEmployeeShiftRule(emp, store.policies);
+  const { punctuality, late_minutes } = classifyPunctuality(timeStr, shiftRule);
+  const dev = (store.biometric_devices || []).find((d) => d.id === device_id) || null;
+  const cleanRemark = String(remark || '').trim().slice(0, 240);
+
+  const punch = {
+    id: `pun-man-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    device_id: dev ? dev.id : 'MANUAL-ENTRY',
+    branch: emp?.branch || dev?.branch || 'Tamluk',
+    pin: resolvedPin,
+    employee_id: emp?.id || null,
+    employee_code: emp?.code || resolvedPin,
+    employee_name: emp?.name || `Unmapped (${resolvedPin})`,
+    matched_by: emp ? 'manual_select' : 'unmapped',
+    ts: isoTs,
+    date: dateStr,
+    time: timeStr,
+    verify_mode: verify_mode || 'manual_hr',
+    in_out_mode: Number(in_out_mode || 0),
+    shift_start: shiftRule.shift_start,
+    grace_cutoff: shiftRule.grace_cutoff,
+    punctuality,
+    late_minutes,
+    source: 'manual',
+    remark: cleanRemark,
+    created_by: actor,
+    updated_at: new Date().toISOString()
+  };
+
+  store.biometric_live_punches.unshift(punch);
+  if (store.biometric_live_punches.length > 5000) store.biometric_live_punches.length = 5000;
+
+  // If a remark was supplied and employee is mapped, also save to daily cell remarks if cell has no remark yet
+  if (cleanRemark && emp?.id) {
+    const ym = dateStr.slice(0, 7);
+    const remarksRoot = ensureDailyRemarksStore(store, ym);
+    remarksRoot[ym][emp.id] = remarksRoot[ym][emp.id] || {};
+    if (!remarksRoot[ym][emp.id][dateStr]?.remark) {
+      remarksRoot[ym][emp.id][dateStr] = {
+        remark: cleanRemark,
+        status_override: remarksRoot[ym][emp.id][dateStr]?.status_override || '',
+        updated_at: new Date().toISOString(),
+        updated_by: actor
+      };
+    }
+  }
+
+  return { ok: true, punch };
+}
+
+function editManagedPunch(store, punchId, patch = {}, actor = 'admin') {
+  const list = Array.isArray(store.biometric_live_punches) ? store.biometric_live_punches : [];
+  const p = list.find((item) => item.id === punchId);
+  if (!p) return { ok: false, error: 'Punch record not found' };
+
+  if (patch.employee_id !== undefined) {
+    const emp = (store.employees || []).find((e) => e.id === patch.employee_id) || null;
+    if (emp) {
+      p.employee_id = emp.id;
+      p.employee_code = emp.code;
+      p.employee_name = emp.name;
+      p.branch = emp.branch || p.branch;
+      if (!patch.pin) p.pin = String(emp.biometric_pin || emp.code || p.pin);
+      p.matched_by = 'manual_edit';
+    }
+  }
+  if (patch.pin !== undefined && String(patch.pin).trim()) {
+    p.pin = String(patch.pin).trim();
+  }
+  if (patch.timestamp !== undefined && String(patch.timestamp).trim()) {
+    const dt = new Date(String(patch.timestamp).replace(' ', 'T'));
+    if (Number.isNaN(dt.getTime())) return { ok: false, error: 'Invalid timestamp format' };
+    p.ts = dt.toISOString();
+    p.date = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    p.time = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+  }
+  if (patch.in_out_mode !== undefined) {
+    p.in_out_mode = Number(patch.in_out_mode || 0);
+  }
+  if (patch.remark !== undefined) {
+    p.remark = String(patch.remark || '').trim().slice(0, 240);
+  }
+
+  const emp = p.employee_id ? (store.employees || []).find((e) => e.id === p.employee_id) : null;
+  const shiftRule = getEmployeeShiftRule(emp, store.policies);
+  const { punctuality, late_minutes } = classifyPunctuality(p.time, shiftRule);
+  p.shift_start = shiftRule.shift_start;
+  p.grace_cutoff = shiftRule.grace_cutoff;
+  p.punctuality = punctuality;
+  p.late_minutes = late_minutes;
+  p.edited = true;
+  p.source = p.source === 'manual' ? 'manual' : 'edited';
+  p.updated_at = new Date().toISOString();
+  p.updated_by = actor;
+
+  return { ok: true, punch: p };
+}
+
+function deleteManagedPunch(store, punchId) {
+  const list = Array.isArray(store.biometric_live_punches) ? store.biometric_live_punches : [];
+  const before = list.length;
+  store.biometric_live_punches = list.filter((item) => item.id !== punchId);
+  if (store.biometric_live_punches.length === before) {
+    return { ok: false, error: 'Punch record not found' };
+  }
+  return { ok: true, deleted_id: punchId };
+}
+
+function saveDailyCellRemark(store, { month = '', employee_id = '', date = '', remark = '', status_override = '', actor = 'admin' } = {}) {
+  const cleanDate = String(date || '').trim();
+  const ym = String(month || cleanDate.slice(0, 7)).trim();
+  if (!/^\d{4}-\d{2}$/.test(ym) || !/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+    throw new Error('Valid month (YYYY-MM) and date (YYYY-MM-DD) are required.');
+  }
+  if (!employee_id) {
+    throw new Error('employee_id is required to save a daily remark.');
+  }
+  const allowedStatus = new Set(['', 'P', 'HD', 'A', 'L', 'WO', 'H']);
+  const st = String(status_override || '').trim().toUpperCase();
+  if (!allowedStatus.has(st)) {
+    throw new Error('Invalid status_override. Allowed: Auto (blank), P, HD, A, L, WO, H.');
+  }
+
+  const remarksRoot = ensureDailyRemarksStore(store, ym);
+  remarksRoot[ym][employee_id] = remarksRoot[ym][employee_id] || {};
+  const cleanRemark = String(remark || '').trim().slice(0, 300);
+
+  if (!cleanRemark && !st) {
+    delete remarksRoot[ym][employee_id][cleanDate];
+  } else {
+    remarksRoot[ym][employee_id][cleanDate] = {
+      remark: cleanRemark,
+      status_override: st,
+      updated_at: new Date().toISOString(),
+      updated_by: actor
+    };
+  }
+
+  return {
+    ok: true,
+    month: ym,
+    employee_id,
+    date: cleanDate,
+    entry: remarksRoot[ym][employee_id][cleanDate] || null
+  };
+}
+
+function getDailyRemarksGrid(store, month) {
+  const ym = String(month || new Date().toISOString().slice(0, 7));
+  const totalDays = getDaysInMonth(ym);
+  const emps = (store.employees || []).filter((e) => !e.inactive && e.status !== 'exited');
+  const punches = (store.biometric_live_punches || []).filter((p) => String(p.date || '').startsWith(ym));
+  const remarksForMonth = (store.biometric_daily_remarks && store.biometric_daily_remarks[ym]) || {};
+
+  // Group punches by employee_id -> date
+  const punchIndex = new Map();
+  for (const p of punches) {
+    if (!p.employee_id) continue;
+    const key = `${p.employee_id}|${p.date}`;
+    if (!punchIndex.has(key)) punchIndex.set(key, []);
+    punchIndex.get(key).push(p);
+  }
+
+  let totalRemarks = 0;
+  let totalSinglePunchDays = 0;
+
+  const rows = emps.map((emp) => {
+    const empRemarks = remarksForMonth[emp.id] || {};
+    const shiftRule = getEmployeeShiftRule(emp, store.policies);
+    const cells = {};
+    let presentDays = 0;
+    let lateCount = 0;
+    let remarkCount = 0;
+    let singlePunchDays = 0;
+
+    for (let d = 1; d <= totalDays; d += 1) {
+      const dateStr = `${ym}-${String(d).padStart(2, '0')}`;
+      const dayPunches = (punchIndex.get(`${emp.id}|${dateStr}`) || []).slice().sort((a, b) => String(a.time).localeCompare(String(b.time)));
+      const cellMeta = empRemarks[dateStr] || null;
+      const remark = cellMeta?.remark || '';
+      const statusOverride = cellMeta?.status_override || '';
+      if (remark) {
+        remarkCount += 1;
+        totalRemarks += 1;
+      }
+
+      const firstIn = dayPunches[0]?.time || '';
+      const lastOut = dayPunches.length > 1 ? dayPunches[dayPunches.length - 1].time : '';
+      const hasManual = dayPunches.some((p) => p.source === 'manual' || p.edited);
+      const isLate = firstIn ? classifyPunctuality(firstIn, shiftRule).punctuality === 'late' : false;
+
+      let code = '';
+      if (statusOverride) {
+        code = statusOverride;
+      } else if (dayPunches.length > 0) {
+        code = isLate ? 'L' : 'P';
+      }
+
+      if (dayPunches.length === 1 && !statusOverride) {
+        singlePunchDays += 1;
+        totalSinglePunchDays += 1;
+      }
+
+      if (code === 'P' || code === 'L') presentDays += 1;
+      else if (code === 'HD') presentDays += 0.5;
+      if (isLate && code !== 'A' && code !== 'L' ? false : isLate && code !== 'A') {
+        if (dayPunches.length > 0 && isLate) lateCount += 1;
+      }
+
+      cells[d] = {
+        day: d,
+        date: dateStr,
+        code,
+        status_override: statusOverride,
+        first_in: firstIn,
+        last_out: lastOut,
+        punch_count: dayPunches.length,
+        has_manual: hasManual,
+        is_late: isLate,
+        remark
+      };
+    }
+
+    return {
+      employee_id: emp.id,
+      code: emp.code,
+      name: emp.name,
+      branch: emp.branch || 'Tamluk',
+      biometric_pin: emp.biometric_pin || emp.code,
+      present_days: presentDays,
+      late_count: lateCount,
+      remark_count: remarkCount,
+      single_punch_days: singlePunchDays,
+      cells
+    };
+  });
+
+  return {
+    month: ym,
+    total_days: totalDays,
+    employees_count: rows.length,
+    total_remarks: totalRemarks,
+    total_single_punch_days: totalSinglePunchDays,
+    rows
+  };
+}
+
+function buildAttendanceSyncPreview(store, month) {
+  const ym = String(month || new Date().toISOString().slice(0, 7));
+  const grid = getDailyRemarksGrid(store, ym);
+  const mobj = store.payroll_months?.[ym] || null;
+  const locked = Boolean(mobj && (mobj.status === 'locked' || mobj.status === 'paid'));
+  const recMap = new Map((mobj?.records || []).map((r) => [r.employee_id, r]));
+
+  const items = grid.rows.map((row) => {
+    const rec = recMap.get(row.employee_id) || null;
+    const currentPresent = rec ? Number(rec.present_from_system || 0) : null;
+    const currentLate = rec ? Number(rec.late_count || 0) : null;
+    const hasBioData = row.present_days > 0 || row.remark_count > 0;
+    const deltaPresent = (rec && hasBioData) ? Math.round((row.present_days - currentPresent) * 100) / 100 : 0;
+    const deltaLate = (rec && hasBioData) ? (row.late_count - currentLate) : 0;
+    return {
+      employee_id: row.employee_id,
+      code: row.code,
+      name: row.name,
+      branch: row.branch,
+      in_payroll_month: Boolean(rec),
+      has_bio_data: hasBioData,
+      current_present: currentPresent,
+      bio_present: row.present_days,
+      delta_present: deltaPresent,
+      current_late: currentLate,
+      bio_late: row.late_count,
+      delta_late: deltaLate,
+      remark_count: row.remark_count,
+      single_punch_days: row.single_punch_days,
+      needs_sync: Boolean(rec && hasBioData && (deltaPresent !== 0 || deltaLate !== 0 || row.remark_count > 0))
+    };
+  });
+
+  return {
+    month: ym,
+    month_exists: Boolean(mobj),
+    month_status: mobj?.status || 'missing',
+    locked,
+    total_employees: items.length,
+    employees_with_bio_data: items.filter((i) => i.has_bio_data).length,
+    employees_needing_sync: items.filter((i) => i.needs_sync).length,
+    items
+  };
+}
+
+function syncBiometricToAttendance(store, { month = '', employee_ids = null, only_with_bio_data = true, actor = 'admin' } = {}) {
+  const ym = String(month || new Date().toISOString().slice(0, 7));
+  const mobj = store.payroll_months?.[ym];
+  if (!mobj) {
+    return { ok: false, status: 404, error: `Payroll & Attendance month ${ym} does not exist yet. Open Attendance & Leaves for ${ym} first.` };
+  }
+  if (mobj.status === 'locked' || mobj.status === 'paid') {
+    return { ok: false, status: 409, error: `Cannot sync biometric data to ${mobj.status.toUpperCase()} month ${ym}.` };
+  }
+
+  const grid = getDailyRemarksGrid(store, ym);
+  const empFilter = Array.isArray(employee_ids) && employee_ids.length > 0 ? new Set(employee_ids) : null;
+  const empById = new Map((store.employees || []).map((e) => [e.id, e]));
+  const recById = new Map((mobj.records || []).map((r) => [r.employee_id, r]));
+  const syncedAt = new Date().toISOString();
+
+  let syncedCount = 0;
+  let remarksSynced = 0;
+
+  for (const row of grid.rows) {
+    if (empFilter && !empFilter.has(row.employee_id)) continue;
+    if (only_with_bio_data && row.present_days === 0 && row.remark_count === 0) continue;
+    const rec = recById.get(row.employee_id);
+    const emp = empById.get(row.employee_id);
+    if (!rec) continue;
+
+    if (row.present_days > 0) {
+      rec.present_from_system = row.present_days;
+      rec.late_count = row.late_count;
+    }
+
+    // Carry over daily cell remarks onto the Attendance record
+    const dailyRemarksObj = {};
+    for (const cell of Object.values(row.cells)) {
+      if (cell.remark || cell.status_override) {
+        dailyRemarksObj[cell.date] = {
+          remark: cell.remark,
+          status_override: cell.status_override,
+          code: cell.code
+        };
+        remarksSynced += 1;
+      }
+    }
+    rec.biometric_daily_remarks = dailyRemarksObj;
+    rec.biometric_synced_at = syncedAt;
+    rec.biometric_synced_by = actor;
+
+    if (emp) {
+      recalcRecord(rec, mobj, emp, store.policies, true);
+    }
+    syncedCount += 1;
+  }
+
+  mobj.last_biometric_sync_at = syncedAt;
+  mobj.last_biometric_sync_by = actor;
+
+  return {
+    ok: true,
+    month: ym,
+    synced_employees: syncedCount,
+    remarks_synced: remarksSynced,
+    synced_at: syncedAt
+  };
+}
+
+function runBiometricAiAudit(store, { month = '' } = {}) {
+  const ym = String(month || new Date().toISOString().slice(0, 7));
+  const devices = store.biometric_devices || [];
+  const unmapped = getUnmappedLivePins(store, 50);
+  const grid = getDailyRemarksGrid(store, ym);
+  const syncPreview = buildAttendanceSyncPreview(store, ym);
+  const punchesInMonth = (store.biometric_live_punches || []).filter((p) => String(p.date || '').startsWith(ym));
+
+  const issues = [];
+  let penalty = 0;
+
+  // 1. Offline / unreachable devices
+  const offlineDevs = devices.filter((d) => d.active && d.last_ping_ok === false);
+  if (offlineDevs.length > 0) {
+    penalty += Math.min(20, offlineDevs.length * 10);
+    issues.push({
+      id: 'bio-offline-devices',
+      severity: 'error',
+      category: 'Hardware',
+      title: `${offlineDevs.length} active biometric terminal(s) offline`,
+      detail: offlineDevs.map((d) => `${d.name} (${d.ip || d.serial_number})`).join(', '),
+      recommendation: 'Check Wi-Fi/LAN cable on the terminal and click Ping or Download Punches.'
+    });
+  }
+
+  // 2. Unmapped machine PINs
+  if (unmapped.length > 0) {
+    penalty += Math.min(25, unmapped.length * 8);
+    issues.push({
+      id: 'bio-unmapped-pins',
+      severity: 'warning',
+      category: 'PIN Mapping',
+      title: `${unmapped.length} machine PIN(s) not mapped to any employee`,
+      detail: `Unmapped PINs: ${unmapped.slice(0, 8).map((u) => u.pin).join(', ')}`,
+      recommendation: 'Open Employee PIN Mapper to link these machine PINs so punches sync to Attendance & Payroll.'
+    });
+  }
+
+  // 3. Single-punch / missing check-out days
+  if (grid.total_single_punch_days > 0) {
+    penalty += Math.min(18, grid.total_single_punch_days * 3);
+    const affected = grid.rows.filter((r) => r.single_punch_days > 0).slice(0, 5);
+    issues.push({
+      id: 'bio-single-punch-days',
+      severity: 'warning',
+      category: 'Missed Punch',
+      title: `${grid.total_single_punch_days} single-punch day(s) missing Check-Out in ${ym}`,
+      detail: affected.map((r) => `${r.name} (${r.single_punch_days}d)`).join(', '),
+      recommendation: 'Open Daily Matrix & Cell Remarks to add a manual Check-Out punch or daily remark.'
+    });
+  }
+
+  // 4. Attendance-vs-Biometric drift
+  if (syncPreview.employees_needing_sync > 0) {
+    penalty += Math.min(20, syncPreview.employees_needing_sync * 4);
+    issues.push({
+      id: 'bio-attendance-drift',
+      severity: 'warning',
+      category: 'Attendance Sync',
+      title: `${syncPreview.employees_needing_sync} employee(s) have unsynced biometric attendance in ${ym}`,
+      detail: `Biometric punches or daily remarks differ from Attendance Management records for ${ym}.`,
+      recommendation: 'Click "Sync to Attendance Management" below to update Present Days, Lates & Daily Remarks.'
+    });
+  }
+
+  // 5. Chronic late arrivals
+  const lateThreshold = Number(store.policies?.lates_per_half_day || 3);
+  const chronicLates = grid.rows.filter((r) => r.late_count >= lateThreshold);
+  if (chronicLates.length > 0) {
+    penalty += Math.min(12, chronicLates.length * 3);
+    issues.push({
+      id: 'bio-chronic-lates',
+      severity: 'info',
+      category: 'Punctuality',
+      title: `${chronicLates.length} employee(s) reached ${lateThreshold}+ late arrivals in ${ym}`,
+      detail: chronicLates.slice(0, 5).map((r) => `${r.name} (${r.late_count} lates)`).join(', '),
+      recommendation: 'Review Daily Remarks or apply late deduction rules during Attendance Sync.'
+    });
+  }
+
+  const score = Math.max(0, 100 - penalty);
+  const status = score >= 90 ? 'HEALTHY' : score >= 70 ? 'ATTENTION' : 'ACTION_REQUIRED';
+
+  return {
+    ok: true,
+    month: ym,
+    checked_at: new Date().toISOString(),
+    score,
+    status,
+    metrics: {
+      devices_total: devices.length,
+      devices_online: devices.filter((d) => d.last_ping_ok === true).length,
+      punches_in_month: punchesInMonth.length,
+      unmapped_pins: unmapped.length,
+      single_punch_days: grid.total_single_punch_days,
+      daily_remarks: grid.total_remarks,
+      employees_needing_sync: syncPreview.employees_needing_sync
+    },
+    issues
+  };
+}
+
+function exportBiometricPunches(store, { month = '', format = 'xlsx' } = {}) {
+  const ym = String(month || new Date().toISOString().slice(0, 7));
+  const punches = listManagedPunches(store, { month: ym, limit: 5000 });
+  const grid = getDailyRemarksGrid(store, ym);
+  const fmt = String(format || 'xlsx').toLowerCase();
+
+  if (fmt === 'json') {
+    const payload = JSON.stringify({
+      software: 'Simple HR v3.7 Final Build',
+      month: ym,
+      exported_at: new Date().toISOString(),
+      punches_count: punches.length,
+      punches,
+      daily_summary: grid.rows.map((r) => ({
+        employee_code: r.code,
+        employee_name: r.name,
+        branch: r.branch,
+        present_days: r.present_days,
+        late_count: r.late_count,
+        remark_count: r.remark_count,
+        single_punch_days: r.single_punch_days
+      }))
+    }, null, 2);
+    return {
+      filename: `Biometric_Punches_${ym}.json`,
+      contentType: 'application/json; charset=utf-8',
+      buffer: Buffer.from(payload, 'utf8')
+    };
+  }
+
+  if (fmt === 'csv') {
+    const header = ['Date', 'Time', 'Emp Code', 'Employee Name', 'Machine PIN', 'Branch', 'Device', 'Mode', 'Source', 'Punctuality', 'Late (Min)', 'Punch Remark', 'Daily Cell Remark'];
+    const lines = [header.map(safeCsvCell).join(',')];
+    for (const p of punches) {
+      lines.push([
+        p.date,
+        p.time,
+        p.employee_code,
+        p.employee_name,
+        p.pin,
+        p.branch,
+        p.device_name,
+        Number(p.in_out_mode) === 1 ? 'Check-Out' : 'Check-In',
+        p.source,
+        p.punctuality,
+        p.late_minutes || 0,
+        p.remark || '',
+        p.daily_remark || ''
+      ].map(safeCsvCell).join(','));
+    }
+    return {
+      filename: `Biometric_Punches_${ym}.csv`,
+      contentType: 'text/csv; charset=utf-8',
+      buffer: Buffer.from('\uFEFF' + lines.join('\r\n') + '\r\n', 'utf8')
+    };
+  }
+
+  // Default: Excel (.xlsx) with 2 clean sheets
+  const punchRows = [
+    ['Date', 'Time', 'Emp Code', 'Employee Name', 'Machine PIN', 'Branch', 'Device', 'Mode', 'Source', 'Punctuality', 'Late (Min)', 'Punch Remark', 'Daily Cell Remark']
+  ];
+  for (const p of punches) {
+    punchRows.push([
+      p.date,
+      p.time,
+      p.employee_code,
+      p.employee_name,
+      p.pin,
+      p.branch,
+      p.device_name,
+      Number(p.in_out_mode) === 1 ? 'Check-Out' : 'Check-In',
+      p.source,
+      p.punctuality,
+      Number(p.late_minutes || 0),
+      p.remark || '',
+      p.daily_remark || ''
+    ]);
+  }
+
+  const summaryRows = [
+    ['Emp Code', 'Employee Name', 'Branch', 'Biometric PIN', 'Present Days', 'Late Count', 'Single-Punch Days', 'Daily Remarks Count']
+  ];
+  for (const r of grid.rows) {
+    summaryRows.push([
+      r.code,
+      r.name,
+      r.branch,
+      r.biometric_pin,
+      r.present_days,
+      r.late_count,
+      r.single_punch_days,
+      r.remark_count
+    ]);
+  }
+
+  return {
+    filename: `Biometric_Punches_${ym}.xlsx`,
+    contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: writeXlsxBuffer([
+      { name: 'Punch_Logs', rows: punchRows },
+      { name: 'Monthly_Summary', rows: summaryRows }
+    ])
+  };
+}
+
 module.exports = {
   getEmployeeShiftRule,
   classifyPunctuality,
@@ -853,5 +1516,15 @@ module.exports = {
   ingestLivePunch,
   getLiveAttendanceBoard,
   parseBiometricExcelAuto,
-  generateSampleBiometricXlsx
+  generateSampleBiometricXlsx,
+  listManagedPunches,
+  addManualPunch,
+  editManagedPunch,
+  deleteManagedPunch,
+  saveDailyCellRemark,
+  getDailyRemarksGrid,
+  buildAttendanceSyncPreview,
+  syncBiometricToAttendance,
+  runBiometricAiAudit,
+  exportBiometricPunches
 };
