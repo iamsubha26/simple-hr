@@ -4,12 +4,28 @@
   'use strict';
 
   const bhState = {
-    tab: 'devices', // 'devices' | 'punches' | 'matrix' | 'ai_sync'
+    tab: 'devices', // 'devices' | 'punches' | 'matrix' | 'ai_sync' | 'individual'
     month: '',
     dateFilter: '',
     employeeFilter: '',
     deviceFilter: '',
     searchFilter: '',
+    punchView: 'inout', // 'inout' (1st=IN, Last=OUT) | 'raw'
+    summaryMode: 'monthwise', // 'daywise' | 'datewise' | 'monthwise' | 'all'
+    summaryDate: new Date().toISOString().slice(0, 10),
+    summaryFrom: '',
+    summaryTo: '',
+    summaryBranch: 'ALL',
+    summaryData: null,
+    indBranch: 'ALL',
+    indEmployeeId: '',
+    indPinQuery: '',
+    indMode: 'monthwise', // 'daywise' | 'datewise' | 'monthwise' | 'all'
+    indDate: new Date().toISOString().slice(0, 10),
+    indFrom: '',
+    indTo: '',
+    indMonth: '',
+    indData: null,
     autoRefresh: true,
     autoRefreshTimer: null,
     loading: false,
@@ -94,10 +110,43 @@
     if (typeof onBind === 'function') onBind(bd, close);
   }
 
+  function buildSummaryQueryParams() {
+    const ym = getActiveMonth();
+    const qs = new URLSearchParams({ mode: bhState.summaryMode || 'monthwise', month: ym });
+    if (bhState.summaryMode === 'daywise' && bhState.summaryDate) qs.set('date', bhState.summaryDate);
+    if (bhState.summaryMode === 'datewise') {
+      if (bhState.summaryFrom) qs.set('from_date', bhState.summaryFrom);
+      if (bhState.summaryTo) qs.set('to_date', bhState.summaryTo);
+    }
+    if (bhState.summaryBranch && bhState.summaryBranch !== 'ALL') qs.set('branch', bhState.summaryBranch);
+    if (bhState.employeeFilter) qs.set('employee_id', bhState.employeeFilter);
+    if (bhState.deviceFilter) qs.set('device_id', bhState.deviceFilter);
+    if (bhState.searchFilter) qs.set('search', bhState.searchFilter);
+    return qs;
+  }
+
+  function buildIndividualQueryParams() {
+    const ym = bhState.indMonth || getActiveMonth();
+    const qs = new URLSearchParams({ mode: bhState.indMode || 'monthwise', month: ym });
+    if (bhState.indEmployeeId) qs.set('employee_id', bhState.indEmployeeId);
+    if (bhState.indPinQuery) qs.set('pin', bhState.indPinQuery);
+    if (bhState.indMode === 'daywise' && bhState.indDate) qs.set('date', bhState.indDate);
+    if (bhState.indMode === 'datewise') {
+      if (bhState.indFrom) qs.set('from_date', bhState.indFrom);
+      if (bhState.indTo) qs.set('to_date', bhState.indTo);
+    }
+    return qs;
+  }
+
   async function loadData(forceAll = false) {
     bhState.loading = true;
     const ym = getActiveMonth();
     const today = new Date().toISOString().slice(0, 10);
+    if (!bhState.summaryFrom) bhState.summaryFrom = `${ym}-01`;
+    if (!bhState.summaryTo) bhState.summaryTo = today;
+    if (!bhState.indFrom) bhState.indFrom = `${ym}-01`;
+    if (!bhState.indTo) bhState.indTo = today;
+    if (!bhState.indMonth) bhState.indMonth = ym;
     try {
       const qs = new URLSearchParams({ month: ym, limit: '500' });
       if (bhState.dateFilter) qs.set('date', bhState.dateFilter);
@@ -119,8 +168,18 @@
       } else {
         tasks.push(Promise.resolve(null));
       }
+      if (forceAll || bhState.tab === 'punches' || !bhState.summaryData) {
+        tasks.push(apiJson(`/api/biometric/summary?${buildSummaryQueryParams().toString()}`));
+      } else {
+        tasks.push(Promise.resolve(null));
+      }
+      if ((forceAll || bhState.tab === 'individual') && (bhState.indEmployeeId || bhState.indPinQuery)) {
+        tasks.push(apiJson(`/api/biometric/individual?${buildIndividualQueryParams().toString()}`));
+      } else {
+        tasks.push(Promise.resolve(null));
+      }
 
-      const [devRes, punchRes, gridRes, syncRes] = await Promise.all(tasks);
+      const [devRes, punchRes, gridRes, syncRes, sumRes, indRes] = await Promise.all(tasks);
       if (devRes?.ok) {
         bhState.devices = devRes.data.devices || [];
         bhState.pendingDevices = devRes.data.pending_devices || [];
@@ -139,6 +198,12 @@
       }
       if (syncRes?.ok) {
         bhState.syncPreview = syncRes.data;
+      }
+      if (sumRes?.ok) {
+        bhState.summaryData = sumRes.data;
+      }
+      if (indRes?.ok) {
+        bhState.indData = indRes.data;
       }
     } catch (err) {
       console.warn('[Biometric Hub] Load error:', err.message);
@@ -393,8 +458,48 @@
     const ym = getActiveMonth();
     const punches = bhState.punches || [];
     const devs = bhState.devices || [];
+    const branches = window.getActiveBranches ? window.getActiveBranches() : [];
+    const sum = bhState.summaryData || { summary: {}, rows: [], monthly_rollup: [] };
+    const sumRows = sum.rows || [];
+    const sMeta = sum.summary || {};
+    const isInOut = bhState.punchView !== 'raw';
 
-    const rows = punches.length
+    const inOutRowsHtml = sumRows.length
+      ? sumRows.map((r) => `
+          <tr>
+            <td>
+              <code>${esc(r.date)}</code>
+              <div class="muted small">${esc(r.day_name || '')}</div>
+            </td>
+            <td>
+              <strong>${esc(r.employee_name)}</strong>
+              <div class="muted small">${esc(r.employee_code)} · PIN <code>${esc(r.pin)}</code></div>
+            </td>
+            <td class="small">
+              <span class="badge badge-info">${esc(r.branch)}</span>
+              <div class="muted small">${esc(r.department)}</div>
+            </td>
+            <td><span class="badge badge-pass" style="font-family:monospace;font-size:12px">IN ${esc(r.first_in || '—')}</span></td>
+            <td>${r.last_out
+              ? `<span class="badge badge-warn" style="font-family:monospace;font-size:12px">OUT ${esc(r.last_out)}</span>`
+              : '<span class="badge badge-risk">Single Punch (No Out)</span>'}</td>
+            <td class="mono"><strong>${esc(r.duration_hhmm || '—')}</strong></td>
+            <td class="small">
+              <strong>${r.punch_count}</strong>
+              <div class="muted small">${(r.all_punches || []).map((p) => esc(p.time)).join(', ')}</div>
+            </td>
+            <td><span class="badge ${r.single_punch ? 'badge-warn' : (r.punctuality === 'late' ? 'badge-risk' : 'badge-pass')}">${r.single_punch ? 'SINGLE' : (r.punctuality === 'late' ? `LATE +${r.late_minutes}m` : 'ON TIME')}</span></td>
+            <td class="small">
+              <div>${esc((r.device_names || []).join(', ') || 'Terminal')}</div>
+              ${r.remark ? `<div class="muted small">${esc(r.remark)}</div>` : ''}
+            </td>
+            <td>
+              <button type="button" class="btn btn-sm bh-btn-inspect-ind" data-emp-id="${esc(r.employee_id || '')}" data-pin="${esc(r.pin || '')}">Inspect</button>
+            </td>
+          </tr>`).join('')
+      : '<tr><td colspan="10" class="muted" style="text-align:center;padding:24px;">No biometric records match this Datewise / Monthwise / Daywise filter. Click <strong>Pull Saved Data from Device</strong> or switch scope to <strong>All History</strong>.</td></tr>';
+
+    const rawRowsHtml = punches.length
       ? punches.map((p) => `
           <tr>
             <td><code>${esc(p.date || '')}</code></td>
@@ -415,65 +520,260 @@
               </div>
             </td>
           </tr>`).join('')
-      : '<tr><td colspan="9" class="muted" style="text-align:center;padding:24px;">No punches match the current filters. Click <strong>+ Add Manual Punch</strong> or download punches from a device.</td></tr>';
+      : '<tr><td colspan="9" class="muted" style="text-align:center;padding:24px;">No raw punches match the current filters. Click <strong>+ Add Manual Punch</strong> or download punches from a device.</td></tr>';
 
     return `
       <div class="card bio-hub-toolbar">
         <div class="bio-hub-toolbar-left">
-          <button type="button" class="btn btn-primary" id="bh-btn-add-punch">+ Add Manual Punch</button>
-          <button type="button" class="btn" id="bh-exp-xlsx">⬇ Export Excel (.xlsx)</button>
-          <button type="button" class="btn" id="bh-exp-csv">⬇ Export CSV</button>
-          <button type="button" class="btn" id="bh-exp-json">⬇ Export JSON</button>
+          <button type="button" class="btn ${isInOut ? 'btn-primary' : ''}" id="bh-view-inout">1st-In / Last-Out Report</button>
+          <button type="button" class="btn ${!isInOut ? 'btn-primary' : ''}" id="bh-view-raw">Raw Punch Log (Edit/Delete)</button>
+          <button type="button" class="btn btn-primary" id="bh-btn-pull-saved">⬇ Pull Total Saved Data</button>
+          <button type="button" class="btn" id="bh-btn-add-punch">+ Add Manual Punch</button>
+          ${isInOut ? `
+            <button type="button" class="btn" id="bh-exp-sum-xlsx">⬇ Export In/Out Excel</button>
+            <button type="button" class="btn" id="bh-exp-sum-csv">⬇ Export In/Out CSV</button>
+          ` : `
+            <button type="button" class="btn" id="bh-exp-xlsx">⬇ Export Raw Excel</button>
+            <button type="button" class="btn" id="bh-exp-csv">⬇ Export Raw CSV</button>
+            <button type="button" class="btn" id="bh-exp-json">⬇ Export JSON</button>
+          `}
         </div>
         <div class="bio-hub-toolbar-right small muted">
-          Showing <strong>${punches.length}</strong> of <strong>${bhState.punchTotal}</strong> punches (${esc(ym)})
+          ${isInOut
+            ? `<strong>${sumRows.length}</strong> daily record(s) · <strong>${sMeta.total_punches || 0}</strong> punches · 1st Punch = Check-In, Last Punch = Check-Out`
+            : `Showing <strong>${punches.length}</strong> of <strong>${bhState.punchTotal}</strong> raw punches (${esc(ym)})`}
         </div>
       </div>
 
+      ${isInOut ? `
+        <div class="bio-hub-kpi-grid" style="margin-bottom:12px">
+          <div class="kpi-card"><div class="kpi-label">Staff-Days Recorded</div><div class="kpi-val">${sMeta.total_records || 0}</div><div class="kpi-sub">${sMeta.unique_employees || 0} staff · ${sMeta.total_days || 0} day(s)</div></div>
+          <div class="kpi-card"><div class="kpi-label">Total Punches</div><div class="kpi-val">${sMeta.total_punches || 0}</div><div class="kpi-sub">${sMeta.date_min ? `${esc(sMeta.date_min)} → ${esc(sMeta.date_max)}` : 'No range'}</div></div>
+          <div class="kpi-card"><div class="kpi-label">On-Time / Late</div><div class="kpi-val">${sMeta.on_time_count || 0} / <span style="color:var(--risk-ink)">${sMeta.late_count || 0}</span></div><div class="kpi-sub">Based on 1st punch check-in</div></div>
+          <div class="kpi-card"><div class="kpi-label">Avg Work Hours</div><div class="kpi-val">${esc(sMeta.avg_work_hhmm || '00:00')}</div><div class="kpi-sub">${sMeta.single_punch_count || 0} single-punch alerts</div></div>
+        </div>
+
+        <div class="card bio-hub-filters">
+          <label>View Mode
+            <select id="bh-sum-mode">
+              <option value="daywise" ${bhState.summaryMode === 'daywise' ? 'selected' : ''}>Daywise (Single Day)</option>
+              <option value="datewise" ${bhState.summaryMode === 'datewise' ? 'selected' : ''}>Datewise (Date Range)</option>
+              <option value="monthwise" ${bhState.summaryMode === 'monthwise' ? 'selected' : ''}>Monthwise (${esc(ym)})</option>
+              <option value="all" ${bhState.summaryMode === 'all' ? 'selected' : ''}>All Saved History</option>
+            </select>
+          </label>
+          ${bhState.summaryMode === 'daywise' ? `
+            <label>Date<input type="date" id="bh-sum-date" value="${esc(bhState.summaryDate)}" /></label>
+          ` : ''}
+          ${bhState.summaryMode === 'datewise' ? `
+            <label>From Date<input type="date" id="bh-sum-from" value="${esc(bhState.summaryFrom)}" /></label>
+            <label>To Date<input type="date" id="bh-sum-to" value="${esc(bhState.summaryTo)}" /></label>
+          ` : ''}
+          <label>Branch
+            <select id="bh-sum-branch">
+              <option value="ALL">All Branches</option>
+              ${branches.map((b) => `<option value="${esc(b)}" ${bhState.summaryBranch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}
+            </select>
+          </label>
+          <label>Device
+            <select id="bh-flt-dev">
+              <option value="">All Devices</option>
+              <option value="MANUAL-ENTRY" ${bhState.deviceFilter === 'MANUAL-ENTRY' ? 'selected' : ''}>Manual Entry</option>
+              ${devs.map((d) => `<option value="${esc(d.id)}" ${bhState.deviceFilter === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}
+            </select>
+          </label>
+          <label>Search
+            <input type="text" id="bh-flt-search" placeholder="Name, Code, PIN..." value="${esc(bhState.searchFilter)}" />
+          </label>
+          <button type="button" class="btn btn-primary btn-sm" id="bh-sum-apply">Apply</button>
+          <button type="button" class="btn btn-sm" id="bh-flt-reset">Reset</button>
+        </div>
+
+        ${(sum.monthly_rollup || []).length > 1 ? `
+          <div class="card" style="padding:10px 14px;margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <strong class="small">Saved Months:</strong>
+            ${(sum.monthly_rollup || []).map((m) => `<button type="button" class="btn btn-sm bh-pick-month" data-ym="${esc(m.month)}">${esc(m.month)} (${m.records_count}d · ${m.total_punches} punches)</button>`).join('')}
+          </div>
+        ` : ''}
+
+        <div class="card bio-hub-card">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date / Day</th>
+                  <th>Employee</th>
+                  <th>Branch / Dept</th>
+                  <th>1st Punch (Check-In)</th>
+                  <th>Last Punch (Check-Out)</th>
+                  <th>Work Hours</th>
+                  <th>Punches</th>
+                  <th>Status</th>
+                  <th>Device / Remark</th>
+                  <th>Detail</th>
+                </tr>
+              </thead>
+              <tbody>${inOutRowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+      ` : `
+        <div class="card bio-hub-filters">
+          <label>Date
+            <input type="date" id="bh-flt-date" value="${esc(bhState.dateFilter)}" />
+          </label>
+          <label>Employee
+            <select id="bh-flt-emp">
+              <option value="">All Employees</option>
+              ${renderEmployeeOptions(bhState.employeeFilter)}
+            </select>
+          </label>
+          <label>Device
+            <select id="bh-flt-dev">
+              <option value="">All Devices</option>
+              <option value="MANUAL-ENTRY" ${bhState.deviceFilter === 'MANUAL-ENTRY' ? 'selected' : ''}>Manual Entry</option>
+              ${devs.map((d) => `<option value="${esc(d.id)}" ${bhState.deviceFilter === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}
+            </select>
+          </label>
+          <label>Search
+            <input type="text" id="bh-flt-search" placeholder="Name, PIN, remark..." value="${esc(bhState.searchFilter)}" />
+          </label>
+          <button type="button" class="btn btn-sm" id="bh-flt-apply">Apply</button>
+          <button type="button" class="btn btn-sm" id="bh-flt-reset">Reset</button>
+        </div>
+
+        <div class="card bio-hub-card">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Time</th>
+                  <th>Employee</th>
+                  <th>PIN</th>
+                  <th>Mode</th>
+                  <th>Status</th>
+                  <th>Device</th>
+                  <th>Remark</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>${rawRowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+      `}`;
+  }
+
+  function renderIndividualTab() {
+    const ym = bhState.indMonth || getActiveMonth();
+    const branches = window.getActiveBranches ? window.getActiveBranches() : [];
+    const allEmps = (window.state?.store?.employees || []).slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    const filteredEmps = bhState.indBranch && bhState.indBranch !== 'ALL'
+      ? allEmps.filter((e) => String(e.branch || '').toLowerCase() === bhState.indBranch.toLowerCase())
+      : allEmps;
+    const data = bhState.indData;
+    const emp = data?.employee || null;
+    const k = data?.kpis || {};
+    const days = data?.days || [];
+
+    return `
       <div class="card bio-hub-filters">
-        <label>Date
-          <input type="date" id="bh-flt-date" value="${esc(bhState.dateFilter)}" />
-        </label>
-        <label>Employee
-          <select id="bh-flt-emp">
-            <option value="">All Employees</option>
-            ${renderEmployeeOptions(bhState.employeeFilter)}
+        <label>Branch
+          <select id="bh-ind-branch">
+            <option value="ALL">All Branches</option>
+            ${branches.map((b) => `<option value="${esc(b)}" ${bhState.indBranch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}
           </select>
         </label>
-        <label>Device
-          <select id="bh-flt-dev">
-            <option value="">All Devices</option>
-            <option value="MANUAL-ENTRY" ${bhState.deviceFilter === 'MANUAL-ENTRY' ? 'selected' : ''}>Manual Entry</option>
-            ${devs.map((d) => `<option value="${esc(d.id)}" ${bhState.deviceFilter === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}
+        <label>Select Employee
+          <select id="bh-ind-emp">
+            <option value="">— Choose Employee —</option>
+            ${filteredEmps.map((e) => `<option value="${esc(e.id)}" ${bhState.indEmployeeId === e.id ? 'selected' : ''}>${esc(e.name)} (${esc(e.code)}${e.biometric_pin ? ` · PIN ${esc(e.biometric_pin)}` : ''} · ${esc(e.branch || '')})</option>`).join('')}
           </select>
         </label>
-        <label>Search
-          <input type="text" id="bh-flt-search" placeholder="Name, PIN, remark..." value="${esc(bhState.searchFilter)}" />
+        <label>Or Search by PIN / Code
+          <input type="text" id="bh-ind-pin" placeholder="e.g. 15 or TML-045" value="${esc(bhState.indPinQuery)}" />
         </label>
-        <button type="button" class="btn btn-sm" id="bh-flt-apply">Apply</button>
-        <button type="button" class="btn btn-sm" id="bh-flt-reset">Reset</button>
+        <label>Period
+          <select id="bh-ind-mode">
+            <option value="daywise" ${bhState.indMode === 'daywise' ? 'selected' : ''}>Daywise (Single Day)</option>
+            <option value="datewise" ${bhState.indMode === 'datewise' ? 'selected' : ''}>Datewise (Date Range)</option>
+            <option value="monthwise" ${bhState.indMode === 'monthwise' ? 'selected' : ''}>Monthwise</option>
+            <option value="all" ${bhState.indMode === 'all' ? 'selected' : ''}>All Saved History</option>
+          </select>
+        </label>
+        ${bhState.indMode === 'daywise' ? `<label>Date<input type="date" id="bh-ind-date" value="${esc(bhState.indDate)}" /></label>` : ''}
+        ${bhState.indMode === 'datewise' ? `
+          <label>From<input type="date" id="bh-ind-from" value="${esc(bhState.indFrom)}" /></label>
+          <label>To<input type="date" id="bh-ind-to" value="${esc(bhState.indTo)}" /></label>
+        ` : ''}
+        ${bhState.indMode === 'monthwise' ? `<label>Month<select id="bh-ind-month">${renderMonthOptions()}</select></label>` : ''}
+        <button type="button" class="btn btn-primary btn-sm" id="bh-ind-find">Find Punch Details</button>
       </div>
 
-      <div class="card bio-hub-card">
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Time</th>
-                <th>Employee</th>
-                <th>PIN</th>
-                <th>Mode</th>
-                <th>Status</th>
-                <th>Device</th>
-                <th>Remark</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>${rows}</tbody>
-          </table>
+      ${!bhState.indEmployeeId && !bhState.indPinQuery ? `
+        <div class="card" style="padding:28px;text-align:center">
+          <h3 style="margin:0 0 6px">Individual Employee Punch Finder</h3>
+          <p class="muted small" style="margin:0">Select an employee (or enter a Biometric PIN / Emp Code) and choose <strong>Daywise</strong>, <strong>Datewise</strong>, <strong>Monthwise</strong>, or <strong>All History</strong> to inspect their exact 1st Check-In, Last Check-Out, working hours, and full punch timeline.</p>
         </div>
-      </div>`;
+      ` : `
+        <div class="card bio-hub-toolbar">
+          <div>
+            <h3 style="margin:0 0 4px">${esc(emp ? `${emp.name} (${emp.code})` : `PIN / Code: ${bhState.indPinQuery}`)}</h3>
+            <div class="muted small">
+              ${emp ? `<span class="badge badge-info">${esc(emp.branch)}</span> · ${esc(emp.department)} · Biometric PIN: <code>${esc(emp.biometric_pin || 'Unmapped')}</code> · Shift: <code>${esc(emp.shift_start)}</code> (Grace: <code>${esc(emp.grace_cutoff)}</code>)` : 'Showing unmapped PIN punches'}
+            </div>
+          </div>
+          <div class="bio-hub-toolbar-left">
+            ${emp ? `<button type="button" class="btn btn-sm" id="bh-ind-add-punch">+ Add Manual Punch</button>` : ''}
+            <button type="button" class="btn btn-sm" id="bh-ind-exp-xlsx">⬇ Export Excel</button>
+            <button type="button" class="btn btn-sm" id="bh-ind-exp-csv">⬇ Export CSV</button>
+          </div>
+        </div>
+
+        <div class="bio-hub-kpi-grid" style="margin-bottom:12px">
+          <div class="kpi-card"><div class="kpi-label">Days Present</div><div class="kpi-val">${k.days_present || 0}</div><div class="kpi-sub">${k.total_punches || 0} total punches</div></div>
+          <div class="kpi-card"><div class="kpi-label">On-Time / Late</div><div class="kpi-val">${k.on_time_days || 0} / <span style="color:var(--risk-ink)">${k.late_days || 0}</span></div><div class="kpi-sub">Earliest In: ${esc(k.earliest_in || '—')}</div></div>
+          <div class="kpi-card"><div class="kpi-label">Total Work Hours</div><div class="kpi-val">${esc(k.total_work_hhmm || '00:00')}</div><div class="kpi-sub">Avg: ${esc(k.avg_work_hhmm || '00:00')} / day</div></div>
+          <div class="kpi-card"><div class="kpi-label">Single-Punch Alerts</div><div class="kpi-val">${k.single_punch_days || 0}</div><div class="kpi-sub">Latest Out: ${esc(k.latest_out || '—')}</div></div>
+        </div>
+
+        <div class="card bio-hub-card">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date / Day</th>
+                  <th>1st Punch (Check-In)</th>
+                  <th>Last Punch (Check-Out)</th>
+                  <th>Work Hours</th>
+                  <th>Count</th>
+                  <th>All Punches (Timeline)</th>
+                  <th>Punctuality</th>
+                  <th>Remark</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${days.length ? days.map((d) => `
+                  <tr>
+                    <td><code>${esc(d.date)}</code> <span class="muted small">${esc(d.day_name || '')}</span></td>
+                    <td><span class="badge badge-pass" style="font-family:monospace;font-size:12px">IN ${esc(d.first_in || '—')}</span></td>
+                    <td>${d.last_out
+                      ? `<span class="badge badge-warn" style="font-family:monospace;font-size:12px">OUT ${esc(d.last_out)}</span>`
+                      : '<span class="badge badge-risk">Missing Check-Out</span>'}</td>
+                    <td class="mono"><strong>${esc(d.duration_hhmm || '—')}</strong></td>
+                    <td class="mono">${d.punch_count}</td>
+                    <td class="small">
+                      ${(d.all_punches || []).map((p, idx) => `<span class="badge ${idx === 0 ? 'badge-pass' : (idx === d.all_punches.length - 1 && d.all_punches.length > 1 ? 'badge-warn' : 'badge-info')}" style="margin:1px 3px 1px 0;font-family:monospace">${esc(p.time)}${p.manual ? ' (M)' : ''}</span>`).join('')}
+                    </td>
+                    <td><span class="badge ${d.single_punch ? 'badge-warn' : (d.punctuality === 'late' ? 'badge-risk' : 'badge-pass')}">${d.single_punch ? 'SINGLE PUNCH' : (d.punctuality === 'late' ? `LATE +${d.late_minutes}m` : 'ON TIME')}</span></td>
+                    <td class="small muted">${esc(d.remark || '—')}</td>
+                  </tr>`).join('') : '<tr><td colspan="8" class="muted" style="text-align:center;padding:22px;">No biometric punches found for this employee in the selected period.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `}`;
   }
 
   function renderMatrixTab() {
@@ -670,6 +970,7 @@
     if (bhState.tab === 'devices') body = renderDevicesTab();
     else if (bhState.tab === 'punches') body = renderPunchesTab();
     else if (bhState.tab === 'matrix') body = renderMatrixTab();
+    else if (bhState.tab === 'individual') body = renderIndividualTab();
     else body = renderAiSyncTab();
 
     return `
@@ -677,7 +978,7 @@
         <div class="bio-hub-hero card">
           <div>
             <h2 style="margin:0 0 4px;">Biometric Device &amp; Punch Management Hub</h2>
-            <div class="muted small">Manage Secureye/EBKN/ZKTeco terminals, download &amp; export punches, log manual entries, annotate daily cells, check with AI, and sync with Attendance Management.</div>
+            <div class="muted small">Manage Secureye/EBKN/ZKTeco terminals, pull total saved data (Daywise / Datewise / Monthwise), view 1st Check-In &amp; Last Check-Out, inspect individual punch details, check with AI, and sync with Attendance Management.</div>
           </div>
           <div class="bio-hub-month-pick">
             <label class="small muted">Active Month
@@ -695,9 +996,10 @@
 
         <div class="bio-hub-tabs">
           <button type="button" class="bio-tab-btn ${bhState.tab === 'devices' ? 'active' : ''}" data-tab="devices">1. Devices &amp; Live Stream</button>
-          <button type="button" class="bio-tab-btn ${bhState.tab === 'punches' ? 'active' : ''}" data-tab="punches">2. Punch Data &amp; Export</button>
+          <button type="button" class="bio-tab-btn ${bhState.tab === 'punches' ? 'active' : ''}" data-tab="punches">2. Punch Data &amp; In/Out Report</button>
           <button type="button" class="bio-tab-btn ${bhState.tab === 'matrix' ? 'active' : ''}" data-tab="matrix">3. Daily Matrix &amp; Cell Remarks</button>
           <button type="button" class="bio-tab-btn ${bhState.tab === 'ai_sync' ? 'active' : ''}" data-tab="ai_sync">4. AI Check &amp; Attendance Sync</button>
+          <button type="button" class="bio-tab-btn ${bhState.tab === 'individual' ? 'active' : ''}" data-tab="individual">5. Individual Punch Finder</button>
         </div>
 
         ${body}
@@ -1057,7 +1359,129 @@
       });
     });
 
-    // Tab 2: Punch Data & Export
+    // Tab 2: Punch Data & First-In/Last-Out Summary
+    document.getElementById('bh-view-inout')?.addEventListener('click', async () => {
+      bhState.punchView = 'inout';
+      await loadData(false);
+      window.render();
+    });
+    document.getElementById('bh-view-raw')?.addEventListener('click', async () => {
+      bhState.punchView = 'raw';
+      await loadData(false);
+      window.render();
+    });
+    document.getElementById('bh-btn-pull-saved')?.addEventListener('click', () => {
+      const devs = (bhState.devices || []).filter((d) => d.active !== false);
+      if (!devs.length) return showToast('Register an active biometric device in Tab 1 first.', 'warn');
+      const ym = getActiveMonth();
+      const today = new Date().toISOString().slice(0, 10);
+      openModal('Pull Total Saved Biometric Data from Device', `
+        <form id="bh-pull-saved-form" class="bio-form-grid">
+          <label>Biometric Device
+            <select name="device_id">
+              <option value="ALL">All Active Devices (${devs.length})</option>
+              ${devs.map((d) => `<option value="${esc(d.id)}">${esc(d.name)} · ${esc(d.branch || '')} (${esc(d.ip || d.serial_number || '')})</option>`).join('')}
+            </select>
+          </label>
+          <label>Download Scope
+            <select name="mode" id="bh-pull-mode">
+              <option value="all" selected>All Saved Data on Device (Full History)</option>
+              <option value="monthwise">Monthwise (${esc(ym)})</option>
+              <option value="datewise">Datewise (Custom Date Range)</option>
+              <option value="daywise">Daywise (Single Day)</option>
+            </select>
+          </label>
+          <label>Date (for Daywise)<input type="date" name="date" value="${esc(today)}" /></label>
+          <label>Month (for Monthwise)<input type="month" name="month" value="${esc(ym)}" /></label>
+          <label>From Date (for Datewise)<input type="date" name="from_date" value="${esc(ym)}-01" /></label>
+          <label>To Date (for Datewise)<input type="date" name="to_date" value="${esc(today)}" /></label>
+          <div class="bio-form-actions">
+            <button type="button" class="btn" data-modal-cancel="1">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="bh-pull-submit">⬇ Pull Saved Data Now</button>
+          </div>
+        </form>`, (bd, close) => {
+        bd.querySelector('#bh-pull-saved-form')?.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.currentTarget);
+          const targetDev = String(fd.get('device_id') || 'ALL');
+          const payload = {
+            mode: String(fd.get('mode') || 'all'),
+            date: String(fd.get('date') || ''),
+            month: String(fd.get('month') || ''),
+            from_date: String(fd.get('from_date') || ''),
+            to_date: String(fd.get('to_date') || '')
+          };
+          const btn = bd.querySelector('#bh-pull-submit');
+          if (btn) { btn.disabled = true; btn.textContent = 'Pulling from device...'; }
+          const list = targetDev === 'ALL' ? devs : devs.filter((d) => d.id === targetDev);
+          let totalImp = 0;
+          let lastMsg = '';
+          for (const d of list) {
+            const res = await apiJson(`/api/biometric/devices/${encodeURIComponent(d.id)}/pull`, { method: 'POST', body: JSON.stringify(payload) });
+            if (res.ok) {
+              totalImp += Number(res.data.imported || 0);
+              lastMsg = res.data.message || lastMsg;
+            }
+          }
+          close();
+          bhState.summaryMode = payload.mode;
+          if (payload.mode === 'daywise' && payload.date) bhState.summaryDate = payload.date;
+          if (payload.mode === 'datewise') { bhState.summaryFrom = payload.from_date; bhState.summaryTo = payload.to_date; }
+          if (payload.mode === 'monthwise' && payload.month) bhState.month = payload.month;
+          await loadData(true);
+          window.render();
+          showToast(totalImp > 0 ? `Pulled ${totalImp} saved punch(es) from ${list.length} device(s).` : (lastMsg || 'Pull command completed.'));
+        });
+      });
+    });
+    document.getElementById('bh-sum-mode')?.addEventListener('change', async (e) => {
+      bhState.summaryMode = e.target.value;
+      await loadData(false);
+      window.render();
+    });
+    document.getElementById('bh-sum-apply')?.addEventListener('click', async () => {
+      bhState.summaryMode = document.getElementById('bh-sum-mode')?.value || bhState.summaryMode;
+      bhState.summaryDate = document.getElementById('bh-sum-date')?.value || bhState.summaryDate;
+      bhState.summaryFrom = document.getElementById('bh-sum-from')?.value || bhState.summaryFrom;
+      bhState.summaryTo = document.getElementById('bh-sum-to')?.value || bhState.summaryTo;
+      bhState.summaryBranch = document.getElementById('bh-sum-branch')?.value || 'ALL';
+      bhState.deviceFilter = document.getElementById('bh-flt-dev')?.value || '';
+      bhState.searchFilter = document.getElementById('bh-flt-search')?.value.trim() || '';
+      await loadData(false);
+      window.render();
+    });
+    document.querySelectorAll('.bh-pick-month').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        bhState.month = btn.dataset.ym;
+        bhState.summaryMode = 'monthwise';
+        await loadData(true);
+        window.render();
+      });
+    });
+    document.querySelectorAll('.bh-btn-inspect-ind').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        bhState.indEmployeeId = btn.dataset.empId || '';
+        bhState.indPinQuery = bhState.indEmployeeId ? '' : (btn.dataset.pin || '');
+        bhState.indMode = bhState.summaryMode;
+        bhState.indDate = bhState.summaryDate;
+        bhState.indFrom = bhState.summaryFrom;
+        bhState.indTo = bhState.summaryTo;
+        bhState.indMonth = getActiveMonth();
+        bhState.tab = 'individual';
+        await loadData(false);
+        window.render();
+      });
+    });
+    document.getElementById('bh-exp-sum-xlsx')?.addEventListener('click', () => {
+      const qs = buildSummaryQueryParams();
+      qs.set('format', 'xlsx');
+      window.location.href = `/api/biometric/export-summary?${qs.toString()}`;
+    });
+    document.getElementById('bh-exp-sum-csv')?.addEventListener('click', () => {
+      const qs = buildSummaryQueryParams();
+      qs.set('format', 'csv');
+      window.location.href = `/api/biometric/export-summary?${qs.toString()}`;
+    });
     document.getElementById('bh-btn-add-punch')?.addEventListener('click', () => openPunchModal());
     const triggerExport = (fmt) => {
       const ym = getActiveMonth();
@@ -1174,6 +1598,51 @@
         try { await window.AI_SENTINEL.refresh(); } catch (err) { console.warn('[Biometric Hub] AI refresh warning:', err.message); }
       }
       window.render();
+    });
+
+    // Tab 5: Individual Punch Finder
+    document.getElementById('bh-ind-branch')?.addEventListener('change', (e) => {
+      bhState.indBranch = e.target.value || 'ALL';
+      window.render();
+    });
+    document.getElementById('bh-ind-mode')?.addEventListener('change', async (e) => {
+      bhState.indMode = e.target.value || 'monthwise';
+      if (bhState.indEmployeeId || bhState.indPinQuery) await loadData(false);
+      window.render();
+    });
+    document.getElementById('bh-ind-emp')?.addEventListener('change', async (e) => {
+      bhState.indEmployeeId = e.target.value || '';
+      if (bhState.indEmployeeId) bhState.indPinQuery = '';
+      if (bhState.indEmployeeId) await loadData(false);
+      window.render();
+    });
+    document.getElementById('bh-ind-find')?.addEventListener('click', async () => {
+      bhState.indBranch = document.getElementById('bh-ind-branch')?.value || 'ALL';
+      bhState.indEmployeeId = document.getElementById('bh-ind-emp')?.value || '';
+      bhState.indPinQuery = document.getElementById('bh-ind-pin')?.value.trim() || '';
+      bhState.indMode = document.getElementById('bh-ind-mode')?.value || 'monthwise';
+      bhState.indDate = document.getElementById('bh-ind-date')?.value || bhState.indDate;
+      bhState.indFrom = document.getElementById('bh-ind-from')?.value || bhState.indFrom;
+      bhState.indTo = document.getElementById('bh-ind-to')?.value || bhState.indTo;
+      bhState.indMonth = document.getElementById('bh-ind-month')?.value || bhState.indMonth;
+      if (!bhState.indEmployeeId && !bhState.indPinQuery) {
+        return showToast('Select an employee or enter a Biometric PIN / Emp Code.', 'warn');
+      }
+      await loadData(false);
+      window.render();
+    });
+    document.getElementById('bh-ind-add-punch')?.addEventListener('click', () => {
+      openPunchModal(null, { employee_id: bhState.indEmployeeId });
+    });
+    document.getElementById('bh-ind-exp-xlsx')?.addEventListener('click', () => {
+      const qs = buildIndividualQueryParams();
+      qs.set('format', 'xlsx');
+      window.location.href = `/api/biometric/export-summary?${qs.toString()}`;
+    });
+    document.getElementById('bh-ind-exp-csv')?.addEventListener('click', () => {
+      const qs = buildIndividualQueryParams();
+      qs.set('format', 'csv');
+      window.location.href = `/api/biometric/export-summary?${qs.toString()}`;
     });
   }
 

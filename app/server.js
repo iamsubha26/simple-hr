@@ -42,7 +42,8 @@ const {
   verifyDeviceAuth, ingestLivePunch, getLiveAttendanceBoard, parseBiometricExcelAuto, generateSampleBiometricXlsx,
   listManagedPunches, addManualPunch, editManagedPunch, deleteManagedPunch,
   saveDailyCellRemark, getDailyRemarksGrid, buildAttendanceSyncPreview, syncBiometricToAttendance,
-  runBiometricAiAudit, exportBiometricPunches
+  runBiometricAiAudit, exportBiometricPunches,
+  buildFirstInLastOutSummary, getIndividualPunchDetails, exportFirstInLastOutReport
 } = require('./lib/biometric_engine');
 
 const {
@@ -1138,16 +1139,31 @@ const server = http.createServer(async (req, res) => {
       const dev = (store.biometric_devices || []).find((d) => d.id === devId);
       if (!dev) return sendJson(res, 404, { ok: false, error: 'Device not found' });
 
-      const pullRes = await pullPunchesFromDevice(dev, { timeoutMs: 12000 });
+      const body = await readBody(req).catch(() => ({}));
+      const pullMode = String(body.mode || 'all').toLowerCase();
+      const pullMonth = String(body.month || '').trim();
+      const pullDate = String(body.date || '').trim();
+      const pullFrom = String(body.from_date || '').trim();
+      const pullTo = String(body.to_date || '').trim();
+
+      const pullRes = await pullPunchesFromDevice(dev, { timeoutMs: 20000 });
       const existingKeys = new Set(
         (store.biometric_live_punches || []).map((p) => `${p.device_id}|${p.pin}|${p.date}|${p.time}`)
       );
       let imported = 0;
       let duplicatesSkipped = 0;
+      let filteredOut = 0;
       for (const p of (pullRes.punches || [])) {
         if (!p || !p.pin) continue;
         const tsNorm = String(p.timestamp || '').replace('T', ' ');
-        const key = `${dev.id}|${p.pin}|${tsNorm.slice(0, 10)}|${tsNorm.slice(11, 16)}`;
+        const pDate = tsNorm.slice(0, 10);
+        if (pullMode === 'daywise' && pullDate && pDate !== pullDate) { filteredOut += 1; continue; }
+        if (pullMode === 'monthwise' && pullMonth && !pDate.startsWith(pullMonth)) { filteredOut += 1; continue; }
+        if (pullMode === 'datewise') {
+          if (pullFrom && pDate < pullFrom) { filteredOut += 1; continue; }
+          if (pullTo && pDate > pullTo) { filteredOut += 1; continue; }
+        }
+        const key = `${dev.id}|${p.pin}|${pDate}|${tsNorm.slice(11, 16)}`;
         if (existingKeys.has(key)) {
           duplicatesSkipped += 1;
           continue;
@@ -1588,6 +1604,75 @@ const server = http.createServer(async (req, res) => {
         action: `biometric_punches_exported_${format}`,
         entity_type: 'biometric',
         entity_id: ym
+      });
+      res.writeHead(200, applySecurityHeaders({
+        'Content-Type': exp.contentType,
+        'Content-Disposition': `attachment; filename="${exp.filename}"`,
+        'Content-Length': exp.buffer.length,
+        'Cache-Control': 'no-store'
+      }));
+      return res.end(exp.buffer);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/biometric/summary') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const resData = buildFirstInLastOutSummary(readRawStore(), {
+        mode: url.searchParams.get('mode') || 'monthwise',
+        month: url.searchParams.get('month') || '',
+        date: url.searchParams.get('date') || '',
+        fromDate: url.searchParams.get('from_date') || '',
+        toDate: url.searchParams.get('to_date') || '',
+        branch: url.searchParams.get('branch') || '',
+        employeeId: url.searchParams.get('employee_id') || '',
+        pin: url.searchParams.get('pin') || '',
+        deviceId: url.searchParams.get('device_id') || '',
+        search: url.searchParams.get('search') || ''
+      });
+      return sendJson(res, 200, resData);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/biometric/individual') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const resData = getIndividualPunchDetails(readRawStore(), {
+        employeeId: url.searchParams.get('employee_id') || '',
+        pin: url.searchParams.get('pin') || '',
+        mode: url.searchParams.get('mode') || 'monthwise',
+        month: url.searchParams.get('month') || '',
+        date: url.searchParams.get('date') || '',
+        fromDate: url.searchParams.get('from_date') || '',
+        toDate: url.searchParams.get('to_date') || ''
+      });
+      return sendJson(res, 200, resData);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/biometric/export-summary') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const format = String(url.searchParams.get('format') || 'xlsx').toLowerCase();
+      if (!['xlsx', 'csv'].includes(format)) {
+        return sendJson(res, 400, { ok: false, error: 'Unsupported format. Use xlsx or csv.' });
+      }
+      const exp = exportFirstInLastOutReport(readRawStore(), {
+        format,
+        mode: url.searchParams.get('mode') || 'monthwise',
+        month: url.searchParams.get('month') || '',
+        date: url.searchParams.get('date') || '',
+        fromDate: url.searchParams.get('from_date') || '',
+        toDate: url.searchParams.get('to_date') || '',
+        branch: url.searchParams.get('branch') || '',
+        employeeId: url.searchParams.get('employee_id') || '',
+        pin: url.searchParams.get('pin') || '',
+        deviceId: url.searchParams.get('device_id') || '',
+        search: url.searchParams.get('search') || ''
+      });
+      appendAudit({
+        actor: sess.user.username,
+        role: sess.user.role,
+        action: `biometric_summary_exported_${format}`,
+        entity_type: 'biometric',
+        entity_id: url.searchParams.get('employee_id') || url.searchParams.get('mode') || 'summary'
       });
       res.writeHead(200, applySecurityHeaders({
         'Content-Type': exp.contentType,

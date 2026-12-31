@@ -372,7 +372,7 @@ function ingestLivePunch(store, { device, device_id, pin, timestamp, verify_mode
   };
 
   store.biometric_live_punches.unshift(punch);
-  if (store.biometric_live_punches.length > 5000) store.biometric_live_punches.length = 5000;
+  if (store.biometric_live_punches.length > 50000) store.biometric_live_punches.length = 50000;
   if (devObj) {
     devObj.last_seen_at = isoTs;
     devObj.total_punches = Number(devObj.total_punches || 0) + 1;
@@ -1533,6 +1533,354 @@ function exportBiometricPunches(store, { month = '', format = 'xlsx' } = {}) {
   };
 }
 
+function formatMinutesHHMM(totalMins) {
+  const m = Math.max(0, Math.round(Number(totalMins) || 0));
+  const hh = Math.floor(m / 60);
+  const mm = m % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+function getWeekdayShort(dateStr) {
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return '';
+  return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
+}
+
+function buildFirstInLastOutSummary(
+  store,
+  { mode = 'monthwise', month = '', date = '', fromDate = '', toDate = '', branch = '', employeeId = '', pin = '', deviceId = '', search = '' } = {}
+) {
+  const punches = Array.isArray(store.biometric_live_punches) ? store.biometric_live_punches : [];
+  const devMap = new Map((store.biometric_devices || []).map((d) => [d.id, d.name]));
+  const empMap = new Map((store.employees || []).map((e) => [e.id, e]));
+  const remarksRoot = store.biometric_daily_remarks || {};
+
+  const normMode = ['daywise', 'datewise', 'monthwise', 'all'].includes(String(mode || '').toLowerCase())
+    ? String(mode).toLowerCase()
+    : 'monthwise';
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const activeMonth = month || todayStr.slice(0, 7);
+  const targetDate = date || todayStr;
+  const startDate = fromDate || `${activeMonth}-01`;
+  const endDate = toDate || todayStr;
+  const normBranch = String(branch || '').trim().toLowerCase();
+  const normPin = String(pin || '').trim().toUpperCase();
+  const q = String(search || '').trim().toLowerCase();
+
+  const groups = new Map();
+  const availableMonths = new Set();
+
+  for (const p of punches) {
+    const pDate = String(p.date || (p.ts || '').slice(0, 10));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(pDate)) continue;
+    availableMonths.add(pDate.slice(0, 7));
+
+    if (normMode === 'daywise' && pDate !== targetDate) continue;
+    if (normMode === 'monthwise' && !pDate.startsWith(activeMonth)) continue;
+    if (normMode === 'datewise') {
+      if (startDate && pDate < startDate) continue;
+      if (endDate && pDate > endDate) continue;
+    }
+
+    const emp = p.employee_id ? empMap.get(p.employee_id) : null;
+    const pBranch = String(emp?.branch || p.branch || '').trim();
+    if (normBranch && normBranch !== 'all' && pBranch.toLowerCase() !== normBranch) continue;
+    if (employeeId && p.employee_id !== employeeId) continue;
+    if (normPin && String(p.pin || '').trim().toUpperCase() !== normPin) continue;
+    if (deviceId && p.device_id !== deviceId) continue;
+
+    const empName = emp ? emp.name : (p.employee_name || `Unmapped (${p.pin})`);
+    const empCode = emp ? emp.code : (p.employee_code || p.pin);
+    const dept = emp ? (emp.department || '') : '';
+    const devName = devMap.get(p.device_id) || (p.device_id === 'MANUAL-ENTRY' ? 'Manual Entry' : p.device_id || 'Device');
+    const ym = pDate.slice(0, 7);
+    const cellRemark = (p.employee_id && remarksRoot[ym]?.[p.employee_id]?.[pDate]?.remark) || '';
+
+    if (q) {
+      const hay = `${empName} ${empCode} ${p.pin} ${pBranch} ${dept} ${devName} ${pDate} ${p.remark || ''} ${cellRemark}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+
+    const entityKey = p.employee_id ? `emp:${p.employee_id}` : `pin:${pBranch.toLowerCase()}|${String(p.pin || '').toUpperCase()}`;
+    const groupKey = `${entityKey}::${pDate}`;
+
+    if (!groups.has(groupKey)) {
+      groups.set(groupKey, {
+        date: pDate,
+        day_name: getWeekdayShort(pDate),
+        month: ym,
+        employee_id: emp ? emp.id : (p.employee_id || null),
+        employee_code: empCode,
+        employee_name: empName,
+        branch: pBranch || '—',
+        department: dept || '—',
+        pin: String(p.pin || ''),
+        mapped: Boolean(emp || p.employee_id),
+        empObj: emp,
+        daily_remark: cellRemark,
+        punches: []
+      });
+    }
+    const g = groups.get(groupKey);
+    const timeStr = String(p.time || (p.ts ? String(p.ts).slice(11, 16) : '') || '00:00').slice(0, 5);
+    g.punches.push({
+      id: p.id,
+      time: timeStr,
+      ts: p.ts || `${pDate}T${timeStr}:00`,
+      in_out_mode: Number(p.in_out_mode || 0),
+      verify_mode: p.verify_mode || 'biometric',
+      device_id: p.device_id || '',
+      device_name: devName,
+      remark: p.remark || '',
+      manual: Boolean(p.manual || p.device_id === 'MANUAL-ENTRY')
+    });
+  }
+
+  const rows = [];
+  const monthRollupMap = new Map();
+  const uniqueEmpKeys = new Set();
+  const uniqueDates = new Set();
+  let totalPunches = 0;
+  let onTimeCount = 0;
+  let lateCount = 0;
+  let singlePunchCount = 0;
+  let totalWorkMinutes = 0;
+  let workDaysWithOut = 0;
+
+  for (const g of groups.values()) {
+    g.punches.sort((a, b) => String(a.time).localeCompare(String(b.time)) || String(a.ts).localeCompare(String(b.ts)));
+    const firstPunch = g.punches[0];
+    const lastPunch = g.punches.length > 1 ? g.punches[g.punches.length - 1] : null;
+    const firstIn = firstPunch ? firstPunch.time : '';
+    const lastOut = lastPunch ? lastPunch.time : '';
+    const singlePunch = g.punches.length === 1;
+
+    const inMin = timeToMinutes(firstIn);
+    const outMin = lastOut ? timeToMinutes(lastOut) : null;
+    const durationMins = (inMin != null && outMin != null && outMin >= inMin) ? (outMin - inMin) : 0;
+
+    const shiftRule = getEmployeeShiftRule(g.empObj, store.policies);
+    const { punctuality, late_minutes } = classifyPunctuality(firstIn, shiftRule);
+    const devNames = [...new Set(g.punches.map((x) => x.device_name).filter(Boolean))];
+    const punchRemarks = [...new Set(g.punches.map((x) => x.remark).filter(Boolean))];
+    const combinedRemark = g.daily_remark || punchRemarks.join('; ');
+
+    totalPunches += g.punches.length;
+    uniqueDates.add(g.date);
+    uniqueEmpKeys.add(g.employee_id || `${g.branch}|${g.pin}`);
+    if (punctuality === 'late') lateCount += 1;
+    else onTimeCount += 1;
+    if (singlePunch) singlePunchCount += 1;
+    if (!singlePunch && durationMins > 0) {
+      totalWorkMinutes += durationMins;
+      workDaysWithOut += 1;
+    }
+
+    if (!monthRollupMap.has(g.month)) {
+      monthRollupMap.set(g.month, {
+        month: g.month,
+        days_count: 0,
+        employees_set: new Set(),
+        total_punches: 0,
+        late_count: 0,
+        single_punch_count: 0,
+        total_work_minutes: 0
+      });
+    }
+    const mr = monthRollupMap.get(g.month);
+    mr.days_count += 1;
+    mr.employees_set.add(g.employee_id || `${g.branch}|${g.pin}`);
+    mr.total_punches += g.punches.length;
+    if (punctuality === 'late') mr.late_count += 1;
+    if (singlePunch) mr.single_punch_count += 1;
+    mr.total_work_minutes += durationMins;
+
+    rows.push({
+      date: g.date,
+      day_name: g.day_name,
+      month: g.month,
+      employee_id: g.employee_id,
+      employee_code: g.employee_code,
+      employee_name: g.employee_name,
+      branch: g.branch,
+      department: g.department,
+      pin: g.pin,
+      mapped: g.mapped,
+      first_in: firstIn,
+      last_out: lastOut,
+      single_punch: singlePunch,
+      punch_count: g.punches.length,
+      duration_minutes: durationMins,
+      duration_hhmm: singlePunch ? '—' : formatMinutesHHMM(durationMins),
+      shift_start: shiftRule.shift_start,
+      grace_cutoff: shiftRule.grace_cutoff,
+      punctuality,
+      late_minutes,
+      device_names: devNames,
+      remark: combinedRemark,
+      all_punches: g.punches
+    });
+  }
+
+  rows.sort((a, b) => b.date.localeCompare(a.date) || String(a.employee_name).localeCompare(String(b.employee_name)));
+
+  const monthlyRollup = Array.from(monthRollupMap.values())
+    .map((m) => ({
+      month: m.month,
+      records_count: m.days_count,
+      unique_employees: m.employees_set.size,
+      total_punches: m.total_punches,
+      late_count: m.late_count,
+      single_punch_count: m.single_punch_count,
+      total_work_hhmm: formatMinutesHHMM(m.total_work_minutes)
+    }))
+    .sort((a, b) => b.month.localeCompare(a.month));
+
+  const sortedDates = Array.from(uniqueDates).sort();
+  return {
+    ok: true,
+    mode: normMode,
+    filters: { month: activeMonth, date: targetDate, from_date: startDate, to_date: endDate, branch: branch || 'ALL', employee_id: employeeId || '', pin: pin || '', device_id: deviceId || '' },
+    summary: {
+      total_records: rows.length,
+      total_days: uniqueDates.size,
+      total_punches: totalPunches,
+      unique_employees: uniqueEmpKeys.size,
+      on_time_count: onTimeCount,
+      late_count: lateCount,
+      single_punch_count: singlePunchCount,
+      total_work_minutes: totalWorkMinutes,
+      total_work_hhmm: formatMinutesHHMM(totalWorkMinutes),
+      avg_work_hhmm: workDaysWithOut > 0 ? formatMinutesHHMM(totalWorkMinutes / workDaysWithOut) : '00:00',
+      date_min: sortedDates[0] || '',
+      date_max: sortedDates[sortedDates.length - 1] || ''
+    },
+    available_months: Array.from(availableMonths).sort().reverse(),
+    monthly_rollup: monthlyRollup,
+    rows
+  };
+}
+
+function getIndividualPunchDetails(
+  store,
+  { employeeId = '', pin = '', mode = 'monthwise', month = '', date = '', fromDate = '', toDate = '' } = {}
+) {
+  const emps = store.employees || [];
+  let emp = null;
+  if (employeeId) emp = emps.find((e) => e.id === employeeId) || null;
+  if (!emp && pin) {
+    const pNorm = String(pin).trim().toUpperCase();
+    emp = emps.find((e) => String(e.biometric_pin || '').trim().toUpperCase() === pNorm || String(e.code || '').trim().toUpperCase() === pNorm) || null;
+  }
+
+  const res = buildFirstInLastOutSummary(store, {
+    mode,
+    month,
+    date,
+    fromDate,
+    toDate,
+    employeeId: emp ? emp.id : employeeId,
+    pin: emp ? '' : pin
+  });
+
+  const shiftRule = getEmployeeShiftRule(emp, store.policies);
+  const ins = res.rows.map((r) => r.first_in).filter(Boolean).sort();
+  const outs = res.rows.map((r) => r.last_out).filter(Boolean).sort();
+
+  return {
+    ok: true,
+    employee: emp ? {
+      id: emp.id,
+      code: emp.code,
+      name: emp.name,
+      branch: emp.branch || '—',
+      department: emp.department || '—',
+      biometric_pin: emp.biometric_pin || '',
+      status: emp.status || 'active',
+      shift_start: shiftRule.shift_start,
+      grace_cutoff: shiftRule.grace_cutoff
+    } : null,
+    mode: res.mode,
+    filters: res.filters,
+    kpis: {
+      days_present: res.rows.length,
+      total_punches: res.summary.total_punches,
+      on_time_days: res.summary.on_time_count,
+      late_days: res.summary.late_count,
+      single_punch_days: res.summary.single_punch_count,
+      total_work_hhmm: res.summary.total_work_hhmm,
+      avg_work_hhmm: res.summary.avg_work_hhmm,
+      earliest_in: ins[0] || '—',
+      latest_out: outs[outs.length - 1] || '—'
+    },
+    available_months: res.available_months,
+    monthly_rollup: res.monthly_rollup,
+    days: res.rows
+  };
+}
+
+function exportFirstInLastOutReport(store, opts = {}) {
+  const format = String(opts.format || 'xlsx').toLowerCase();
+  const data = opts.employeeId || opts.pin
+    ? getIndividualPunchDetails(store, opts)
+    : buildFirstInLastOutSummary(store, opts);
+  const rowsList = data.days || data.rows || [];
+  const label = data.employee
+    ? `${String(data.employee.code || data.employee.name).replace(/[^A-Za-z0-9_-]/g, '_')}_${data.mode}`
+    : `${data.mode}_${data.filters.month || data.filters.date || 'all'}`;
+
+  const headers = [
+    'Date', 'Day', 'Emp Code', 'Employee Name', 'Branch', 'Department', 'Biometric PIN',
+    '1st Punch (Check-In)', 'Last Punch (Check-Out)', 'Work Hours', 'Total Punches',
+    'All Punches (Chronological)', 'Punctuality', 'Late Mins', 'Device(s)', 'Remark'
+  ];
+
+  const dataRows = rowsList.map((r) => [
+    r.date,
+    r.day_name,
+    r.employee_code,
+    r.employee_name,
+    r.branch,
+    r.department,
+    r.pin,
+    r.first_in || '',
+    r.last_out || (r.single_punch ? 'MISSING OUT' : ''),
+    r.duration_hhmm,
+    r.punch_count,
+    (r.all_punches || []).map((p) => p.time).join(', '),
+    r.single_punch ? 'SINGLE_PUNCH' : String(r.punctuality || 'on_time').toUpperCase(),
+    r.late_minutes || 0,
+    (r.device_names || []).join(', '),
+    r.remark || ''
+  ]);
+
+  if (format === 'csv') {
+    const csvLines = [headers.map(safeCsvCell).join(',')];
+    for (const row of dataRows) csvLines.push(row.map(safeCsvCell).join(','));
+    return {
+      filename: `Biometric_InOut_${label}.csv`,
+      contentType: 'text/csv; charset=utf-8',
+      buffer: Buffer.from(csvLines.join('\r\n'), 'utf8')
+    };
+  }
+
+  const rollupRows = [
+    ['Month', 'Attendance Days', 'Unique Employees', 'Total Punches', 'Late Days', 'Single-Punch Days', 'Total Work Hours'],
+    ...(data.monthly_rollup || []).map((m) => [
+      m.month, m.records_count, m.unique_employees, m.total_punches, m.late_count, m.single_punch_count, m.total_work_hhmm
+    ])
+  ];
+
+  return {
+    filename: `Biometric_InOut_${label}.xlsx`,
+    contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: writeXlsxBuffer([
+      { name: 'CheckIn_CheckOut', rows: [headers, ...dataRows] },
+      { name: 'Monthly_Rollup', rows: rollupRows }
+    ])
+  };
+}
+
 module.exports = {
   getEmployeeShiftRule,
   classifyPunctuality,
@@ -1556,5 +1904,8 @@ module.exports = {
   buildAttendanceSyncPreview,
   syncBiometricToAttendance,
   runBiometricAiAudit,
-  exportBiometricPunches
+  exportBiometricPunches,
+  buildFirstInLastOutSummary,
+  getIndividualPunchDetails,
+  exportFirstInLastOutReport
 };

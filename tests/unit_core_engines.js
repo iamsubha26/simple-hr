@@ -585,4 +585,66 @@ test('Company Department CRUD, rename cascade across employees, delete guards & 
   assert.ok(!hasPolicyDept('Accounts'));
 });
 
+// 18. First-In / Last-Out Summary (Daywise / Datewise / Monthwise / All) & Individual Punch Finder
+test('Biometric First-In/Last-Out summary (Daywise/Datewise/Monthwise/All), Individual Punch Finder & Export', () => {
+  const store = {
+    employees: [
+      { id: 'emp-1', code: 'TML-001', name: 'Subhabrata Maity', branch: 'Tamluk', department: 'Sales', status: 'active', biometric_pin: '15' },
+      { id: 'emp-2', code: 'CNT-001', name: 'Aditya Manna', branch: 'Contai', department: 'Service', status: 'active', biometric_pin: '15' }
+    ],
+    biometric_devices: [
+      { id: 'DEV-T', name: 'Secureye Tamluk', branch: 'Tamluk' },
+      { id: 'DEV-C', name: 'Secureye Contai', branch: 'Contai' }
+    ],
+    biometric_live_punches: [
+      // 4 punches for emp-1 on 2026-12-30 -> 1st=09:30 IN, Last=18:20 OUT (08:50)
+      { id: 'p1', device_id: 'DEV-T', branch: 'Tamluk', pin: '15', employee_id: 'emp-1', date: '2026-12-30', time: '09:30', ts: '2026-12-30T09:30:00Z', in_out_mode: 0 },
+      { id: 'p2', device_id: 'DEV-T', branch: 'Tamluk', pin: '15', employee_id: 'emp-1', date: '2026-12-30', time: '13:15', ts: '2026-12-30T13:15:00Z', in_out_mode: 1 },
+      { id: 'p3', device_id: 'DEV-T', branch: 'Tamluk', pin: '15', employee_id: 'emp-1', date: '2026-12-30', time: '14:00', ts: '2026-12-30T14:00:00Z', in_out_mode: 0 },
+      { id: 'p4', device_id: 'DEV-T', branch: 'Tamluk', pin: '15', employee_id: 'emp-1', date: '2026-12-30', time: '18:20', ts: '2026-12-30T18:20:00Z', in_out_mode: 1 },
+      // Single punch for emp-1 on 2026-12-31
+      { id: 'p5', device_id: 'DEV-T', branch: 'Tamluk', pin: '15', employee_id: 'emp-1', date: '2026-12-31', time: '10:15', ts: '2026-12-31T10:15:00Z', in_out_mode: 0 },
+      // Previous month punch for emp-2 on 2026-11-28
+      { id: 'p6', device_id: 'DEV-C', branch: 'Contai', pin: '15', employee_id: 'emp-2', date: '2026-11-28', time: '09:40', ts: '2026-11-28T09:40:00Z', in_out_mode: 0 },
+      { id: 'p7', device_id: 'DEV-C', branch: 'Contai', pin: '15', employee_id: 'emp-2', date: '2026-11-28', time: '17:40', ts: '2026-11-28T17:40:00Z', in_out_mode: 1 }
+    ],
+    policies: { branches: [{ name: 'Tamluk', sales_time: '09:45' }, { name: 'Contai', service_time: '10:00' }] }
+  };
+
+  // Daywise check (2026-12-30)
+  const dayRes = bio.buildFirstInLastOutSummary(store, { mode: 'daywise', date: '2026-12-30' });
+  assert.equal(dayRes.rows.length, 1);
+  assert.equal(dayRes.rows[0].first_in, '09:30');
+  assert.equal(dayRes.rows[0].last_out, '18:20');
+  assert.equal(dayRes.rows[0].duration_hhmm, '08:50');
+  assert.equal(dayRes.rows[0].punch_count, 4);
+  assert.equal(dayRes.rows[0].single_punch, false);
+
+  // Monthwise check (2026-12)
+  const monRes = bio.buildFirstInLastOutSummary(store, { mode: 'monthwise', month: '2026-12' });
+  assert.equal(monRes.rows.length, 2);
+  assert.equal(monRes.summary.single_punch_count, 1);
+
+  // All history check (spans Nov + Dec)
+  const allRes = bio.buildFirstInLastOutSummary(store, { mode: 'all' });
+  assert.equal(allRes.rows.length, 3);
+  assert.equal(allRes.monthly_rollup.length, 2);
+
+  // Individual Punch Finder
+  const indRes = bio.getIndividualPunchDetails(store, { employeeId: 'emp-1', mode: 'datewise', fromDate: '2026-12-30', toDate: '2026-12-31' });
+  assert.equal(indRes.employee.name, 'Subhabrata Maity');
+  assert.equal(indRes.kpis.days_present, 2);
+  assert.equal(indRes.kpis.total_punches, 5);
+  assert.equal(indRes.kpis.single_punch_days, 1);
+  assert.equal(indRes.kpis.total_work_hhmm, '08:50');
+
+  // Export CSV & XLSX
+  const csvExp = bio.exportFirstInLastOutReport(store, { format: 'csv', employeeId: 'emp-1', mode: 'monthwise', month: '2026-12' });
+  assert.ok(csvExp.buffer.toString('utf8').includes('1st Punch (Check-In)'));
+  assert.ok(csvExp.buffer.toString('utf8').includes('09:30'));
+  assert.ok(csvExp.buffer.toString('utf8').includes('18:20'));
+  const xlsxExp = bio.exportFirstInLastOutReport(store, { format: 'xlsx', mode: 'all' });
+  assert.ok(xlsxExp.buffer.length > 200);
+});
+
 console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);
