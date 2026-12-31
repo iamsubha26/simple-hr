@@ -395,11 +395,12 @@ function getReportDef(reportId) {
 function getReportCatalog(store) {
   const months = Object.keys(store.payroll_months || {}).sort();
   const branches = [...new Set([
-    ...(store.policies?.branches || []).map((b) => b.name),
+    ...(store.policies?.branches || []).map((b) => (typeof b === 'string' ? b : b.name)),
     ...(store.employees || []).map((e) => e.branch)
   ].filter(Boolean))].sort();
+  const policyDepts = (store.policies?.departments || []).map((d) => (typeof d === 'string' ? d : d.name)).filter(Boolean);
   const departments = [...new Set([
-    'Sales', 'Service', 'Back Office',
+    ...(policyDepts.length ? policyDepts : ['Sales', 'Service', 'Back Office']),
     ...(store.employees || []).map((e) => e.department)
   ].filter(Boolean))].sort();
   const fys = [...new Set([

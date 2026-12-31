@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 const cs = require('../app/lib/cloud_sync_engine');
 const ebkn = require('../app/lib/ebkn_protocol');
+const bio = require('../app/lib/biometric_engine');
+const companyEngine = require('../app/lib/company_engine');
 'use strict';
 
 // ============================================================================
@@ -452,7 +454,8 @@ test('Secureye S-FB4K LogClient XML parser, UploadedLog TransID ACK, AdminLog fi
   assert.equal(parsed.punches[0].verify_mode, 'FP');
 
   const ack = ebkn.buildEbknXmlAck('TimeLog', '102022030000365', true, '10661');
-  assert.ok(ack.includes('<Response>UploadedLog</Response>'));
+  assert.ok(ack.includes('<Response>TimeLog</Response>'));
+  assert.ok(ack.includes('<DeviceSerialNo>102022030000365</DeviceSerialNo>'));
   assert.ok(ack.includes('<TransID>10661</TransID>'));
   assert.ok(ack.includes('<Result>OK</Result>'));
 
@@ -461,22 +464,126 @@ test('Secureye S-FB4K LogClient XML parser, UploadedLog TransID ACK, AdminLog fi
   assert.equal(adminParsed.cmd, 'AdminLog');
   assert.equal(adminParsed.punches.length, 0);
 
-  // IP fallback when firmware omits <DeviceSerialNo> and only sends <TerminalID>1</TerminalID>
+  // IP fallback when firmware omits <DeviceSerialNo> and only sends <TerminalID>1</TerminalID> + stale quarantine cleanup
   const mockStore = {
     employees: [{ id: 'emp-15', code: 'EMP15', name: 'Test User', branch: 'Tamluk', status: 'active', biometric_pin: '15' }],
     biometric_devices: [{ id: 'BIO-TAM-5511', name: 'Secureye 1', branch: 'Tamluk', serial_number: '102022030000365', ip: '192.168.29.224', port: 5005, active: true }],
     biometric_live_punches: [],
-    biometric_pending_devices: []
+    biometric_pending_devices: [{ serial_number: '1', last_ip: '192.168.29.224', seen_count: 3 }]
   };
   const noSnXml = '<?xml version="1.0"?><Message><TerminalType>M61</TerminalType><TerminalID>1</TerminalID><TransID>10663</TransID><Event>TimeLog</Event><Year>2026</Year><Month>12</Month><Day>31</Day><Hour>9</Hour><Minute>5</Minute><Second>2</Second><UserID>15</UserID><AttendStat>Duty On</AttendStat><VerifMode>Face</VerifMode></Message>';
   const ev = ebkn.handleEbknEvent(mockStore, ebkn.parseEbknXmlMessage(noSnXml), { remoteIp: '::ffff:192.168.29.224', protocolOverride: 'ebkn_logclient' });
   assert.equal(ev.ok, true);
   assert.equal(ev.quarantined, false);
   assert.equal(ev.processed, 1);
+  assert.equal(mockStore.biometric_pending_devices.length, 0);
   assert.equal(mockStore.biometric_live_punches.length, 1);
   assert.equal(mockStore.biometric_live_punches[0].date, '2026-12-31');
   assert.equal(mockStore.biometric_live_punches[0].time, '09:05');
   assert.equal(mockStore.biometric_live_punches[0].in_out_mode, 0);
+});
+
+// 16. Branch-Scoped Biometric PIN Mapping & Strict Branch-Isolated Punch Sync
+test('Branch-scoped PIN uniqueness and strict branch-isolated biometric punch matching', () => {
+  const store = {
+    employees: [
+      { id: 'emp-t1', code: 'TML-001', name: 'Tamluk Staff A', branch: 'Tamluk', department: 'Sales', status: 'active', biometric_pin: '' },
+      { id: 'emp-t2', code: 'TML-002', name: 'Tamluk Staff B', branch: 'Tamluk', department: 'Sales', status: 'active', biometric_pin: '' },
+      { id: 'emp-c1', code: 'CNT-001', name: 'Contai Staff A', branch: 'Contai', department: 'Service', status: 'active', biometric_pin: '' }
+    ],
+    biometric_devices: [
+      { id: 'BIO-TAM-1', name: 'Tamluk Device', branch: 'Tamluk', serial_number: 'SN-TAMLUK-1', active: true },
+      { id: 'BIO-CNT-1', name: 'Contai Device', branch: 'Contai', serial_number: 'SN-CONTAI-1', active: true }
+    ],
+    biometric_live_punches: [],
+    policies: { branches: [{ name: 'Tamluk', sales_time: '09:45' }, { name: 'Contai', sales_time: '09:45' }] }
+  };
+
+  // Same PIN '15' across two different branches MUST succeed
+  const mapOk = bio.updateEmployeePinMap(store, [
+    { employee_id: 'emp-t1', biometric_pin: '15' },
+    { employee_id: 'emp-c1', biometric_pin: '15' }
+  ]);
+  assert.equal(mapOk.ok, true);
+  assert.equal(store.employees[0].biometric_pin, '15');
+  assert.equal(store.employees[2].biometric_pin, '15');
+
+  // Duplicate PIN '15' within the SAME branch MUST fail
+  const mapDup = bio.updateEmployeePinMap(store, [
+    { employee_id: 'emp-t2', biometric_pin: '15' }
+  ]);
+  assert.equal(mapDup.ok, false);
+  assert.ok(/Duplicate biometric PIN/i.test(mapDup.error));
+
+  // Punch from Tamluk device with PIN 15 MUST match ONLY Tamluk employee
+  const pTam = bio.ingestLivePunch(store, {
+    device_id: 'BIO-TAM-1', pin: '15', timestamp: '2026-12-31 09:30:00', in_out_mode: 0
+  });
+  assert.equal(pTam.ok, true);
+  assert.equal(pTam.punch.employee_id, 'emp-t1');
+  assert.equal(pTam.punch.branch, 'Tamluk');
+
+  // Punch from Contai device with same PIN 15 at same time MUST match Contai employee (not debounced by Tamluk)
+  const pCnt = bio.ingestLivePunch(store, {
+    device_id: 'BIO-CNT-1', pin: '15', timestamp: '2026-12-31 09:30:05', in_out_mode: 0
+  });
+  assert.equal(pCnt.ok, true);
+  assert.equal(pCnt.punch.employee_id, 'emp-c1');
+  assert.equal(pCnt.punch.branch, 'Contai');
+
+  // Punch from Tamluk device with PIN 99 (unmapped in Tamluk even if mapped elsewhere) MUST NOT match Contai
+  bio.updateEmployeePinMap(store, [{ employee_id: 'emp-c1', biometric_pin: '99' }]);
+  const pUnmapped = bio.ingestLivePunch(store, {
+    device_id: 'BIO-TAM-1', pin: '99', timestamp: '2026-12-31 09:35:00', in_out_mode: 0
+  });
+  assert.equal(pUnmapped.ok, true);
+  assert.equal(pUnmapped.punch.employee_id, null);
+  const unmappedList = bio.getUnmappedLivePins(store);
+  assert.equal(unmappedList.length, 1);
+  assert.equal(unmappedList[0].pin, '99');
+  assert.equal(unmappedList[0].branch, 'Tamluk');
+});
+
+// 17. Company Department CRUD, Rename Cascade & Delete Guards
+test('Company Department CRUD, rename cascade across employees, delete guards & policies sync', () => {
+  const store = {
+    meta: { active_company_id: 'cmp_1', setup_completed: true },
+    companies: [{
+      id: 'cmp_1',
+      name: 'Bindubala Trading',
+      branches: [{ id: 'br_1', name: 'Tamluk', code: 'TML', is_hq: true }],
+      departments: [
+        { id: 'dept_1', name: 'Sales', code: 'SAL' },
+        { id: 'dept_2', name: 'Service', code: 'SVC' }
+      ]
+    }],
+    employees: [
+      { id: 'e1', code: 'E01', name: 'Emp One', branch: 'Tamluk', department: 'Sales', status: 'active' }
+    ],
+    policies: { branches: [{ name: 'Tamluk' }], departments: ['Sales', 'Service'] }
+  };
+
+  const hasPolicyDept = (name) => (store.policies.departments || []).some((d) => (typeof d === 'string' ? d : d?.name) === name);
+
+  // Add new department
+  const added = companyEngine.addDepartment(store, 'cmp_1', { name: 'Accounts', code: 'ACC' });
+  assert.equal(added.name, 'Accounts');
+  assert.equal(store.companies[0].departments.length, 3);
+  assert.ok(hasPolicyDept('Accounts'));
+
+  // Rename 'Sales' -> 'Retail Sales' cascades to employee & policies.departments
+  const renamed = companyEngine.updateDepartment(store, 'cmp_1', 'dept_1', { name: 'Retail Sales' });
+  assert.equal(renamed.name, 'Retail Sales');
+  assert.equal(store.employees[0].department, 'Retail Sales');
+  assert.ok(hasPolicyDept('Retail Sales'));
+  assert.ok(!hasPolicyDept('Sales'));
+
+  // Delete guard: cannot delete department with assigned employee
+  assert.throws(() => companyEngine.deleteDepartment(store, 'cmp_1', 'dept_1'), /assigned/i);
+
+  // Delete unused department succeeds
+  companyEngine.deleteDepartment(store, 'cmp_1', added.id);
+  assert.ok(!hasPolicyDept('Accounts'));
 });
 
 console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);

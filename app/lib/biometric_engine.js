@@ -203,19 +203,20 @@ function updateEmployeePinMap(store, mappings = []) {
     };
   }
 
-  // Atomic duplicate guard across all employees
+  // Atomic duplicate guard scoped PER BRANCH (e.g. Tamluk PIN 15 & Contai PIN 15 are independent)
   const pinOwners = new Map();
   for (const emp of emps) {
     const p = proposed.get(emp.id) || '';
     if (!p) continue;
-    const key = p.toUpperCase();
+    const branchLabel = String(emp.branch || 'DEFAULT').trim() || 'DEFAULT';
+    const key = `${branchLabel.toUpperCase()}|${p.toUpperCase()}`;
     if (!pinOwners.has(key)) pinOwners.set(key, []);
-    pinOwners.get(key).push({ id: emp.id, code: emp.code, name: emp.name, pin: p });
+    pinOwners.get(key).push({ id: emp.id, code: emp.code, name: emp.name, branch: branchLabel, pin: p });
   }
   const conflicts = [];
   for (const [key, list] of pinOwners.entries()) {
     if (list.length > 1) {
-      conflicts.push({ pin: list[0].pin || key, employees: list });
+      conflicts.push({ pin: list[0].pin || key, branch: list[0].branch, employees: list });
     }
   }
   if (conflicts.length > 0) {
@@ -224,7 +225,7 @@ function updateEmployeePinMap(store, mappings = []) {
     return {
       ok: false,
       code: 'DUPLICATE_PIN',
-      error: `Duplicate biometric PIN "${c0.pin}" assigned to ${who}. Each employee must have a unique PIN.`,
+      error: `Duplicate biometric PIN "${c0.pin}" in ${c0.branch} branch assigned to ${who}. Each employee in the same branch must have a unique PIN.`,
       conflicts
     };
   }
@@ -249,20 +250,28 @@ function updateEmployeePinMap(store, mappings = []) {
 
 function getUnmappedLivePins(store, limit = 20) {
   const punches = Array.isArray(store.biometric_live_punches) ? store.biometric_live_punches : [];
-  const mappedSet = new Set(
-    (store.employees || [])
-      .map((e) => String(e.biometric_pin || '').trim().toUpperCase())
-      .filter(Boolean)
-  );
+  const mappedBranchSet = new Set();
+  const mappedAnySet = new Set();
+  for (const e of (store.employees || [])) {
+    const p = String(e.biometric_pin || '').trim().toUpperCase();
+    if (!p) continue;
+    const b = String(e.branch || '').trim().toUpperCase();
+    if (b) mappedBranchSet.add(`${b}|${p}`);
+    mappedAnySet.add(p);
+  }
   const byPin = new Map();
   for (const p of punches) {
     if (p.employee_id) continue;
     const rawPin = String(p.pin || '').trim();
-    if (!rawPin || mappedSet.has(rawPin.toUpperCase())) continue;
-    const key = rawPin.toUpperCase();
+    if (!rawPin) continue;
+    const pBranch = String(p.branch || '').trim();
+    const bKey = pBranch.toUpperCase();
+    const pKey = rawPin.toUpperCase();
+    if (bKey ? mappedBranchSet.has(`${bKey}|${pKey}`) : mappedAnySet.has(pKey)) continue;
+    const key = `${bKey || 'ALL'}|${pKey}`;
     const prev = byPin.get(key);
     if (!prev) {
-      byPin.set(key, { pin: rawPin, count: 1, last_seen_at: p.ts, device_id: p.device_id || '' });
+      byPin.set(key, { pin: rawPin, branch: pBranch, count: 1, last_seen_at: p.ts, device_id: p.device_id || '' });
     } else {
       prev.count += 1;
       if (p.ts && (!prev.last_seen_at || p.ts > prev.last_seen_at)) prev.last_seen_at = p.ts;
@@ -307,9 +316,16 @@ function verifyDeviceAuth(store, { deviceId, token, signature, timestamp, rawBod
   return { ok: false, error: 'Missing X-Device-Token or X-Device-Signature' };
 }
 
-function ingestLivePunch(store, { device, pin, timestamp, verify_mode = 'fingerprint', in_out_mode = 0 }) {
+function ingestLivePunch(store, { device, device_id, pin, timestamp, verify_mode = 'fingerprint', in_out_mode = 0 }) {
   store.biometric_live_punches = Array.isArray(store.biometric_live_punches) ? store.biometric_live_punches : [];
-  const match = buildEmployeeMatcher(store.employees || []);
+  const devObj = device || (device_id ? (store.biometric_devices || []).find((d) => d.id === device_id) : null);
+  const allEmps = store.employees || [];
+  const deviceBranch = String(devObj?.branch || '').trim();
+  // Strict branch-scoped matching: a branch biometric device ONLY matches employees in that same branch
+  const scopedEmps = deviceBranch
+    ? allEmps.filter((e) => String(e.branch || '').trim().toLowerCase() === deviceBranch.toLowerCase())
+    : allEmps;
+  const match = buildEmployeeMatcher(scopedEmps);
   const { emp, matched_by } = match(pin, '');
 
   const dt = timestamp ? new Date(String(timestamp).replace(' ', 'T')) : new Date();
@@ -317,11 +333,16 @@ function ingestLivePunch(store, { device, pin, timestamp, verify_mode = 'fingerp
   const isoTs = validDt.toISOString();
   const dateStr = isoTs.slice(0, 10);
   const timeStr = `${String(validDt.getHours()).padStart(2, '0')}:${String(validDt.getMinutes()).padStart(2, '0')}`;
+  const punchBranch = deviceBranch || emp?.branch || 'Tamluk';
 
-  // 3-minute double-tap debounce check
+  // 3-minute double-tap debounce check (scoped per branch so Tamluk PIN 15 & Contai PIN 15 never collide)
   const debounceMs = 3 * 60 * 1000;
   const dup = store.biometric_live_punches.find(
-    (p) => p.pin === String(pin) && p.date === dateStr && Math.abs(new Date(p.ts).getTime() - validDt.getTime()) <= debounceMs
+    (p) =>
+      p.pin === String(pin) &&
+      String(p.branch || '').trim().toLowerCase() === punchBranch.toLowerCase() &&
+      p.date === dateStr &&
+      Math.abs(new Date(p.ts).getTime() - validDt.getTime()) <= debounceMs
   );
   if (dup) {
     return { ok: true, debounced: true, punch: dup };
@@ -332,8 +353,8 @@ function ingestLivePunch(store, { device, pin, timestamp, verify_mode = 'fingerp
 
   const punch = {
     id: `pun-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    device_id: device?.id || 'MANUAL-SIM',
-    branch: emp?.branch || device?.branch || 'Tamluk',
+    device_id: devObj?.id || device_id || 'MANUAL-SIM',
+    branch: punchBranch,
     pin: String(pin),
     employee_id: emp?.id || null,
     employee_code: emp?.code || String(pin),
@@ -352,9 +373,9 @@ function ingestLivePunch(store, { device, pin, timestamp, verify_mode = 'fingerp
 
   store.biometric_live_punches.unshift(punch);
   if (store.biometric_live_punches.length > 5000) store.biometric_live_punches.length = 5000;
-  if (device) {
-    device.last_seen_at = isoTs;
-    device.total_punches = Number(device.total_punches || 0) + 1;
+  if (devObj) {
+    devObj.last_seen_at = isoTs;
+    devObj.total_punches = Number(devObj.total_punches || 0) + 1;
   }
   return { ok: true, debounced: false, punch };
 }

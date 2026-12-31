@@ -437,10 +437,12 @@ function parseEbknXmlMessage(xml) {
 
 function buildEbknXmlAck(cmd = 'TimeLog', deviceSn = '', ok = true, transId = '') {
   const tid = String(transId || '').trim();
+  const respTag = String(cmd || 'TimeLog').trim() || 'TimeLog';
+  const sn = String(deviceSn || '').trim();
   if (tid) {
-    return `<?xml version="1.0"?><Message><Response>UploadedLog</Response><TransID>${tid}</TransID><Result>${ok ? 'OK' : 'Fail'}</Result></Message>`;
+    return `<?xml version="1.0"?><Message><Response>${respTag}</Response><DeviceSerialNo>${sn}</DeviceSerialNo><TransID>${tid}</TransID><Result>${ok ? 'OK' : 'Fail'}</Result></Message>`;
   }
-  return `<Message><Response>${cmd}</Response><DeviceSN>${deviceSn}</DeviceSN><Result>${ok ? 'OK' : 'Fail'}</Result><ServerTime>${new Date().toISOString().slice(0, 19).replace('T', ' ')}</ServerTime></Message>`;
+  return `<Message><Response>${respTag}</Response><DeviceSN>${sn}</DeviceSN><Result>${ok ? 'OK' : 'Fail'}</Result><ServerTime>${new Date().toISOString().slice(0, 19).replace('T', ' ')}</ServerTime></Message>`;
 }
 
 function buildGetAllGLogXml(deviceSn = '') {
@@ -1139,6 +1141,19 @@ function handleEbknEvent(store, parsed, { remoteIp = '', protocolOverride = '' }
       pending.sample_punches_blocked = Number(pending.sample_punches_blocked || 0) + (parsed?.punches || []).length;
     }
     return { ok: true, quarantined: true, device_sn: sn, pending };
+  }
+
+  // Auto-clear stale pending quarantine entries matching this registered device or LAN IP
+  if (store.biometric_pending_devices.length > 0) {
+    const devSnUpper = String(dev.serial_number || '').toUpperCase();
+    const snUpper = sn.toUpperCase();
+    store.biometric_pending_devices = store.biometric_pending_devices.filter((p) => {
+      const pSn = String(p.serial_number || '').toUpperCase();
+      const pIp = String(p.ip || '').replace(/^::ffff:/, '').trim();
+      if (pSn === snUpper || (devSnUpper && pSn === devSnUpper)) return false;
+      if (cleanIp && pIp && pIp === cleanIp) return false;
+      return true;
+    });
   }
 
   // Update live metadata on registered device

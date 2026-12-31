@@ -380,7 +380,7 @@
                   <td><code>${esc(p.pin)}</code></td>
                   <td><span class="badge ${Number(p.in_out_mode) === 1 ? 'badge-warn' : 'badge-pass'}">${Number(p.in_out_mode) === 1 ? 'OUT' : 'IN'}</span></td>
                   <td><span class="badge ${p.status === 'late' ? 'badge-risk' : 'badge-pass'}">${esc((p.status || 'on_time').toUpperCase())}</span></td>
-                  <td class="small">${esc(p.device_name || p.device_id || 'Terminal')}</td>
+                  <td class="small">${esc(p.device_name || p.device_id || 'Terminal')}${p.branch ? ` <span class="badge badge-info">${esc(p.branch)}</span>` : ''}</td>
                   <td class="small muted">${esc(p.remark || (p.manual ? 'Manual Entry' : '—'))}</td>
                 </tr>`).join('') : '<tr><td colspan="7" class="muted" style="text-align:center;padding:18px;">No live punches recorded yet. Punch on your device, click <strong>Download Punches</strong>, or add a manual punch.</td></tr>'}
             </tbody>
@@ -406,7 +406,7 @@
             <td><code>${esc(p.pin || '')}</code></td>
             <td><span class="badge ${Number(p.in_out_mode) === 1 ? 'badge-warn' : 'badge-pass'}">${Number(p.in_out_mode) === 1 ? 'CHECK-OUT' : 'CHECK-IN'}</span></td>
             <td><span class="badge ${p.status === 'late' ? 'badge-risk' : 'badge-pass'}">${esc((p.status || 'on_time').toUpperCase())}</span></td>
-            <td class="small">${esc(p.device_name || p.device_id || 'Terminal')}</td>
+            <td class="small">${esc(p.device_name || p.device_id || 'Terminal')}${p.branch ? ` <span class="badge badge-info">${esc(p.branch)}</span>` : ''}</td>
             <td class="small">${esc(p.remark || '—')}</td>
             <td>
               <div class="bio-hub-actions">
@@ -706,8 +706,8 @@
 
   function openDeviceModal(dev = null, prefill = {}) {
     const isEdit = Boolean(dev);
-    const branches = (window.state?.store?.policies?.branches || []).map((b) => b.name);
-    if (!branches.length) branches.push('Tamluk', 'Contai', 'Kolkata');
+    const branches = window.getActiveBranches ? window.getActiveBranches() : ((window.state?.store?.policies?.branches || []).map((b) => b.name).filter(Boolean));
+    if (!branches.length) branches.push('Head Office');
     const curBranch = dev?.branch || prefill.branch || branches[0];
     const html = `
       <form id="bh-dev-form" class="bio-form-grid">

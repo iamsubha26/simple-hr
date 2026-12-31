@@ -564,8 +564,8 @@ window.HRMS_V2 = (() => {
     if (ids.length === 0) return showToast('Select at least one employee checkbox first');
     const emap = window.getEmpMap();
     const selected = ids.map((id) => emap.get(id)).filter(Boolean);
-    const branches = Array.from(new Set((window.state.store.employees || []).map((e) => e.branch).filter(Boolean))).sort();
-    const depts = Array.from(new Set((window.state.store.employees || []).map((e) => e.department).filter(Boolean))).sort();
+    const branches = window.getActiveBranches ? window.getActiveBranches() : Array.from(new Set((window.state.store.employees || []).map((e) => e.branch).filter(Boolean))).sort();
+    const depts = window.getActiveDepartments ? window.getActiveDepartments() : Array.from(new Set((window.state.store.employees || []).map((e) => e.department).filter(Boolean))).sort();
 
     window.openDrawer(`Bulk Edit ${selected.length} Selected Employee(s)`, `
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
@@ -2361,8 +2361,8 @@ window.HRMS_V2 = (() => {
     const allEmps = window.state.store?.employees || [];
     const origPins = new Map(allEmps.map((e) => [e.id, String(e.biometric_pin || '').trim()]));
     const draftPins = new Map(origPins);
-    const branches = Array.from(new Set(allEmps.map((e) => e.branch).filter(Boolean))).sort();
-    const depts = Array.from(new Set(allEmps.map((e) => e.department).filter(Boolean))).sort();
+    const branches = window.getActiveBranches ? window.getActiveBranches() : Array.from(new Set(allEmps.map((e) => e.branch).filter(Boolean))).sort();
+    const depts = window.getActiveDepartments ? window.getActiveDepartments() : Array.from(new Set(allEmps.map((e) => e.department).filter(Boolean))).sort();
     const pm = {
       search: '',
       branch: 'ALL',
@@ -2375,6 +2375,7 @@ window.HRMS_V2 = (() => {
       lastFocusedEmpId: null
     };
     const natCmp = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
+    const normBranchKey = (b) => String(b || '').trim().toLowerCase();
 
     function analyzeDraft() {
       const pinOwners = new Map();
@@ -2389,7 +2390,7 @@ window.HRMS_V2 = (() => {
           continue;
         }
         if (val) {
-          const k = val.toUpperCase();
+          const k = `${normBranchKey(e.branch)}|${val.toUpperCase()}`;
           if (!pinOwners.has(k)) pinOwners.set(k, []);
           pinOwners.get(k).push(e);
         }
@@ -2399,7 +2400,7 @@ window.HRMS_V2 = (() => {
         if (list.length > 1) {
           for (const e of list) {
             const others = list.filter((o) => o.id !== e.id).map((o) => `${o.code} (${o.name})`).join(', ');
-            conflictMap.set(e.id, `Duplicate PIN with ${others}`);
+            conflictMap.set(e.id, `Duplicate PIN in ${e.branch || 'branch'} with ${others}`);
           }
         }
       }
@@ -2456,6 +2457,7 @@ window.HRMS_V2 = (() => {
 
     window.openDrawer('Employee Biometric PIN Mapper', `
       <div id="pinmap-shell" style="display:grid;gap:12px">
+        <div style="padding:8px 11px;background:var(--surface-2);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:8px;font-size:12px;color:var(--ink-2)"><strong>Strict Branch Sync Active:</strong> Each branch biometric terminal only matches employees in that same branch. PINs are unique per branch (e.g., Tamluk PIN 1 and Contai PIN 1 do not conflict).</div>
         <div id="pinmap-kpis" class="pinmap-kpi-strip"></div>
         <div id="pinmap-unmapped-live"></div>
         <div class="pinmap-filters">
@@ -2519,16 +2521,24 @@ window.HRMS_V2 = (() => {
     function renderLiveUnmappedBar() {
       const box = document.getElementById('pinmap-unmapped-live');
       if (!box) return;
+      const mappedByBranchPin = new Set();
+      for (const e of allEmps) {
+        const val = String(draftPins.get(e.id) || '').trim().toUpperCase();
+        if (val) mappedByBranchPin.add(`${normBranchKey(e.branch)}|${val}`);
+      }
       const live = (v2State.bioUnmappedPins || []).filter((u) => {
-        const key = String(u.pin || '').toUpperCase();
-        for (const val of draftPins.values()) { if (String(val || '').toUpperCase() === key) return false; }
+        const pinKey = String(u.pin || '').trim().toUpperCase();
+        if (!pinKey) return false;
+        const brKey = normBranchKey(u.branch);
+        if (brKey) return !mappedByBranchPin.has(`${brKey}|${pinKey}`);
+        for (const val of draftPins.values()) { if (String(val || '').trim().toUpperCase() === pinKey) return false; }
         return true;
       });
       if (live.length === 0) { box.innerHTML = ''; return; }
       box.innerHTML = `
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 10px;background:var(--warn-bg);border:1px solid rgba(146,64,14,0.28);border-radius:8px;font-size:12px">
           <strong style="color:var(--warn-ink)">Unmapped Machine PINs Detected:</strong>
-          ${live.slice(0, 12).map((u) => `<button type="button" class="saved-view-chip" data-pick-live-pin="${esc(u.pin)}" title="Click to assign to selected row or copy">PIN ${esc(u.pin)} (${u.count}x)</button>`).join('')}
+          ${live.slice(0, 12).map((u) => `<button type="button" class="saved-view-chip" data-pick-live-pin="${esc(u.pin)}" title="Click to assign to selected row or copy">${u.branch ? `${esc(u.branch)} · ` : ''}PIN ${esc(u.pin)} (${u.count}x)</button>`).join('')}
         </div>
       `;
       box.querySelectorAll('[data-pick-live-pin]').forEach((btn) => {
@@ -2731,19 +2741,25 @@ window.HRMS_V2 = (() => {
       const analysis = analyzeDraft();
       const visibleUnmapped = getVisibleRows(analysis).filter((e) => !String(draftPins.get(e.id) || '').trim());
       if (visibleUnmapped.length === 0) return showToast('All visible employees already have PINs');
-      const used = new Set(Array.from(draftPins.values()).map((v) => String(v || '').trim().toUpperCase()).filter(Boolean));
-      let seq = 101;
+      const usedByBranch = new Set();
+      for (const e of allEmps) {
+        const v = String(draftPins.get(e.id) || '').trim().toUpperCase();
+        if (v) usedByBranch.add(`${normBranchKey(e.branch)}|${v}`);
+      }
+      const seqByBranch = new Map();
       let filled = 0;
       for (const e of visibleUnmapped) {
+        const bk = normBranchKey(e.branch);
         const digits = String(e.code || '').replace(/\D+/g, '').replace(/^0+/, '');
-        let candidate = digits && !used.has(digits.toUpperCase()) ? digits : '';
+        let candidate = digits && !usedByBranch.has(`${bk}|${digits.toUpperCase()}`) ? digits : '';
         if (!candidate) {
-          while (used.has(String(seq))) seq += 1;
+          let seq = seqByBranch.get(bk) || 1;
+          while (usedByBranch.has(`${bk}|${seq}`)) seq += 1;
           candidate = String(seq);
-          seq += 1;
+          seqByBranch.set(bk, seq + 1);
         }
         draftPins.set(e.id, candidate);
-        used.add(candidate.toUpperCase());
+        usedByBranch.add(`${bk}|${candidate.toUpperCase()}`);
         filled += 1;
       }
       refreshTableAndChrome();
@@ -3194,6 +3210,10 @@ window.HRMS_V2 = (() => {
             </div>
             <div id="onb-extra-branches-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;font-size:12px;color:var(--muted)">You can also add or edit branches anytime under Company &amp; Branches.</div>
           </div>
+          <div class="field">
+            <label for="onb-departments">Departments (comma-separated)</label>
+            <input id="onb-departments" value="Sales, Service, Back Office" placeholder="e.g., Sales, Service, Back Office, Accounts, HR" />
+          </div>
           <div id="onb-error" class="auth-error" style="display:none"></div>
           <div style="display:flex;justify-content:flex-end;gap:10px">
             <button type="submit" class="btn btn-primary" id="onb-submit-btn" style="height:40px;padding:0 22px;font-weight:700">Create Company &amp; Launch Simple HR</button>
@@ -3271,6 +3291,9 @@ window.HRMS_V2 = (() => {
         { name: primaryBranch, code: primaryCode, city: cityVal, state: stateVal, is_hq: true, sales_time: '09:45', service_time: '10:00', extra_work_cap: 2 },
         ...extraBranches.filter((b) => b.toLowerCase() !== primaryBranch.toLowerCase()).map((b) => ({ name: b, state: stateVal, is_hq: false, sales_time: '09:45', service_time: '10:00', extra_work_cap: 2 }))
       ];
+      const deptNames = (document.getElementById('onb-departments')?.value || 'Sales, Service, Back Office')
+        .split(',').map((s) => s.trim()).filter(Boolean);
+      const departments = (deptNames.length ? deptNames : ['Sales', 'Service', 'Back Office']).map((name) => ({ name }));
       submitBtn.disabled = true;
       submitBtn.textContent = 'Creating Company…';
       try {
@@ -3288,7 +3311,8 @@ window.HRMS_V2 = (() => {
             gstin: document.getElementById('onb-gstin').value.trim(),
             pf_code: document.getElementById('onb-pf').value.trim(),
             esic_code: document.getElementById('onb-esic').value.trim(),
-            branches
+            branches,
+            departments
           })
         });
         if (!r.ok || !r.data.ok) {
@@ -3341,13 +3365,19 @@ window.HRMS_V2 = (() => {
     const selected = companies.find((c) => c.id === v2State.selectedOrgCompanyId) || active;
     const isSelectedActive = selected.id === active.id;
     const selectedBranches = selected.branches || [];
+    const selectedDepts = selected.departments || [];
     const activeBranches = active.branches || [];
+    const activeDepts = active.departments || [];
     const activeMonths = Object.keys(st.payroll_months || {}).length;
     const activeLogo = active.logo_data_url || DEFAULT_APP_ICON;
     const selectedLogo = selected.logo_data_url || DEFAULT_APP_ICON;
     const empCountByBranch = {};
+    const empCountByDept = {};
     if (isSelectedActive) {
-      emps.forEach((e) => { const b = e.branch || ''; empCountByBranch[b] = (empCountByBranch[b] || 0) + 1; });
+      emps.forEach((e) => {
+        const b = e.branch || ''; empCountByBranch[b] = (empCountByBranch[b] || 0) + 1;
+        const d = e.department || ''; empCountByDept[d] = (empCountByDept[d] || 0) + 1;
+      });
     }
     const tab = v2State.cmpTab || 'org';
 
@@ -3362,7 +3392,7 @@ window.HRMS_V2 = (() => {
                 <span class="badge badge-pass">Active Workspace</span>
               </div>
               <div style="font-size:12px;color:var(--muted);margin-top:3px">
-                ${emps.length} staff · ${activeBranches.length} branch${activeBranches.length === 1 ? '' : 'es'} · ${activeMonths} payroll month${activeMonths === 1 ? '' : 's'}${active.gstin ? ` · GSTIN ${esc(active.gstin)}` : ''}
+                ${emps.length} staff · ${activeBranches.length} branch${activeBranches.length === 1 ? '' : 'es'} · ${activeDepts.length} dept${activeDepts.length === 1 ? '' : 's'} · ${activeMonths} payroll month${activeMonths === 1 ? '' : 's'}${active.gstin ? ` · GSTIN ${esc(active.gstin)}` : ''}
               </div>
             </div>
           </div>
@@ -3431,7 +3461,7 @@ window.HRMS_V2 = (() => {
                         : '<span class="badge badge-info">Inactive Workspace</span>'}
                     </div>
                     <div style="font-size:12px;color:var(--muted);margin-top:2px">
-                      ${esc([selected.city, selected.state].filter(Boolean).join(', ') || 'India')} · ${selectedBranches.length} Branch${selectedBranches.length === 1 ? '' : 'es'}
+                      ${esc([selected.city, selected.state].filter(Boolean).join(', ') || 'India')} · ${selectedBranches.length} Branch${selectedBranches.length === 1 ? '' : 'es'} · ${selectedDepts.length} Department${selectedDepts.length === 1 ? '' : 's'}
                     </div>
                   </div>
                 </div>
@@ -3476,6 +3506,43 @@ window.HRMS_V2 = (() => {
                     `).join('')}
                   </tbody>
                 </table>
+              </div>
+
+              <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border)">
+                <div class="toolbar" style="margin-bottom:10px">
+                  <div>
+                    <h4 style="margin:0;font-size:14.5px">Departments (${selectedDepts.length})</h4>
+                    <p class="sub" style="margin:2px 0 0;font-size:11.5px">Linked automatically across Employees, Attendance, Payroll, Increments, Biometric PIN Mapper &amp; Reports.</p>
+                  </div>
+                  <button class="btn btn-primary btn-sm" id="btn-dept-add-selected">+ Add Department</button>
+                </div>
+                <div class="table-wrap">
+                  <table class="responsive-table">
+                    <thead>
+                      <tr>
+                        <th>Department</th>
+                        <th>Code</th>
+                        <th class="num">Staff</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${selectedDepts.map((d) => `
+                        <tr>
+                          <td data-label="Department"><strong>${esc(d.name)}</strong></td>
+                          <td data-label="Code" class="mono">${esc(d.code || '—')}</td>
+                          <td data-label="Staff" class="num">${isSelectedActive ? `<strong>${empCountByDept[d.name] || 0}</strong>` : '<span class="muted">—</span>'}</td>
+                          <td data-label="Actions">
+                            <div style="display:flex;gap:6px">
+                              <button class="btn btn-sm" data-dept-edit="${esc(d.id)}">Edit</button>
+                              ${selectedDepts.length > 1 ? `<button class="btn btn-sm" data-dept-del="${esc(d.id)}" data-dept-name="${esc(d.name)}" style="color:var(--risk-ink)">Delete</button>` : ''}
+                            </div>
+                          </td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>
@@ -3588,6 +3655,7 @@ window.HRMS_V2 = (() => {
           <div class="field"><label>PF Code</label><input id="dcmp-pf" /></div>
         </div>
         <div class="field"><label>Address</label><input id="dcmp-address" placeholder="Registered Office Address" /></div>
+        <div class="field"><label>Departments (comma-separated)</label><input id="dcmp-depts" value="Sales, Service, Back Office" placeholder="Sales, Service, Back Office, Accounts" /></div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">
           <button type="button" class="btn btn-sm" data-close-drawer="1">Cancel</button>
           <button type="submit" class="btn btn-primary btn-sm">Create Company</button>
@@ -3612,6 +3680,9 @@ window.HRMS_V2 = (() => {
     };
     document.getElementById('drawer-create-cmp-form').onsubmit = async (e) => {
       e.preventDefault();
+      const deptNames = (document.getElementById('dcmp-depts')?.value || 'Sales, Service, Back Office')
+        .split(',').map((s) => s.trim()).filter(Boolean);
+      const departments = (deptNames.length ? deptNames : ['Sales', 'Service', 'Back Office']).map((name) => ({ name }));
       const r = await apiFetch('/api/companies', {
         method: 'POST',
         body: JSON.stringify({
@@ -3626,7 +3697,8 @@ window.HRMS_V2 = (() => {
           gstin: document.getElementById('dcmp-gstin').value.trim(),
           pf_code: document.getElementById('dcmp-pf').value.trim(),
           address: document.getElementById('dcmp-address').value.trim(),
-          logo_data_url: newLogo
+          logo_data_url: newLogo,
+          departments
         })
       });
       if (!r.ok || !r.data.ok) { showToast(r.data.error || 'Failed to create company'); return; }
@@ -3691,6 +3763,40 @@ window.HRMS_V2 = (() => {
     };
   }
 
+  function openDepartmentDrawer(company, existingDept = null) {
+    const isEdit = Boolean(existingDept);
+    const d = existingDept || { name: '', code: '' };
+    const body = `
+      <form id="drawer-dept-form" style="display:grid;gap:12px;margin-top:12px">
+        <div class="company-form-grid-2">
+          <div class="field"><label>Department Name *</label><input id="ddept-name" required value="${esc(d.name || '')}" placeholder="e.g., Accounts / Operations / HR" /></div>
+          <div class="field"><label>Department Code</label><input id="ddept-code" value="${esc(d.code || '')}" placeholder="e.g., ACC" /></div>
+        </div>
+        <p class="sub" style="margin:0;font-size:12px">Renaming a department automatically updates all linked employees in the active company.</p>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">
+          <button type="button" class="btn btn-sm" data-close-drawer="1">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm">${isEdit ? 'Save Department' : 'Add Department'}</button>
+        </div>
+      </form>
+    `;
+    window.openDrawer(isEdit ? `Edit Department — ${d.name}` : `Add Department to ${company.name}`, body, false);
+    document.getElementById('drawer-dept-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const payload = {
+        name: document.getElementById('ddept-name').value.trim(),
+        code: document.getElementById('ddept-code').value.trim()
+      };
+      const url = isEdit
+        ? `/api/companies/${encodeURIComponent(company.id)}/departments/${encodeURIComponent(d.id)}`
+        : `/api/companies/${encodeURIComponent(company.id)}/departments`;
+      const r = await apiFetch(url, { method: isEdit ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+      if (!r.ok || !r.data.ok) { showToast(r.data.error || 'Department save failed'); return; }
+      window.closeDrawer();
+      showToast(isEdit ? `Updated department ${r.data.department.name}` : `Added department ${r.data.department.name}`);
+      await window.HRMS_LOAD_STORE();
+    };
+  }
+
   function bindCompanyEvents() {
     const st = window.state?.store || {};
     const companies = st.companies || [];
@@ -3726,6 +3832,9 @@ window.HRMS_V2 = (() => {
 
     const addBrSel = document.getElementById('btn-br-add-selected');
     if (addBrSel && selected) addBrSel.onclick = () => openBranchDrawer(selected, null);
+
+    const addDeptSel = document.getElementById('btn-dept-add-selected');
+    if (addDeptSel && selected) addDeptSel.onclick = () => openDepartmentDrawer(selected, null);
 
     const logoFile = document.getElementById('cmp-logo-file');
     if (logoFile && active) {
@@ -3803,6 +3912,25 @@ window.HRMS_V2 = (() => {
         const r = await apiFetch(`/api/companies/${encodeURIComponent(selected.id)}/branches/${encodeURIComponent(btn.dataset.brDel)}`, { method: 'DELETE' });
         if (!r.ok || !r.data.ok) { showToast(r.data.error || 'Could not delete branch'); return; }
         showToast(`Deleted branch ${btn.dataset.brName}`);
+        await window.HRMS_LOAD_STORE();
+      };
+    });
+
+    document.querySelectorAll('[data-dept-edit]').forEach((btn) => {
+      btn.onclick = () => {
+        if (!selected) return;
+        const dept = (selected.departments || []).find((x) => x.id === btn.dataset.deptEdit);
+        if (dept) openDepartmentDrawer(selected, dept);
+      };
+    });
+
+    document.querySelectorAll('[data-dept-del]').forEach((btn) => {
+      btn.onclick = async () => {
+        if (!selected) return;
+        if (!(await window.uiConfirm(`Delete department "${btn.dataset.deptName}" from ${selected.name}?`, { title: 'Delete Department', confirmText: 'Delete Department', danger: true }))) return;
+        const r = await apiFetch(`/api/companies/${encodeURIComponent(selected.id)}/departments/${encodeURIComponent(btn.dataset.deptDel)}`, { method: 'DELETE' });
+        if (!r.ok || !r.data.ok) { showToast(r.data.error || 'Could not delete department'); return; }
+        showToast(`Deleted department ${btn.dataset.deptName}`);
         await window.HRMS_LOAD_STORE();
       };
     });

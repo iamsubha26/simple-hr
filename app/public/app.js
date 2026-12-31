@@ -208,6 +208,13 @@ function getActiveBranches() {
   return list.length ? list : ['Head Office'];
 }
 
+function getActiveDepartments() {
+  const fromPol = (state.store?.policies?.departments || []).map((d) => (typeof d === 'string' ? d : d?.name)).filter(Boolean);
+  const fromEmp = (state.store?.employees || []).map((e) => e.department).filter(Boolean);
+  const list = [...new Set([...fromPol, ...fromEmp])];
+  return list.length ? list : ['Sales', 'Service', 'Back Office'];
+}
+
 function getSalaryMode(rec, emp) {
   return getSharedMath().getSalaryMode(rec, emp, state.store?.policies);
 }
@@ -934,7 +941,7 @@ function renderPayroll() {
               <label for="pay-dept">Department</label>
               <select id="pay-dept">
                 <option value="ALL">All Depts</option>
-                ${['Sales', 'Service', 'Back Office'].map((d) => `<option value="${d}" ${state.deptFilter === d ? 'selected' : ''}>${d}</option>`).join('')}
+                ${getActiveDepartments().map((d) => `<option value="${esc(d)}" ${state.deptFilter === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}
               </select>
             </div>
             <div class="filter-item">
@@ -1389,8 +1396,8 @@ function renderEmployees() {
     left: all.filter((x) => x.e.status === 'left').length
   };
 
-  const branches = [...new Set([...(state.store.policies.branches || []).map((b) => b.name), ...all.map((x) => x.e.branch).filter(Boolean)])];
-  const depts = [...new Set(['Sales', 'Service', 'Back Office', ...all.map((x) => x.e.department).filter(Boolean)])];
+  const branches = getActiveBranches();
+  const depts = getActiveDepartments();
 
   const activeFilterCount = [
     f.status !== 'ALL',
@@ -1917,8 +1924,8 @@ function renderIncrements() {
   if (!fys.includes(s.fy)) s.fy = fys[fys.length - 1];
   const allEmps = state.store.employees || [];
   const activeEmps = allEmps.filter((e) => e.status === 'active');
-  const branches = [...new Set([...(state.store.policies.branches || []).map((b) => b.name), ...allEmps.map((e) => e.branch).filter(Boolean)])];
-  const depts = [...new Set(['Sales', 'Service', 'Back Office', ...allEmps.map((e) => e.department).filter(Boolean)])];
+  const branches = getActiveBranches();
+  const depts = getActiveDepartments();
 
   const fyIncs = state.store.increments.filter((r) => r.fy === s.fy);
   const fyIncMap = new Map(fyIncs.map((r) => [r.employee_id, r]));
@@ -2523,7 +2530,7 @@ function openBulkIncrementDrawer(fy) {
         <label for="bulk-dept">Target Department</label>
         <select id="bulk-dept" name="dept">
           <option value="ALL">All Departments</option>
-          ${['Sales', 'Service', 'Back Office'].map((d) => `<option value="${d}">${d}</option>`).join('')}
+          ${getActiveDepartments().map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
         </select>
       </div>
       <div class="field">
@@ -3044,7 +3051,7 @@ function renderAttendance() {
                 <label for="att-dept">Department</label>
                 <select id="att-dept">
                   <option value="ALL">All Depts</option>
-                  ${['Sales', 'Service', 'Back Office'].map((d) => `<option value="${d}" ${s.dept === d ? 'selected' : ''}>${d}</option>`).join('')}
+                  ${getActiveDepartments().map((d) => `<option value="${esc(d)}" ${s.dept === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}
                 </select>
               </div>
               <div class="filter-item">
@@ -4003,7 +4010,7 @@ function openEmployeeDrawer(empId = null) {
   const e = isNew ? {
     id: `emp-${String(state.store.employees.length + 1).padStart(3, '0')}`,
     code: `NEW-${state.store.employees.length + 1}`,
-    name: '', branch: getActiveBranches()[0] || 'Head Office', department: 'Sales', doj: new Date().toISOString().slice(0, 10),
+    name: '', branch: getActiveBranches()[0] || 'Head Office', department: getActiveDepartments()[0] || 'Sales', doj: new Date().toISOString().slice(0, 10),
     dol: '',
     status: 'active', salary_mode: defMode, base_gross: 20000, balance_cl: 12,
     pf_enabled: false, esi_enabled: false, ptax_enabled: true,
@@ -4021,7 +4028,7 @@ function openEmployeeDrawer(empId = null) {
         <select name="branch">${getActiveBranches().map((b) => `<option value="${esc(b)}" ${e.branch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>
       </div>
       <div class="field"><label>Department</label>
-        <select name="department">${['Sales', 'Service', 'Back Office'].map((d) => `<option ${e.department === d ? 'selected' : ''}>${d}</option>`).join('')}</select>
+        <select name="department">${getActiveDepartments().map((d) => `<option value="${esc(d)}" ${e.department === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>
       </div>
       <div class="field">
         <label for="emp-status-sel">Employment Status</label>
@@ -5123,6 +5130,8 @@ function bindEvents() {
 // Expose shared bridge for modules_extra.js (HRMS_V2)
 window.state = state;
 window.render = render;
+window.getActiveBranches = getActiveBranches;
+window.getActiveDepartments = getActiveDepartments;
 window.getEmpMap = getEmpMap;
 window.getEmployeeComp = getEmployeeComp;
 window.openDrawer = openDrawer;

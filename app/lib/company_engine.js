@@ -1,13 +1,16 @@
 'use strict';
 
 // ============================================================================
-// Simple HR v2.8 — Multi-Company Workspace, Branch & Logo Management Engine
+// Simple HR v3.7 — Multi-Company Workspace, Branch, Department & Logo Engine
 // Zero external dependencies · 100% Portable inside single data/ folder
 // ============================================================================
 
 const crypto = require('node:crypto');
 
 const MAX_LOGO_DATA_URL_LEN = 750000; // ~550 KB binary image cap for fast ACID JSON saves
+
+const DEFAULT_DEPARTMENTS = ['Sales', 'Service', 'Back Office', 'Accounts', 'Admin', 'Operations', 'HR'];
+const CORE_DEFAULT_DEPARTMENTS = ['Sales', 'Service', 'Back Office'];
 
 const WORKSPACE_KEYS = [
   'employees',
@@ -86,6 +89,46 @@ function normalizeBranch(raw, fallbackIdx = 0) {
   };
 }
 
+function normalizeDepartment(raw, fallbackIdx = 0) {
+  const obj = typeof raw === 'string' ? { name: raw } : (raw || {});
+  const name = cleanStr(obj.name || obj.id || `Department ${fallbackIdx + 1}`, 80);
+  if (!name) throw new Error('Department name is required');
+  const id = cleanStr(obj.id || name, 80) || slugId('dept', name);
+  const code = cleanStr(obj.code || name.replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase() || `DPT${fallbackIdx + 1}`, 16);
+  return {
+    id,
+    name,
+    code,
+    head: cleanStr(obj.head || '', 80),
+    description: cleanStr(obj.description || '', 200),
+    active: obj.active !== undefined ? Boolean(obj.active) : true
+  };
+}
+
+function ensureCompanyDepartments(company, employees = []) {
+  if (!company) return [];
+  if (Array.isArray(company.departments) && company.departments.length > 0) {
+    company.departments = company.departments
+      .filter((d) => cleanStr(typeof d === 'string' ? d : d?.name, 80))
+      .map((d, i) => normalizeDepartment(d, i));
+    if (company.departments.length > 0) return company.departments;
+  }
+  const seen = new Set();
+  const seeded = [];
+  const addName = (nm) => {
+    const clean = cleanStr(nm, 80);
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    seeded.push(normalizeDepartment({ id: clean, name: clean }, seeded.length));
+  };
+  CORE_DEFAULT_DEPARTMENTS.forEach(addName);
+  (Array.isArray(employees) ? employees : []).forEach((e) => addName(e?.department));
+  company.departments = seeded;
+  return company.departments;
+}
+
 function buildActiveBranchesList(company) {
   const raw = Array.isArray(company?.branches) && company.branches.length > 0
     ? company.branches
@@ -107,11 +150,26 @@ function buildActiveBranchesList(company) {
   }));
 }
 
+function buildActiveDepartmentsList(company) {
+  const raw = Array.isArray(company?.departments) && company.departments.length > 0
+    ? company.departments
+    : CORE_DEFAULT_DEPARTMENTS.map((name, i) => normalizeDepartment({ id: name, name }, i));
+  return raw.filter((d) => d.active !== false).map((d) => ({
+    id: d.id,
+    name: d.name,
+    code: d.code,
+    head: d.head || '',
+    description: d.description || '',
+    active: d.active !== false
+  }));
+}
+
 function createEmptyWorkspace(company, templatePolicies = {}) {
   const basePol = templatePolicies && typeof templatePolicies === 'object'
     ? deepClone(templatePolicies)
     : { pf_basic_ratio: 0.5, shift_start: '10:00', grace_minutes: 15 };
   basePol.branches = buildActiveBranchesList(company);
+  basePol.departments = buildActiveDepartmentsList(company);
   return {
     employees: [],
     payroll_months: {},
@@ -165,17 +223,20 @@ function loadCompanyWorkspace(store, companyId) {
     }
   }
   if (!store.policies || typeof store.policies !== 'object') store.policies = {};
+  ensureCompanyDepartments(cmp, store.employees);
   store.policies.branches = buildActiveBranchesList(cmp);
+  store.policies.departments = buildActiveDepartmentsList(cmp);
 }
 
 function getCompanyStats(store, companyId) {
   const cmp = (store?.companies || []).find((c) => c.id === companyId);
-  if (!cmp) return { employees_count: 0, branches_count: 0, payroll_months_count: 0 };
+  if (!cmp) return { employees_count: 0, branches_count: 0, departments_count: 0, payroll_months_count: 0 };
   const isActive = store?.meta?.active_company_id === companyId;
   const src = isActive ? store : (store?.company_workspaces?.[companyId] || {});
   return {
     employees_count: Array.isArray(src.employees) ? src.employees.length : 0,
     branches_count: Array.isArray(cmp.branches) ? cmp.branches.filter((b) => b.active !== false).length : 0,
+    departments_count: Array.isArray(cmp.departments) ? cmp.departments.filter((d) => d.active !== false).length : 0,
     payroll_months_count: src.payroll_months && typeof src.payroll_months === 'object' ? Object.keys(src.payroll_months).length : 0
   };
 }
@@ -233,9 +294,11 @@ function ensureCompaniesModel(store) {
         currency: cleanStr(store.meta.currency || 'INR', 10) || 'INR',
         fy_start_month: Number(store.meta.fy_start_month || 4),
         branches: legacyBranches,
+        departments: [],
         created_at: store.meta.created_at || store.meta.generated_at || new Date().toISOString(),
         updated_at: new Date().toISOString()
       };
+      ensureCompanyDepartments(cmp, store.employees);
       store.companies.push(cmp);
       store.meta.active_company_id = cmp.id;
       if (store.meta.setup_completed === undefined) store.meta.setup_completed = true;
@@ -244,8 +307,16 @@ function ensureCompaniesModel(store) {
       store.meta.active_company_id = null;
       store.meta.setup_completed = false;
       if (!Array.isArray(store.policies.branches)) store.policies.branches = [];
+      if (!Array.isArray(store.policies.departments)) store.policies.departments = [];
       return store;
     }
+  }
+
+  // Ensure every existing company has departments initialized
+  for (const c of store.companies) {
+    const isAct = c.id === store.meta.active_company_id;
+    const empsForCmp = isAct ? store.employees : (store.company_workspaces?.[c.id]?.employees || []);
+    ensureCompanyDepartments(c, empsForCmp);
   }
 
   // Ensure active_company_id points to a valid company
@@ -274,6 +345,7 @@ function syncActiveCompanyToLegacy(store) {
   if (!Array.isArray(active.branches) || active.branches.length === 0) {
     active.branches = [normalizeBranch({ id: 'HQ', name: 'Head Office', code: 'HQ', is_hq: true }, 0)];
   }
+  ensureCompanyDepartments(active, store.employees);
   store.meta.active_company_id = active.id;
   store.meta.company_name = active.name;
   store.meta.company_legal_name = active.legal_name || active.name;
@@ -295,6 +367,7 @@ function syncActiveCompanyToLegacy(store) {
   store.meta.currency = active.currency || 'INR';
   if (!store.policies || typeof store.policies !== 'object') store.policies = {};
   store.policies.branches = buildActiveBranchesList(active);
+  store.policies.departments = buildActiveDepartmentsList(active);
 }
 
 function createCompany(store, payload = {}) {
@@ -337,6 +410,20 @@ function createCompany(store, payload = {}) {
     branches[0].is_hq = true;
   }
 
+  let departments = [];
+  if (Array.isArray(payload.departments) && payload.departments.length > 0) {
+    const seenDept = new Set();
+    for (const rawD of payload.departments) {
+      const nm = cleanStr(typeof rawD === 'string' ? rawD : rawD?.name, 80);
+      if (!nm || seenDept.has(nm.toLowerCase())) continue;
+      seenDept.add(nm.toLowerCase());
+      departments.push(normalizeDepartment(typeof rawD === 'string' ? { id: nm, name: nm } : rawD, departments.length));
+    }
+  }
+  if (departments.length === 0) {
+    departments = CORE_DEFAULT_DEPARTMENTS.map((d, i) => normalizeDepartment({ id: d, name: d }, i));
+  }
+
   const now = new Date().toISOString();
   const company = {
     id: slugId('cmp', name),
@@ -360,6 +447,7 @@ function createCompany(store, payload = {}) {
     currency: cleanStr(payload.currency || 'INR', 10) || 'INR',
     fy_start_month: Number(payload.fy_start_month || 4),
     branches,
+    departments,
     created_at: now,
     updated_at: now
   };
@@ -453,7 +541,7 @@ function deleteCompany(store, companyId) {
   return removed;
 }
 
-function syncInactiveCompanyBranches(store, cmp) {
+function syncInactiveCompanyPolicies(store, cmp) {
   if (!store.company_workspaces || typeof store.company_workspaces !== 'object') {
     store.company_workspaces = {};
   }
@@ -463,7 +551,42 @@ function syncInactiveCompanyBranches(store, cmp) {
   const ws = store.company_workspaces[cmp.id];
   if (!ws.policies || typeof ws.policies !== 'object') ws.policies = {};
   ws.policies.branches = buildActiveBranchesList(cmp);
+  ws.policies.departments = buildActiveDepartmentsList(cmp);
   return ws;
+}
+
+function cascadeBranchRename(targetWorkspace, oldName, newName) {
+  if (!targetWorkspace || oldName === newName) return;
+  if (Array.isArray(targetWorkspace.employees)) {
+    targetWorkspace.employees.forEach((e) => { if (e.branch === oldName) e.branch = newName; });
+  }
+  if (Array.isArray(targetWorkspace.biometric_devices)) {
+    targetWorkspace.biometric_devices.forEach((d) => { if (d.branch === oldName) d.branch = newName; });
+  }
+  if (Array.isArray(targetWorkspace.biometric_live_punches)) {
+    targetWorkspace.biometric_live_punches.forEach((p) => { if (p.branch === oldName) p.branch = newName; });
+  }
+  if (targetWorkspace.payroll_months && typeof targetWorkspace.payroll_months === 'object') {
+    for (const mobj of Object.values(targetWorkspace.payroll_months)) {
+      if (Array.isArray(mobj?.records)) {
+        mobj.records.forEach((r) => { if (r.branch === oldName) r.branch = newName; });
+      }
+    }
+  }
+}
+
+function cascadeDepartmentRename(targetWorkspace, oldName, newName) {
+  if (!targetWorkspace || oldName === newName) return;
+  if (Array.isArray(targetWorkspace.employees)) {
+    targetWorkspace.employees.forEach((e) => { if (e.department === oldName) e.department = newName; });
+  }
+  if (targetWorkspace.payroll_months && typeof targetWorkspace.payroll_months === 'object') {
+    for (const mobj of Object.values(targetWorkspace.payroll_months)) {
+      if (Array.isArray(mobj?.records)) {
+        mobj.records.forEach((r) => { if (r.department === oldName) r.department = newName; });
+      }
+    }
+  }
 }
 
 function addBranch(store, companyId, payload = {}) {
@@ -497,7 +620,7 @@ function addBranch(store, companyId, payload = {}) {
     syncActiveCompanyToLegacy(store);
     saveActiveWorkspace(store);
   } else {
-    syncInactiveCompanyBranches(store, cmp);
+    syncInactiveCompanyPolicies(store, cmp);
   }
   return branch;
 }
@@ -534,20 +657,12 @@ function updateBranch(store, companyId, branchId, payload = {}) {
 
   const isActive = store.meta.active_company_id === cmp.id;
   if (isActive) {
-    if (newName !== oldName && Array.isArray(store.employees)) {
-      store.employees.forEach((e) => {
-        if (e.branch === oldName) e.branch = newName;
-      });
-    }
+    cascadeBranchRename(store, oldName, newName);
     syncActiveCompanyToLegacy(store);
     saveActiveWorkspace(store);
   } else {
-    const ws = syncInactiveCompanyBranches(store, cmp);
-    if (newName !== oldName && Array.isArray(ws.employees)) {
-      ws.employees.forEach((e) => {
-        if (e.branch === oldName) e.branch = newName;
-      });
-    }
+    const ws = syncInactiveCompanyPolicies(store, cmp);
+    cascadeBranchRename(ws, oldName, newName);
   }
 
   cmp.updated_at = new Date().toISOString();
@@ -581,12 +696,118 @@ function deleteBranch(store, companyId, branchId) {
     syncActiveCompanyToLegacy(store);
     saveActiveWorkspace(store);
   } else {
-    syncInactiveCompanyBranches(store, cmp);
+    syncInactiveCompanyPolicies(store, cmp);
+  }
+  return target;
+}
+
+function addDepartment(store, companyId, payload = {}) {
+  ensureCompaniesModel(store);
+  const cmp = store.companies.find((c) => c.id === companyId);
+  if (!cmp) throw new Error('Company not found');
+  ensureCompanyDepartments(cmp, store.meta.active_company_id === cmp.id ? store.employees : (store.company_workspaces?.[cmp.id]?.employees || []));
+
+  const name = cleanStr(payload.name, 80);
+  if (!name) throw new Error('Department name is required');
+  if (cmp.departments.some((d) => d.name.toLowerCase() === name.toLowerCase())) {
+    throw new Error(`Department "${name}" already exists in ${cmp.name}`);
+  }
+
+  const dept = normalizeDepartment({
+    ...payload,
+    id: cleanStr(payload.id || name, 80),
+    name
+  }, cmp.departments.length);
+
+  cmp.departments.push(dept);
+  cmp.updated_at = new Date().toISOString();
+  if (store.meta.active_company_id === cmp.id) {
+    syncActiveCompanyToLegacy(store);
+    saveActiveWorkspace(store);
+  } else {
+    syncInactiveCompanyPolicies(store, cmp);
+  }
+  return dept;
+}
+
+function updateDepartment(store, companyId, deptId, payload = {}) {
+  ensureCompaniesModel(store);
+  const cmp = store.companies.find((c) => c.id === companyId);
+  if (!cmp) throw new Error('Company not found');
+  ensureCompanyDepartments(cmp, store.meta.active_company_id === cmp.id ? store.employees : (store.company_workspaces?.[cmp.id]?.employees || []));
+
+  const idx = (cmp.departments || []).findIndex((d) => d.id === deptId || d.name === deptId);
+  if (idx === -1) throw new Error('Department not found');
+
+  const existing = cmp.departments[idx];
+  const oldName = existing.name;
+  const newName = payload.name !== undefined ? cleanStr(payload.name, 80) : oldName;
+  if (!newName) throw new Error('Department name cannot be empty');
+  if (
+    newName.toLowerCase() !== oldName.toLowerCase() &&
+    cmp.departments.some((d, i) => i !== idx && d.name.toLowerCase() === newName.toLowerCase())
+  ) {
+    throw new Error(`Another department named "${newName}" already exists`);
+  }
+
+  const updated = normalizeDepartment({
+    ...existing,
+    ...payload,
+    id: existing.id,
+    name: newName
+  }, idx);
+
+  cmp.departments[idx] = updated;
+
+  const isActive = store.meta.active_company_id === cmp.id;
+  if (isActive) {
+    cascadeDepartmentRename(store, oldName, newName);
+    syncActiveCompanyToLegacy(store);
+    saveActiveWorkspace(store);
+  } else {
+    const ws = syncInactiveCompanyPolicies(store, cmp);
+    cascadeDepartmentRename(ws, oldName, newName);
+  }
+
+  cmp.updated_at = new Date().toISOString();
+  return updated;
+}
+
+function deleteDepartment(store, companyId, deptId) {
+  ensureCompaniesModel(store);
+  const cmp = store.companies.find((c) => c.id === companyId);
+  if (!cmp) throw new Error('Company not found');
+  ensureCompanyDepartments(cmp, store.meta.active_company_id === cmp.id ? store.employees : (store.company_workspaces?.[cmp.id]?.employees || []));
+
+  if ((cmp.departments || []).length <= 1) {
+    throw new Error('Cannot delete the only department. A company must have at least one department.');
+  }
+  const idx = cmp.departments.findIndex((d) => d.id === deptId || d.name === deptId);
+  if (idx === -1) throw new Error('Department not found');
+
+  const target = cmp.departments[idx];
+  const isActive = store.meta.active_company_id === cmp.id;
+  const targetEmps = isActive
+    ? (store.employees || [])
+    : (store.company_workspaces?.[cmp.id]?.employees || []);
+  const empCount = targetEmps.filter((e) => e.department === target.name).length;
+  if (empCount > 0) {
+    throw new Error(`Cannot delete "${target.name}" because ${empCount} employee(s) are assigned to it. Reassign them first.`);
+  }
+
+  cmp.departments.splice(idx, 1);
+  cmp.updated_at = new Date().toISOString();
+  if (isActive) {
+    syncActiveCompanyToLegacy(store);
+    saveActiveWorkspace(store);
+  } else {
+    syncInactiveCompanyPolicies(store, cmp);
   }
   return target;
 }
 
 module.exports = {
+  DEFAULT_DEPARTMENTS,
   WORKSPACE_KEYS,
   ensureCompaniesModel,
   getActiveCompany,
@@ -602,5 +823,8 @@ module.exports = {
   deleteCompany,
   addBranch,
   updateBranch,
-  deleteBranch
+  deleteBranch,
+  addDepartment,
+  updateDepartment,
+  deleteDepartment
 };

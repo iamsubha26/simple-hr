@@ -66,7 +66,8 @@ const { detectLocalAiProviders, fixEmployeeRowsWithLocalAi } = require('./lib/lo
 const { runSentinelScan, recordSentinelFeedback, loadBrain, summarizeBrain, answerDatabaseQuestion } = require('./lib/ai_sentinel_engine');
 const {
   ensureCompaniesModel, getActiveCompany, getAllCompanyStats, createCompany, updateCompany,
-  activateCompany, deleteCompany, addBranch, updateBranch, deleteBranch
+  activateCompany, deleteCompany, addBranch, updateBranch, deleteBranch,
+  addDepartment, updateDepartment, deleteDepartment
 } = require('./lib/company_engine');
 
 const {
@@ -417,6 +418,57 @@ const server = http.createServer(async (req, res) => {
           bypassLockCheck: true,
           auditAction: 'branch_deleted',
           auditReason: `Deleted branch ${removed.name} from company ${cid}`
+        });
+        return sendJson(res, 200, { ok: true, removed, companies: store.companies, active_company: getActiveCompany(store), company_stats: getAllCompanyStats(store) });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/companies/') && pathname.endsWith('/departments')) {
+      const sess = requireAuth(req, res, 'edit_employees');
+      if (!sess) return;
+      if (!verifyCsrf(req, sess)) return sendJson(res, 403, { ok: false, error: 'Invalid CSRF token' });
+      const cid = decodeURIComponent(pathname.slice('/api/companies/'.length, -'/departments'.length));
+      const body = await readBody(req);
+      const store = ensureCompaniesModel(readRawStore());
+      try {
+        const department = addDepartment(store, cid, body);
+        saveStoreACID(store, sess.user.username, sess.user.role, {
+          bypassLockCheck: true,
+          auditAction: 'department_added',
+          auditReason: `Added department ${department.name} to company ${cid}`
+        });
+        return sendJson(res, 200, { ok: true, department, companies: store.companies, active_company: getActiveCompany(store), company_stats: getAllCompanyStats(store) });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if ((req.method === 'PUT' || req.method === 'DELETE') && /^\/api\/companies\/[^/]+\/departments\/[^/]+$/.test(pathname)) {
+      const sess = requireAuth(req, res, 'edit_employees');
+      if (!sess) return;
+      if (!verifyCsrf(req, sess)) return sendJson(res, 403, { ok: false, error: 'Invalid CSRF token' });
+      const parts = pathname.split('/');
+      const cid = decodeURIComponent(parts[3]);
+      const did = decodeURIComponent(parts[5]);
+      const store = ensureCompaniesModel(readRawStore());
+      try {
+        if (req.method === 'PUT') {
+          const body = await readBody(req);
+          const department = updateDepartment(store, cid, did, body);
+          saveStoreACID(store, sess.user.username, sess.user.role, {
+            bypassLockCheck: true,
+            auditAction: 'department_updated',
+            auditReason: `Updated department ${department.name} in company ${cid}`
+          });
+          return sendJson(res, 200, { ok: true, department, companies: store.companies, active_company: getActiveCompany(store), company_stats: getAllCompanyStats(store) });
+        }
+        const removed = deleteDepartment(store, cid, did);
+        saveStoreACID(store, sess.user.username, sess.user.role, {
+          bypassLockCheck: true,
+          auditAction: 'department_deleted',
+          auditReason: `Deleted department ${removed.name} from company ${cid}`
         });
         return sendJson(res, 200, { ok: true, removed, companies: store.companies, active_company: getActiveCompany(store), company_stats: getAllCompanyStats(store) });
       } catch (err) {
