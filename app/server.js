@@ -2248,26 +2248,71 @@ function startOptionalEbknLanListeners() {
   activeLanServers.push(wsServer);
 
   const tcpServer = net.createServer((socket) => {
-    let buf = '';
+    let rawBuf = Buffer.alloc(0);
     const remoteIp = String(socket.remoteAddress || '').replace(/^::ffff:/, '');
+    recordBioTraffic({ ip: remoteIp, port: tcpPort, protocol: 'ebkn_logclient', method: 'TCP', path: '/', request_code: 'connect', status: 'connected' });
     socket.on('data', (chunk) => {
-      buf += chunk.toString('utf8');
-      if (buf.includes('</')) {
-        const parsed = parseEbknXmlMessage(buf);
-        if (parsed && parsed.device_sn) {
-          const store = readRawStore();
+      rawBuf = Buffer.concat([rawBuf, chunk]);
+      const text = rawBuf.toString('utf8');
+      let parsed = null;
+      let mode = 'xml';
+
+      if (text.includes('</')) {
+        const xmlParsed = parseEbknXmlMessage(text);
+        if (xmlParsed && (xmlParsed.device_sn || (xmlParsed.punches && xmlParsed.punches.length > 0))) {
+          parsed = xmlParsed;
+          mode = 'xml';
+        }
+      }
+      if (!parsed && text.includes('{') && text.includes('}')) {
+        const jsonParsed = parseFkWebPayload(rawBuf, {});
+        if (jsonParsed && (jsonParsed.device_sn || (jsonParsed.punches && jsonParsed.punches.length > 0))) {
+          parsed = jsonParsed;
+          mode = 'json';
+        }
+      }
+      if (!parsed) {
+        const txtPunches = parseAdmsAttlogText(text);
+        if (txtPunches.length > 0) {
+          parsed = { protocol: 'ebkn_logclient', device_sn: '', cmd: 'ATTLOG', punches: txtPunches };
+          mode = 'text';
+        }
+      }
+
+      if (parsed) {
+        const store = readRawStore();
+        if (!parsed.device_sn && remoteIp) {
+          const matchedDev = (store.biometric_devices || []).find((d) => String(d.ip || '').trim() === remoteIp);
+          if (matchedDev) parsed.device_sn = matchedDev.serial_number || matchedDev.id;
+        }
+        if (parsed.device_sn) {
           const ev = handleEbknEvent(store, parsed, { remoteIp, protocolOverride: 'ebkn_logclient' });
           saveStoreACID(store, `ebkn-tcp:${parsed.device_sn}`, 'device', {
             bypassLockCheck: true,
             auditAction: ev.quarantined ? 'ebkn_tcp_quarantined' : 'ebkn_tcp_event',
-            auditReason: `EBKN LogClient ${parsed.cmd} from ${parsed.device_sn}`
+            auditReason: `EBKN LogClient ${parsed.cmd} from ${parsed.device_sn} (${remoteIp})`
           });
-          recordBioTraffic({ ip: remoteIp, port: tcpPort, protocol: 'ebkn_logclient', method: 'TCP', path: '/', request_code: parsed.cmd, device_sn: parsed.device_sn, bytes: Buffer.byteLength(buf), punches: ev.processed || 0, status: ev.quarantined ? 'quarantined' : 'ok' });
-          socket.write(buildEbknXmlAck(parsed.cmd, parsed.device_sn, true));
-          buf = '';
+          recordBioTraffic({ ip: remoteIp, port: tcpPort, protocol: 'ebkn_logclient', method: 'TCP', path: '/', request_code: parsed.cmd || mode, device_sn: parsed.device_sn, bytes: rawBuf.length, punches: ev.processed || 0, status: ev.quarantined ? 'quarantined' : 'ok' });
+          socket.write(mode === 'xml' ? buildEbknXmlAck(parsed.cmd, parsed.device_sn, true) : JSON.stringify(buildFkWebAck({ ok: true, transId: parsed.trans_id })));
+          rawBuf = Buffer.alloc(0);
+          return;
         }
       }
-      if (buf.length > 65536) buf = '';
+
+      // Log raw/binary TCP packets on 5005 for immediate live diagnostics
+      recordBioTraffic({
+        ip: remoteIp,
+        port: tcpPort,
+        protocol: 'ebkn_logclient',
+        method: 'TCP',
+        path: '/',
+        request_code: 'raw_frame',
+        bytes: rawBuf.length,
+        punches: 0,
+        status: 'raw_tcp',
+        preview: rawBuf.subarray(0, 48).toString('hex')
+      });
+      if (rawBuf.length > 65536) rawBuf = Buffer.alloc(0);
     });
     socket.on('error', (err) => console.warn('[HRMS Bio TCP] socket error:', err.message));
   });

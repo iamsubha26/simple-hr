@@ -301,9 +301,10 @@
           <span class="badge badge-pass">Zero-Padded PINs Auto-Matched</span>
         </div>
         <div class="small" style="line-height:1.65;">
-          On your Secureye / EBKN device keypad, open <strong>Menu → Comm → Cloud Server Setting</strong> (or <strong>WebServer / Server Setting</strong>) and enter:<br/>
-          • <strong>Option A — FkWeb HTTP (Recommended):</strong> Server IP <code>${esc(lanIp)}</code> · Server Port <code>${esc(net.ebkn_http_port || 8080)}</code> · Enable Cloud / Push = <strong>ON</strong><br/>
-          • <strong>Option B — WebSocket (M61/F500):</strong> Server URL <code>ws://${esc(lanIp)}:${esc(net.ebkn_ws_port || 8089)}</code> · Enable = <strong>ON</strong><br/>
+          On your Secureye S-FB4K / S-FB3K keypad, open <strong>Menu → Communication</strong> and enter:<br/>
+          • <strong>Option A — Host PC / LogClient TCP (S-FB4K / S-FB3K):</strong> Event Transfer Mode = <strong>TCP/IP</strong> · Host PC Addr = <code>${esc(lanIp)}</code> · Host PC Port = <code>${esc(net.ebkn_tcp_port || 5005)}</code><br/>
+          • <strong>Option B — FkWeb HTTP (Cloud Server Setting):</strong> Server IP <code>${esc(lanIp)}</code> · Server Port <code>${esc(net.ebkn_http_port || 8080)}</code> · Enable Push = <strong>ON</strong><br/>
+          • <strong>Option C — WebSocket (M61/F500):</strong> Server URL <code>ws://${esc(lanIp)}:${esc(net.ebkn_ws_port || 8089)}</code> · Enable = <strong>ON</strong><br/>
           • <strong>Employee PINs:</strong> Open <strong>Employee PIN Mapper</strong> above and enter each employee's Device User ID (e.g. <code>1</code> automatically matches <code>00000001</code>).
         </div>
       </div>
