@@ -18,6 +18,7 @@
     unmappedPins: [],
     liveBoard: null,
     recentPunches: [],
+    trafficLog: [],
     network: null,
     lanScanResults: [],
     punches: [],
@@ -119,6 +120,7 @@
         bhState.unmappedPins = devRes.data.unmapped_pins || [];
         bhState.liveBoard = devRes.data.live_board || null;
         bhState.recentPunches = devRes.data.recent_punches || [];
+        bhState.trafficLog = devRes.data.traffic_log || [];
         bhState.network = devRes.data.network || null;
       }
       if (punchRes?.ok) {
@@ -279,11 +281,24 @@
       <div class="bio-hub-receiver-banner">
         <div>
           <strong>LAN Biometric Receiver Active:</strong>
-          <code>${esc(lanIp)}:${esc(net.ebkn_http_port || 8080)}</code> (HTTP/ADMS) ·
+          <code>${esc(lanIp)}:${esc(net.ebkn_http_port || 8080)}</code> (FkWeb / HS102 / ADMS) ·
           <code>${esc(lanIp)}:${esc(net.ebkn_ws_port || 8089)}</code> (WebSocket) ·
           <code>${esc(lanIp)}:${esc(net.ebkn_tcp_port || 5005)}</code> (TCP LogClient)
         </div>
         <span class="badge ${net.bio_lan_enabled ? 'badge-pass' : 'badge-warn'}">${net.bio_lan_enabled ? 'RECEIVER LISTENING' : 'RECEIVER OFF'}</span>
+      </div>
+
+      <div class="card bio-hub-card" style="border-left:4px solid var(--primary);">
+        <div class="card-head">
+          <h3>Secureye / EBKN Terminal Setup Guide (This Computer: <code>${esc(lanIp)}</code>)</h3>
+          <span class="badge badge-pass">Zero-Padded PINs Auto-Matched</span>
+        </div>
+        <div class="small" style="line-height:1.65;">
+          On your Secureye / EBKN device keypad, open <strong>Menu → Comm → Cloud Server Setting</strong> (or <strong>WebServer / Server Setting</strong>) and enter:<br/>
+          • <strong>Option A — FkWeb HTTP (Recommended):</strong> Server IP <code>${esc(lanIp)}</code> · Server Port <code>${esc(net.ebkn_http_port || 8080)}</code> · Enable Cloud / Push = <strong>ON</strong><br/>
+          • <strong>Option B — WebSocket (M61/F500):</strong> Server URL <code>ws://${esc(lanIp)}:${esc(net.ebkn_ws_port || 8089)}</code> · Enable = <strong>ON</strong><br/>
+          • <strong>Employee PINs:</strong> Open <strong>Employee PIN Mapper</strong> above and enter each employee's Device User ID (e.g. <code>1</code> automatically matches <code>00000001</code>).
+        </div>
       </div>
 
       ${pendingBlock}
@@ -307,6 +322,34 @@
               </tr>
             </thead>
             <tbody>${devRows}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card bio-hub-card">
+        <div class="card-head">
+          <h3>Live Receiver Traffic Inspector (${(bhState.trafficLog || []).length} Recent Packets)</h3>
+          <span class="small muted">Shows every raw packet arriving from biometric devices on ports 8080 / 8089 / 5005</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Time</th><th>Source IP</th><th>Port</th><th>Protocol</th><th>Command</th><th>Serial</th><th>Bytes</th><th>Punches</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+              ${(bhState.trafficLog && bhState.trafficLog.length) ? bhState.trafficLog.slice(0, 12).map((t) => `
+                <tr>
+                  <td class="small"><code>${esc((t.time || '').replace('T', ' ').slice(11, 19))}</code></td>
+                  <td><code>${esc(t.ip || '—')}</code></td>
+                  <td><code>${esc(t.port || '')}</code></td>
+                  <td class="small">${esc(t.protocol || '')}</td>
+                  <td><code>${esc(t.request_code || t.path || '/')}</code></td>
+                  <td><code>${esc(t.device_sn || '—')}</code></td>
+                  <td class="small">${esc(t.bytes || 0)}</td>
+                  <td><strong>${esc(t.punches || 0)}</strong></td>
+                  <td><span class="badge ${t.status === 'ok' || t.status === 'cmd_sent' || t.status === 'connected' ? 'badge-pass' : 'badge-warn'}">${esc((t.status || 'ok').toUpperCase())}</span></td>
+                </tr>`).join('') : '<tr><td colspan="9" class="muted" style="text-align:center;padding:16px;">Waiting for incoming packets from your biometric terminal. If this stays empty after you punch, verify the terminal&apos;s Cloud Server IP is set to <code>' + esc(lanIp) + '</code> on port <code>' + esc(net.ebkn_http_port || 8080) + '</code>.</td></tr>'}
+            </tbody>
           </table>
         </div>
       </div>

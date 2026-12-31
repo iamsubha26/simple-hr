@@ -56,20 +56,29 @@ function buildEmployeeMatcher(employees = []) {
   const byBioPin = new Map();
   const byName = new Map();
   const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const normPin = (s) => {
+    const k = norm(s);
+    return /^\d+$/.test(k) ? String(Number(k)) : k;
+  };
 
   for (const e of employees) {
     if (e.code) byCode.set(norm(e.code), e);
-    if (e.biometric_pin) byBioPin.set(norm(e.biometric_pin), e);
+    if (e.biometric_pin) {
+      byBioPin.set(norm(e.biometric_pin), e);
+      byBioPin.set(normPin(e.biometric_pin), e);
+    }
     if (e.id) byCode.set(norm(e.id), e);
     if (e.name) byName.set(norm(e.name), e);
   }
 
   return function matchEmployee(codeRaw, nameRaw) {
     const cKey = norm(codeRaw);
+    const cPinKey = normPin(codeRaw);
     const nKey = norm(nameRaw);
     if (cKey && byBioPin.has(cKey)) return { emp: byBioPin.get(cKey), matched_by: 'biometric_pin' };
+    if (cPinKey && byBioPin.has(cPinKey)) return { emp: byBioPin.get(cPinKey), matched_by: 'biometric_pin' };
     if (cKey && byCode.has(cKey)) return { emp: byCode.get(cKey), matched_by: 'code' };
-    // Try stripping leading zeros or prefix (e.g. "001" -> "CNT-001" or "101")
+    // Try stripping leading zeros or prefix (e.g. "00000001" -> "CNT-001" or "101")
     if (cKey) {
       const digitsOnly = cKey.replace(/^0+/, '');
       for (const e of employees) {

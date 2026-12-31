@@ -336,4 +336,64 @@ test('biometric_hub: manual punch CRUD, daily cell remarks, AI audit, export & a
   assert.equal(lockedRes.status, 409);
 });
 
+// 13. Secureye / EBKN FkWeb Binary Hybrid JSON, Bitmask io_mode, Zero-Padded PIN & Wire Response Headers
+test('Secureye/EBKN FkWeb binary hybrid JSON, bitmask io_mode, zero-padded PIN & HTTP response headers', () => {
+  const ebkn = require('../app/lib/ebkn_protocol');
+  const bio = require('../app/lib/biometric_engine');
+
+  // 1. 4-byte LE length prefix + UTF-8 JSON + trailing binary JPEG bytes
+  const jsonObj = {
+    user_id: '00000001',
+    io_time: '20261230091522',
+    io_mode: 33554432, // Check-Out (2 << 24)
+    verify_mode: 1
+  };
+  const jsonBuf = Buffer.from(JSON.stringify(jsonObj), 'utf8');
+  const lenPrefix = Buffer.alloc(4);
+  lenPrefix.writeUInt32LE(jsonBuf.length, 0);
+  const fakeJpegTail = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+  const hybridBuf = Buffer.concat([lenPrefix, jsonBuf, fakeJpegTail]);
+
+  const parsed = ebkn.parseFkWebPayload(hybridBuf, {
+    request_code: 'realtime_glog',
+    dev_id: '102022030000365',
+    trans_id: '7788'
+  });
+  assert.equal(parsed.device_sn, '102022030000365');
+  assert.equal(parsed.punches.length, 1);
+  assert.equal(parsed.punches[0].pin, '1');
+  assert.equal(parsed.punches[0].in_out_mode, 1);
+  assert.equal(parsed.punches[0].timestamp, '2026-12-30 09:15:22');
+
+  // 2. Bitmask io_mode & zero-padded PIN helpers
+  assert.equal(ebkn.decodeFkIoMode(16777216), 0);
+  assert.equal(ebkn.decodeFkIoMode(33554432), 1);
+  assert.equal(ebkn.decodeFkIoMode(50331648), 2);
+  assert.equal(ebkn.normalizeBiometricPin('00000007'), '7');
+  assert.equal(ebkn.normalizeBiometricPin('CNT-001'), 'CNT-001');
+
+  // 3. Zero-padded PIN matches employee with biometric_pin: "1"
+  const matchEmp = bio.buildEmployeeMatcher([
+    { id: 'emp-1', code: 'CNT-001', name: 'Subha', biometric_pin: '1', status: 'active' }
+  ]);
+  assert.equal(matchEmp('00000001', '').emp?.id, 'emp-1');
+  assert.equal(matchEmp('001', '').emp?.id, 'emp-1');
+
+  // 4. Wire-exact FkWeb & FKDataHS102 HTTP responses
+  const fkResp = ebkn.buildFkWebHttpResponse({
+    ok: true,
+    transId: '7788',
+    pendingCmd: { id: '9901', type: 'GetAllGLog' }
+  });
+  assert.equal(fkResp.headers.response_code, 'OK');
+  assert.equal(fkResp.headers.cmd_code, 'GET_LOG_DATA');
+  assert.equal(fkResp.headers.Connection, 'close');
+  assert.ok(fkResp.body.length > 4);
+  assert.equal(fkResp.body.readUInt32LE(0), fkResp.body.length - 4);
+
+  const hsResp = ebkn.buildFkWebHttpResponse({ ok: true, isHs102: true, requestCode: 'realtime_glog' });
+  assert.equal(hsResp.headers['Content-Type'], 'text/plain');
+  assert.equal(hsResp.body.toString('utf8'), 'result=OK');
+});
+
 console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);

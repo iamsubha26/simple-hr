@@ -50,7 +50,8 @@ const {
 } = require('./lib/lan_discovery');
 
 const {
-  parseAdmsAttlogText, parseFkWebPayload, buildFkWebAck, parseEbknXmlMessage, buildEbknXmlAck,
+  parseAdmsAttlogText, parseFkWebPayload, buildFkWebAck, buildFkWebHttpResponse,
+  recordBioTraffic, getBioTrafficLog, parseEbknXmlMessage, buildEbknXmlAck,
   computeWsAcceptKey, encodeWsTextFrame, decodeWsFrame,
   registerWsDevice, unregisterWsDevice, getConnectedWsSerials,
   popDeviceCommand, pullPunchesFromDevice, handleEbknEvent
@@ -114,7 +115,7 @@ function sendJson(res, status, data, extraHeaders = {}) {
   res.end(JSON.stringify(data));
 }
 
-function readRawTextBody(req, maxBytes = 2 * 1024 * 1024) {
+function readRawBufferBody(req, maxBytes = 4 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
@@ -126,9 +127,13 @@ function readRawTextBody(req, maxBytes = 2 * 1024 * 1024) {
       }
       chunks.push(c);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
+}
+
+function readRawTextBody(req, maxBytes = 2 * 1024 * 1024) {
+  return readRawBufferBody(req, maxBytes).then((buf) => buf.toString('utf8'));
 }
 
 function readBody(req, maxBytes = 20 * 1024 * 1024) {
@@ -984,6 +989,12 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
+    if (req.method === 'GET' && pathname === '/api/biometric/traffic-log') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      return sendJson(res, 200, { ok: true, traffic_log: getBioTrafficLog() });
+    }
+
     if (req.method === 'GET' && pathname === '/api/biometric/devices') {
       const sess = requireAuth(req, res, 'view_all');
       if (!sess) return;
@@ -999,6 +1010,7 @@ const server = http.createServer(async (req, res) => {
         unmapped_pins: getUnmappedLivePins(store),
         live_board: liveBoard,
         recent_punches: recentPunches,
+        traffic_log: getBioTrafficLog(),
         network: {
           ...getLocalNetworkInfo(),
           http_port: PORT,
@@ -1198,26 +1210,39 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ...resMap, unmapped_pins: getUnmappedLivePins(store) });
     }
 
-    // 10c-2. Secureye / EBKN M61 FkWeb HTTP JSON/XML/Text Push Endpoint (/ebkn)
-    if (req.method === 'POST' && (pathname === '/ebkn' || pathname === '/ebkn/')) {
-      const rawText = await readRawTextBody(req);
-      let body = rawText;
-      if (rawText.trim().startsWith('{') || rawText.trim().startsWith('[')) {
-        try { body = JSON.parse(rawText); } catch (err) { console.warn('[EBKN] fallback to text parser:', err.message); }
+    // 10c-2. Secureye / EBKN M61 FkWeb & FKDataHS102 HTTP Binary/JSON/XML/Text Push Endpoint (/ebkn, /hdata.aspx)
+    if (req.method === 'POST' && (pathname === '/ebkn' || pathname === '/ebkn/' || pathname === '/hdata.aspx')) {
+      const rawBuf = await readRawBufferBody(req);
+      const parsed = parseFkWebPayload(rawBuf, req.headers);
+      if (!parsed.device_sn) {
+        recordBioTraffic({ ip: clientIp, port: PORT, protocol: parsed.protocol, method: req.method, path: pathname, request_code: parsed.cmd, bytes: rawBuf.length, status: 'missing_sn' });
+        return sendJson(res, 400, { ok: false, error: 'Missing DeviceSN in EBKN FkWeb payload' });
       }
-      const parsed = parseFkWebPayload(body, req.headers);
-      if (!parsed.device_sn) return sendJson(res, 400, { ok: false, error: 'Missing DeviceSN in EBKN FkWeb payload' });
       const store = readRawStore();
-      const ev = handleEbknEvent(store, parsed, { remoteIp: clientIp, protocolOverride: 'ebkn_fkweb' });
+      const ev = handleEbknEvent(store, parsed, { remoteIp: clientIp, protocolOverride: parsed.protocol });
       if (!ev.ok) return sendJson(res, 400, ev);
       saveStoreACID(store, `ebkn:${parsed.device_sn}`, 'device', {
         bypassLockCheck: true,
         auditAction: ev.quarantined ? 'ebkn_device_quarantined' : (ev.processed > 0 ? 'ebkn_live_punch' : 'ebkn_device_heartbeat'),
         auditReason: `EBKN FkWeb ${parsed.cmd} from ${parsed.device_sn} (${clientIp})`
       });
-      const pendingCmd = !ev.quarantined ? popDeviceCommand(parsed.device_sn) : null;
+      const isCmdPoll = String(parsed.cmd || '').toLowerCase() === 'receive_cmd';
+      const pendingCmd = (!ev.quarantined && (isCmdPoll || parsed.punches.length === 0)) ? popDeviceCommand(parsed.device_sn) : null;
+      recordBioTraffic({
+        ip: clientIp, port: PORT, protocol: parsed.protocol, method: req.method, path: pathname,
+        request_code: parsed.cmd, device_sn: parsed.device_sn, bytes: rawBuf.length,
+        punches: ev.processed || 0, status: ev.quarantined ? 'quarantined' : (pendingCmd ? 'cmd_sent' : 'ok')
+      });
+      const ct = String(req.headers['content-type'] || '').toLowerCase();
+      if (ct.includes('application/octet-stream') || parsed.is_hs102) {
+        const wire = buildFkWebHttpResponse({ ok: true, transId: parsed.trans_id, responseCode: ev.quarantined ? 'PENDING_APPROVAL' : 'OK', pendingCmd, isHs102: parsed.is_hs102, requestCode: parsed.cmd });
+        res.writeHead(200, wire.headers);
+        return res.end(wire.body);
+      }
       const ack = buildFkWebAck({ ok: true, transId: parsed.trans_id, responseCode: ev.quarantined ? 'PENDING_APPROVAL' : 'OK', pendingCmd });
-      return sendJson(res, 200, { ...ack, ok: true, processed: ev.processed || 0, paused: Boolean(ev.paused), quarantined: Boolean(ev.quarantined) });
+      const extraHdrs = { response_code: ack.response_code, trans_id: ack.trans_id };
+      if (pendingCmd) extraHdrs.cmd_code = pendingCmd.type === 'GetAllGLog' ? 'GET_LOG_DATA' : pendingCmd.type;
+      return sendJson(res, 200, { ...ack, ok: true, processed: ev.processed || 0, paused: Boolean(ev.paused), quarantined: Boolean(ev.quarantined) }, extraHdrs);
     }
 
     // 10c-3. ZKTeco / eSSL / Secureye ADMS Handshake & Command Queue (/iclock/cdata GET, /iclock/getrequest GET)
@@ -2083,6 +2108,7 @@ function startOptionalEbknLanListeners() {
           handleEbknEvent(store, { protocol: 'zkteco_adms', device_sn: sn, cmd: 'handshake', punches: [] }, { remoteIp, protocolOverride: 'zkteco_adms' });
           saveStoreACID(store, `adms:${sn}`, 'device', { bypassLockCheck: true, auditAction: 'adms_handshake', auditReason: `LAN ADMS handshake from ${sn}` });
         }
+        recordBioTraffic({ ip: remoteIp, port: lanHttpPort, protocol: 'zkteco_adms', method: 'GET', path: p, request_code: 'handshake', device_sn: sn, status: 'ok' });
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
         return res.end(`GET OPTION FROM: ${sn}\nStamp=0\nOpStamp=0\nErrorDelay=30\nDelay=10\nTransTimes=00:00;14:05\nTransInterval=1\nTransFlag=1111000000\nRealtime=1\nEncrypt=0\n`);
       }
@@ -2090,12 +2116,14 @@ function startOptionalEbknLanListeners() {
       if (req.method === 'GET' && p === '/iclock/getrequest') {
         const sn = String(reqUrl.searchParams.get('SN') || '').trim();
         const cmd = sn ? popDeviceCommand(sn) : null;
+        recordBioTraffic({ ip: remoteIp, port: lanHttpPort, protocol: 'zkteco_adms', method: 'GET', path: p, request_code: 'getrequest', device_sn: sn, status: cmd ? 'cmd_sent' : 'ok' });
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
         return res.end(cmd && cmd.type === 'GetAllGLog' ? `C:${cmd.id}:DATA QUERY ATTLOG\n` : 'OK\n');
       }
 
       if (req.method === 'POST' && p === '/iclock/devicecmd') {
-        await readRawTextBody(req);
+        const rawBuf = await readRawBufferBody(req);
+        recordBioTraffic({ ip: remoteIp, port: lanHttpPort, protocol: 'zkteco_adms', method: 'POST', path: p, request_code: 'devicecmd', bytes: rawBuf.length, status: 'ok' });
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
         return res.end('OK\n');
       }
@@ -2111,39 +2139,52 @@ function startOptionalEbknLanListeners() {
           auditAction: ev.quarantined ? 'adms_device_quarantined' : 'adms_live_punch',
           auditReason: `LAN ADMS ATTLOG (${ev.processed || 0} punch(es)) from ${sn}`
         });
+        recordBioTraffic({ ip: remoteIp, port: lanHttpPort, protocol: 'zkteco_adms', method: 'POST', path: p, request_code: 'ATTLOG', device_sn: sn, bytes: Buffer.byteLength(rawText), punches: ev.processed || 0, status: ev.quarantined ? 'quarantined' : 'ok' });
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
         return res.end(`OK: ${ev.processed || 0}\n`);
       }
 
-      if (req.method === 'POST' && (p === '/ebkn' || p === '/ebkn/' || p === '/')) {
-        const rawText = await readRawTextBody(req);
-        let body = rawText;
-        if (rawText.trim().startsWith('{') || rawText.trim().startsWith('[')) {
-          try { body = JSON.parse(rawText); } catch (err) { console.warn('[HRMS Bio HTTP] non-JSON payload:', err.message); }
-        }
-        const parsed = parseFkWebPayload(body, req.headers);
+      // Accept ALL other POST paths on dedicated biometric port 8080 (/, /ebkn, /hdata.aspx, absolute URI http://<host>, etc.)
+      if (req.method === 'POST') {
+        const rawBuf = await readRawBufferBody(req);
+        const parsed = parseFkWebPayload(rawBuf, req.headers);
         if (!parsed.device_sn) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
+          recordBioTraffic({ ip: remoteIp, port: lanHttpPort, protocol: parsed.protocol, method: 'POST', path: p, request_code: parsed.cmd, bytes: rawBuf.length, status: 'missing_sn', preview: rawBuf.subarray(0, 80).toString('utf8') });
+          res.writeHead(400, { 'Content-Type': 'application/json', Connection: 'close' });
           return res.end(JSON.stringify({ ok: false, error: 'Missing DeviceSN' }));
         }
         const store = readRawStore();
-        const ev = handleEbknEvent(store, parsed, { remoteIp, protocolOverride: 'ebkn_fkweb' });
+        const ev = handleEbknEvent(store, parsed, { remoteIp, protocolOverride: parsed.protocol });
         saveStoreACID(store, `ebkn:${parsed.device_sn}`, 'device', {
           bypassLockCheck: true,
           auditAction: ev.quarantined ? 'ebkn_device_quarantined' : (ev.processed > 0 ? 'ebkn_live_punch' : 'ebkn_device_heartbeat'),
-          auditReason: `LAN FkWeb ${parsed.cmd} from ${parsed.device_sn} (${remoteIp})`
+          auditReason: `LAN ${parsed.protocol} ${parsed.cmd} from ${parsed.device_sn} (${remoteIp})`
         });
-        const pendingCmd = !ev.quarantined ? popDeviceCommand(parsed.device_sn) : null;
-        const ack = buildFkWebAck({ ok: true, transId: parsed.trans_id, responseCode: ev.quarantined ? 'PENDING_APPROVAL' : 'OK', pendingCmd });
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ ...ack, ok: true, processed: ev.processed || 0 }));
+        const isCmdPoll = String(parsed.cmd || '').toLowerCase() === 'receive_cmd';
+        const pendingCmd = (!ev.quarantined && (isCmdPoll || parsed.punches.length === 0)) ? popDeviceCommand(parsed.device_sn) : null;
+        recordBioTraffic({
+          ip: remoteIp, port: lanHttpPort, protocol: parsed.protocol, method: 'POST', path: p,
+          request_code: parsed.cmd, device_sn: parsed.device_sn, bytes: rawBuf.length,
+          punches: ev.processed || 0, status: ev.quarantined ? 'quarantined' : (pendingCmd ? 'cmd_sent' : 'ok')
+        });
+        const ct = String(req.headers['content-type'] || '').toLowerCase();
+        if (ct.includes('application/json') && !parsed.is_hs102) {
+          const ack = buildFkWebAck({ ok: true, transId: parsed.trans_id, responseCode: ev.quarantined ? 'PENDING_APPROVAL' : 'OK', pendingCmd });
+          const hdrs = { 'Content-Type': 'application/json', Connection: 'close', response_code: ack.response_code, trans_id: ack.trans_id };
+          if (pendingCmd) hdrs.cmd_code = pendingCmd.type === 'GetAllGLog' ? 'GET_LOG_DATA' : pendingCmd.type;
+          res.writeHead(200, hdrs);
+          return res.end(JSON.stringify({ ...ack, ok: true, processed: ev.processed || 0 }));
+        }
+        const wire = buildFkWebHttpResponse({ ok: true, transId: parsed.trans_id, responseCode: ev.quarantined ? 'PENDING_APPROVAL' : 'OK', pendingCmd, isHs102: parsed.is_hs102, requestCode: parsed.cmd });
+        res.writeHead(200, wire.headers);
+        return res.end(wire.body);
       }
 
-      res.writeHead(404, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: 'Biometric LAN Receiver only accepts /ebkn and /iclock/* endpoints' }));
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+      res.end('Simple HR Biometric Receiver OK\n');
     } catch (err) {
       console.warn('[HRMS Bio HTTP] request error:', err.message);
-      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.writeHead(500, { 'Content-Type': 'application/json', Connection: 'close' });
       res.end(JSON.stringify({ ok: false, error: 'Biometric receiver error' }));
     }
   });
@@ -2168,7 +2209,8 @@ function startOptionalEbknLanListeners() {
       `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
     );
     let pendingBuf = Buffer.alloc(0);
-    const remoteIp = socket.remoteAddress || '';
+    const remoteIp = String(socket.remoteAddress || '').replace(/^::ffff:/, '');
+    recordBioTraffic({ ip: remoteIp, port: wsPort, protocol: 'ebkn_ws', method: 'WS', path: req.url || '/', request_code: 'upgrade', status: 'connected' });
     socket.on('data', (chunk) => {
       pendingBuf = Buffer.concat([pendingBuf, chunk]);
       while (pendingBuf.length >= 2) {
@@ -2187,6 +2229,7 @@ function startOptionalEbknLanListeners() {
             auditAction: ev.quarantined ? 'ebkn_ws_quarantined' : 'ebkn_ws_event',
             auditReason: `EBKN WS ${parsed.cmd} from ${parsed.device_sn}`
           });
+          recordBioTraffic({ ip: remoteIp, port: wsPort, protocol: 'ebkn_ws', method: 'WS', path: '/', request_code: parsed.cmd, device_sn: parsed.device_sn, bytes: frame.payload.length, punches: ev.processed || 0, status: ev.quarantined ? 'quarantined' : 'ok' });
           const ackXml = buildEbknXmlAck(parsed.cmd, parsed.device_sn, true);
           socket.write(encodeWsTextFrame(ackXml));
         }
@@ -2203,7 +2246,7 @@ function startOptionalEbknLanListeners() {
 
   const tcpServer = net.createServer((socket) => {
     let buf = '';
-    const remoteIp = socket.remoteAddress || '';
+    const remoteIp = String(socket.remoteAddress || '').replace(/^::ffff:/, '');
     socket.on('data', (chunk) => {
       buf += chunk.toString('utf8');
       if (buf.includes('</')) {
@@ -2216,6 +2259,7 @@ function startOptionalEbknLanListeners() {
             auditAction: ev.quarantined ? 'ebkn_tcp_quarantined' : 'ebkn_tcp_event',
             auditReason: `EBKN LogClient ${parsed.cmd} from ${parsed.device_sn}`
           });
+          recordBioTraffic({ ip: remoteIp, port: tcpPort, protocol: 'ebkn_logclient', method: 'TCP', path: '/', request_code: parsed.cmd, device_sn: parsed.device_sn, bytes: Buffer.byteLength(buf), punches: ev.processed || 0, status: ev.quarantined ? 'quarantined' : 'ok' });
           socket.write(buildEbknXmlAck(parsed.cmd, parsed.device_sn, true));
           buf = '';
         }
