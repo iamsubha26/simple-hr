@@ -49,6 +49,7 @@ const {
   getSanitizedGeminiConfig, saveGeminiConfig, testGeminiConnection,
   addApiKey, activateApiKey, deleteApiKey, listGeminiLogs, clearGeminiLogs,
   listBehaviorRules, createBehaviorRule, updateBehaviorRule, deleteBehaviorRule,
+  listChatThreads, getChatThread, createChatThread, renameChatThread, deleteChatThread, clearChatHistory,
   runGeminiAssistantChat, applyAttendancePlanToStore, applyProposedFixesToStore,
   getAssistantMeta
 } = require('./lib/gemini_assistant_engine');
@@ -1037,6 +1038,47 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    if (req.method === 'GET' && pathname === '/api/ai/chats') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      return sendJson(res, 200, listChatThreads());
+    }
+
+    if (req.method === 'POST' && pathname === '/api/ai/chats') {
+      const sess = requireAuth(req, res, 'view_all', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      try {
+        return sendJson(res, 200, createChatThread({ title: body.title || 'New Chat' }));
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'DELETE' && pathname === '/api/ai/chats') {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'ai_chats_cleared', entity_type: 'ai_chat' });
+      return sendJson(res, 200, clearChatHistory());
+    }
+
+    if ((req.method === 'GET' || req.method === 'PUT' || req.method === 'DELETE') && /^\/api\/ai\/chats\/[^/]+$/.test(pathname)) {
+      const needsCsrf = req.method !== 'GET';
+      const sess = requireAuth(req, res, 'view_all', needsCsrf);
+      if (!sess) return;
+      const chatId = decodeURIComponent(pathname.slice('/api/ai/chats/'.length));
+      try {
+        if (req.method === 'GET') return sendJson(res, 200, getChatThread(chatId));
+        if (req.method === 'PUT') {
+          const body = await readBody(req);
+          return sendJson(res, 200, renameChatThread(chatId, body.title || ''));
+        }
+        return sendJson(res, 200, deleteChatThread(chatId));
+      } catch (err) {
+        return sendJson(res, 404, { ok: false, error: err.message });
+      }
+    }
+
     if (req.method === 'POST' && pathname === '/api/ai/gemini/chat') {
       const sess = requireAuth(req, res, 'view_all', true);
       if (!sess) return;
@@ -1048,7 +1090,8 @@ const server = http.createServer(async (req, res) => {
           month: body.month || '',
           fileBase64: body.file_base64 || '',
           filename: body.filename || '',
-          reportId: body.report_id || ''
+          reportId: body.report_id || '',
+          threadId: body.thread_id || ''
         });
         return sendJson(res, 200, result);
       } catch (err) {

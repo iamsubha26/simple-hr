@@ -344,6 +344,7 @@ test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and exp
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'simplehr-gem-'));
   const cfgPath = path.join(tmpDir, 'ai_gemini_config.json');
   const rulesPath = path.join(tmpDir, 'ai_behavior_rules.json');
+  const historyPath = path.join(tmpDir, 'ai_chat_history.json');
   try {
     // 1. Encrypted API key save/mask/decrypt & zero plaintext on disk
     const fakeKey = 'AIzaSyTESTKEY1234567890ABCDEFGH';
@@ -408,6 +409,7 @@ test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and exp
       filename: 'sales_dec.csv',
       configPath: cfgPath,
       rulesPath,
+      historyPath,
       apiCaller: async ({ systemInstruction, userPrompt }) => {
         capturedSystem = systemInstruction;
         capturedUser = userPrompt;
@@ -481,6 +483,7 @@ test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and exp
       configPath: cfgPath,
       rulesPath,
       logsPath,
+      historyPath,
       apiCaller: async ({ apiKey }) => {
         attemptedKeys.push(apiKey);
         if (attemptedKeys.length === 1) {
@@ -530,12 +533,68 @@ test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and exp
     const delKeyRes = gemini.deleteApiKey(addedKey2.config.api_keys[0].id, cfgPath);
     assert.equal(delKeyRes.config.api_keys.length, 1);
 
+    // 6. Persistent Multi-Turn Chat History, Context Carryover & Thread CRUD
+    const createdRes = gemini.createChatThread({ title: 'Payroll Q&A Session' }, historyPath);
+    assert.equal(createdRes.ok, true);
+    const createdThread = createdRes.thread;
+    assert.ok(createdThread.id && createdThread.title === 'Payroll Q&A Session');
+    let turn2History = null;
+    const turn1 = await gemini.runGeminiAssistantChat({
+      store,
+      message: 'Check Asha attendance for Dec 2026',
+      month: '2026-12',
+      threadId: createdThread.id,
+      configPath: cfgPath,
+      rulesPath,
+      logsPath,
+      historyPath,
+      apiCaller: async () => ({
+        text: '{}',
+        json: { title: 'Asha Attendance', answer: 'Asha has 25 present days.', bullets: [], department_summary: [], rearranged_attendance: [], proposed_fixes: [], target_view: 'attendance' }
+      })
+    });
+    assert.equal(turn1.ok, true);
+    assert.equal(turn1.thread_id, createdThread.id);
+    assert.equal(turn1.thread.messages.length, 2);
+
+    const turn2 = await gemini.runGeminiAssistantChat({
+      store,
+      message: 'And how many late marks did she have?',
+      month: '2026-12',
+      threadId: createdThread.id,
+      configPath: cfgPath,
+      rulesPath,
+      logsPath,
+      historyPath,
+      apiCaller: async ({ historyContents }) => {
+        turn2History = historyContents;
+        return {
+          text: '{}',
+          json: { title: 'Asha Late Marks', answer: 'She had 3 late marks.', bullets: [], department_summary: [], rearranged_attendance: [], proposed_fixes: [], target_view: 'attendance' }
+        };
+      }
+    });
+    assert.equal(turn2.ok, true);
+    assert.ok(Array.isArray(turn2History) && turn2History.length >= 2, 'Follow-up turn must pass prior turns in historyContents');
+    assert.equal(turn2.thread.messages.length, 4);
+
+    const renamedRes = gemini.renameChatThread(createdThread.id, 'Dec 2026 Asha Review', historyPath);
+    assert.equal(renamedRes.thread.title, 'Dec 2026 Asha Review');
+    const fetchedRes = gemini.getChatThread(createdThread.id, historyPath);
+    assert.equal(fetchedRes.thread.messages.length, 4);
+    const delThread = gemini.deleteChatThread(createdThread.id, historyPath);
+    assert.equal(delThread.ok, true);
+    assert.throws(() => gemini.getChatThread(createdThread.id, historyPath), /not found/i);
+    const clearedHist = gemini.clearChatHistory(historyPath);
+    assert.equal(clearedHist.ok, true);
+    assert.equal(gemini.listChatThreads(historyPath).threads.length, 0);
+
     // Delete rule works cleanly
     const del = gemini.deleteBehaviorRule(r1.rule.id, rulesPath);
     assert.equal(del.total_count, 1);
 
     passed += 1;
-    console.log('  [PASS] gemini_assistant_engine: multi-key vault, 429 failover, API logs, constant dept rules, zero-PII & full-ERP applier');
+    console.log('  [PASS] gemini_assistant_engine: multi-key vault, 429 failover, API logs, chat history, constant dept rules, zero-PII & full-ERP applier');
     console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

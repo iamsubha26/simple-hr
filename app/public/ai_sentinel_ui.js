@@ -44,6 +44,27 @@
     return true;
   }
 
+  async function askPrompt(title, message, defaultValue = '', placeholder = '', confirmLabel = 'Save') {
+    if (typeof window.uiPrompt === 'function') {
+      return window.uiPrompt({ title, message, defaultValue, placeholder, confirmLabel });
+    }
+    return null;
+  }
+
+  function formatChatTime(iso) {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso);
+      const now = new Date();
+      const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+      if (sameDay) return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+      return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    } catch (err) {
+      console.warn('[AI UI] chat time warning:', err.message);
+      return '';
+    }
+  }
+
   async function sentinelFetch(url, opts = {}) {
     const headers = { ...(opts.headers || {}) };
     if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
@@ -356,7 +377,13 @@
     logFilter: 'all',
     departments: [],
     reports: [],
-    qaHistory: [],
+    chatThreads: [],
+    activeThreadId: '',
+    activeThread: null,
+    chatSearch: '',
+    sidebarOpenMobile: false,
+    pendingUserBubble: null,
+    composerDraft: '',
     pendingFile: null,
     selectedReportId: '',
     chatBusy: false,
@@ -368,6 +395,21 @@
     modalBusy: false
   };
 
+  async function loadChatThread(threadId) {
+    if (!threadId) {
+      hubState.activeThreadId = '';
+      hubState.activeThread = null;
+      return null;
+    }
+    const r = await sentinelFetch(`/api/ai/chats/${encodeURIComponent(threadId)}`);
+    if (r.ok && r.data?.ok && r.data.thread) {
+      hubState.activeThreadId = r.data.thread.id;
+      hubState.activeThread = r.data.thread;
+      return r.data.thread;
+    }
+    return null;
+  }
+
   async function refreshGeminiMeta() {
     const mRes = await sentinelFetch('/api/ai/gemini/meta');
     if (mRes.ok && mRes.data?.ok) {
@@ -376,6 +418,14 @@
       hubState.logsData = mRes.data.logs || hubState.logsData;
       hubState.departments = mRes.data.departments || [];
       hubState.reports = mRes.data.reports || [];
+      hubState.chatThreads = Array.isArray(mRes.data.chat_threads) ? mRes.data.chat_threads : [];
+      if (hubState.activeThreadId && !hubState.chatThreads.some((t) => t.id === hubState.activeThreadId)) {
+        hubState.activeThreadId = '';
+        hubState.activeThread = null;
+      }
+      if (!hubState.activeThreadId && hubState.chatThreads.length && !hubState.activeThread) {
+        await loadChatThread(hubState.chatThreads[0].id);
+      }
     }
   }
 
@@ -829,154 +879,271 @@
   // ============================================================================
   // Main Smart Assistant Tabs (Simplified to 3 Clean Tabs)
   // ============================================================================
+  function renderAssistantBubbleBody(m, activeMonth) {
+    const a = m.result || {};
+    const engineLabel = a.engine === 'gemini-api' ? `Gemini · ${esc(a.model || 'flash')}` : 'On-Device Mode';
+    return `
+      <div class="ai-msg-meta-row">
+        <span class="ai-msg-engine-pill ${a.engine === 'gemini-api' ? 'is-gemini' : ''}">${engineLabel}</span>
+        ${a.latency_ms ? `<span class="ai-msg-meta-dim">${esc(a.latency_ms)}ms</span>` : ''}
+        <span class="ai-msg-meta-dim">${esc(formatChatTime(m.ts))}</span>
+        <button type="button" class="ai-msg-copy-btn" data-copy-msg-id="${esc(m.id)}" title="Copy answer">Copy</button>
+      </div>
+      ${a.file_info ? `<div class="ai-meta-strip">&#128196; File analyzed: <strong>${esc(a.file_info.filename)}</strong> (${esc(a.file_info.total_rows)} rows · Sheets: ${esc((a.file_info.sheet_names || []).join(', '))})</div>` : ''}
+      ${a.rules_applied && a.rules_applied.length ? `
+        <div class="ai-rules-applied-bar">
+          <span>Constant Rules:</span>
+          ${a.rules_applied.map((r) => `<span class="badge badge-info">${r.scope === 'department' ? `${esc(r.department)}: ` : 'Global: '}${esc(r.title)}</span>`).join('')}
+        </div>
+      ` : ''}
+      ${a.title ? `<h4 class="ai-msg-title">${esc(a.title)}</h4>` : ''}
+      <p class="ai-msg-summary">${esc(a.summary || m.text || '')}</p>
+      ${a.bullets && a.bullets.length ? `<ul class="ai-ask-bullets">${a.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
+
+      ${a.department_summary && a.department_summary.length ? `
+        <div class="ai-dept-summary-grid">
+          ${a.department_summary.map((d) => `
+            <div class="ai-brain-stat">
+              <span>${esc(d.department)} (${esc(d.employees)} staff)</span>
+              <strong>${esc(d.total_late_marks ?? 0)} late · ${esc(d.avg_payable_days ?? '-')} avg days</strong>
+              <span style="font-size:11px;color:var(--muted)">${esc(d.rule_applied || '')}</span>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
+
+      ${a.rearranged_attendance && a.rearranged_attendance.length ? `
+        <div class="ai-preview-section">
+          <div class="ai-preview-head">
+            <strong>Rearranged Attendance (${a.rearranged_attendance.length} staff · ${esc(a.active_month || activeMonth)})</strong>
+            <button type="button" class="btn btn-primary btn-xs" data-apply-att-msg-id="${esc(m.id)}">Apply to Attendance &amp; Payroll</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Code</th><th>Employee</th><th>Department</th><th>Present</th><th>Absent</th><th>Late Marks</th><th>Late Ded.</th><th>Paid Leave</th><th>Payable Days</th><th>Match</th><th>Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${a.rearranged_attendance.map((row) => `
+                  <tr>
+                    <td><code>${esc(row.employee_code || '-')}</code></td>
+                    <td><strong>${esc(row.employee_name)}</strong></td>
+                    <td>${esc(row.department)}</td>
+                    <td>${esc(row.present_days)}</td>
+                    <td>${esc(row.absent_days)}</td>
+                    <td>${esc(row.late_marks)}</td>
+                    <td>${esc(row.late_deduction_days)}</td>
+                    <td>${esc(row.paid_leaves)}</td>
+                    <td><strong>${esc(row.payable_days)}</strong></td>
+                    <td><span class="badge ${row.matched ? 'badge-pass' : 'badge-warn'}">${row.matched ? 'Matched' : 'Unmatched'}</span></td>
+                    <td style="font-size:11.5px;color:var(--muted)">${esc(row.notes)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
+
+      ${a.proposed_fixes && a.proposed_fixes.length ? `
+        <div class="ai-preview-section">
+          <div class="ai-preview-head">
+            <strong>Proposed ERP Fixes (${a.proposed_fixes.length})</strong>
+            <button type="button" class="btn btn-primary btn-xs" data-apply-fix-msg-id="${esc(m.id)}">Apply All Fixes</button>
+          </div>
+          <div class="ai-fix-list">
+            ${a.proposed_fixes.map((f) => `
+              <div class="ai-fix-row">
+                <div>
+                  <strong>${esc(f.label)}</strong>
+                  <div style="font-size:12px;color:var(--muted)">${esc(f.reason || '')} ${f.field ? `(<code>${esc(f.field)}</code> → <strong>${esc(typeof f.new_value === 'object' ? JSON.stringify(f.new_value) : f.new_value)}</strong>)` : ''}</div>
+                </div>
+                <span class="badge badge-info">${esc(f.type.replace(/_/g, ' '))}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      ${a.target_view && a.target_view !== 'ai' ? `<div style="margin-top:10px"><button type="button" class="btn btn-xs" data-hub-jump="${esc(a.target_view)}">Open Related Module</button></div>` : ''}
+    `;
+  }
+
   function renderChatAndExcelTab() {
     const g = hubState.geminiConfig || {};
     const badge = getGeminiStatusBadge(g);
     const activeRules = (hubState.rulesData.rules || []).filter((r) => r.is_active !== false);
     const activeMonth = window.HRMS_ACTIVE_MONTH?.() || '';
-    const quickPrompts = [
-      'Scan my full ERP, find all data or payroll errors, and give me 1-click fixes',
-      'Analyze uploaded Excel file, rearrange attendance, and calculate late marks department-wise',
-      'Check employees with missing department, branch, or designation and fix them',
-      'Summarize payroll cost, top salaries, and anomalies for this month'
+    const searchQ = String(hubState.chatSearch || '').trim().toLowerCase();
+    const visibleThreads = (hubState.chatThreads || []).filter((t) => {
+      if (!searchQ) return true;
+      return String(t.title || '').toLowerCase().includes(searchQ) || String(t.preview || '').toLowerCase().includes(searchQ);
+    });
+    const activeThread = hubState.activeThread;
+    const messages = Array.isArray(activeThread?.messages) ? activeThread.messages : [];
+    const reportLabel = hubState.selectedReportId
+      ? ((hubState.reports || []).find((r) => r.id === hubState.selectedReportId)?.title || hubState.selectedReportId)
+      : '';
+
+    const starterCards = [
+      { icon: '&#128269;', label: 'Full ERP Health & Fixes', prompt: 'Scan my full ERP, find all data or payroll errors, and give me 1-click fixes' },
+      { icon: '&#128202;', label: 'Rearrange Attendance Excel', prompt: 'Analyze uploaded Excel file, rearrange attendance, and calculate late marks department-wise' },
+      { icon: '&#128101;', label: 'Fix Missing Staff Details', prompt: 'Check employees with missing department, branch, or designation and fix them' },
+      { icon: '&#128176;', label: 'Monthly Payroll Summary', prompt: 'Summarize payroll cost, top salaries, and anomalies for this month' }
     ];
 
     return `
-      <div class="card ai-ask-box">
-        <div class="ai-chat-header-row">
-          <div>
-            <h3 style="margin:0 0 4px">ERP Work Helper &amp; Attendance Excel Analyzer</h3>
-            <p style="margin:0;font-size:12.5px;color:var(--muted)">Ask Gemini to fix issues across your full ERP, upload any attendance Excel/CSV to rearrange and calculate department-wise late marks, or analyze any report.</p>
+      <div class="ai-chat-studio ${hubState.sidebarOpenMobile ? 'sidebar-open' : ''}">
+        <aside class="ai-chat-sidebar" aria-label="Chat history">
+          <div class="ai-chat-sidebar-top">
+            <button type="button" class="btn btn-primary btn-sm ai-new-chat-btn" id="btn-chat-new">+ New Chat</button>
+            <button type="button" class="btn btn-xs ai-sidebar-close-mobile" id="btn-chat-sidebar-close" aria-label="Close chat history">&times;</button>
           </div>
-          <div class="ai-chat-badges">
-            <button type="button" class="btn btn-xs" id="btn-inline-open-gemini">
-              <span class="badge ${badge.cls}" style="margin-right:4px">${esc(badge.text)}</span>
-              ${g.enabled ? esc(g.model) : 'Setup Gemini'}
-            </button>
-            <button type="button" class="btn btn-xs" id="btn-jump-rules-tab">Constant Rules: <strong>${activeRules.length}</strong></button>
+          <div class="ai-chat-search-wrap">
+            <input type="search" id="ai-chat-search" placeholder="Search chats…" value="${esc(hubState.chatSearch)}" autocomplete="off" />
           </div>
-        </div>
-
-        <form id="ai-hub-ask-form" class="ai-chat-composer">
-          <div class="ai-composer-tools">
-            <label class="btn btn-sm ai-file-btn" for="ai-excel-upload">
-              &#128206; Upload Attendance Excel / CSV
-            </label>
-            <input type="file" id="ai-excel-upload" accept=".xlsx,.xls,.csv,.tsv,.dat,.txt" style="display:none" />
-            <select id="ai-report-attach" class="ai-report-select" aria-label="Attach a report to analyze">
-              <option value="">Attach Report (Optional)</option>
-              ${(hubState.reports || []).map((r) => `<option value="${esc(r.id)}" ${hubState.selectedReportId === r.id ? 'selected' : ''}>${esc(r.title)}</option>`).join('')}
-            </select>
-            ${hubState.pendingFile ? `
-              <span class="ai-file-pill">
-                &#128196; ${esc(hubState.pendingFile.name)}
-                <button type="button" class="ai-file-clear" id="btn-clear-ai-file" aria-label="Remove attached file">&times;</button>
-              </span>
-            ` : ''}
-          </div>
-          <div class="ai-ask-form">
-            <input type="text" id="ai-hub-ask-input" placeholder="Ask Gemini to fix ERP errors, rearrange Excel attendance, or run a payroll check…" autocomplete="off" ${hubState.chatBusy ? 'disabled' : ''} />
-            <button type="submit" class="btn btn-primary btn-sm" ${hubState.chatBusy ? 'disabled' : ''}>${hubState.chatBusy ? 'Working…' : 'Send'}</button>
-          </div>
-        </form>
-
-        <div class="ai-ask-chips">
-          ${quickPrompts.map((p) => `<button type="button" class="btn btn-xs ai-chip-btn" data-ai-chip="${esc(p)}">${esc(p)}</button>`).join('')}
-        </div>
-      </div>
-
-      <div class="ai-ask-thread">
-        ${hubState.qaHistory.length ? hubState.qaHistory.map((a, idx) => `
-          <div class="card ai-ask-answer">
-            <div class="ai-item-top">
-              <span class="ai-sev-pill ai-sev-insight">Command: ${esc(a.question)}</span>
-              <span class="ai-conf-tag">${a.engine === 'gemini-api' ? `Gemini · ${esc(a.model)}` : 'On-Device Mode'} · ${esc(a.latency_ms)}ms</span>
-            </div>
-            ${a.file_info ? `<div class="ai-meta-strip">File analyzed: <strong>${esc(a.file_info.filename)}</strong> (${esc(a.file_info.total_rows)} rows · Sheets: ${esc((a.file_info.sheet_names || []).join(', '))})</div>` : ''}
-            ${a.rules_applied && a.rules_applied.length ? `
-              <div class="ai-rules-applied-bar">
-                <span>Constant Rules Applied:</span>
-                ${a.rules_applied.map((r) => `<span class="badge badge-info">${r.scope === 'department' ? `${esc(r.department)}: ` : 'Global: '}${esc(r.title)}</span>`).join('')}
-              </div>
-            ` : ''}
-            <h4 style="margin:8px 0 4px">${esc(a.title)}</h4>
-            <p style="margin:0 0 8px;font-size:13px;line-height:1.5">${esc(a.summary)}</p>
-            ${a.bullets && a.bullets.length ? `<ul class="ai-ask-bullets">${a.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
-
-            ${a.department_summary && a.department_summary.length ? `
-              <div class="ai-dept-summary-grid">
-                ${a.department_summary.map((d) => `
-                  <div class="ai-brain-stat">
-                    <span>${esc(d.department)} (${esc(d.employees)} staff)</span>
-                    <strong>${esc(d.total_late_marks ?? 0)} late · ${esc(d.avg_payable_days ?? '-')} avg days</strong>
-                    <span style="font-size:11px;color:var(--muted)">${esc(d.rule_applied || '')}</span>
+          <div class="ai-chat-thread-list" role="list">
+            ${visibleThreads.length ? visibleThreads.map((t) => `
+              <div class="ai-chat-thread-item ${t.id === hubState.activeThreadId ? 'active' : ''}" data-chat-open="${esc(t.id)}" role="listitem" tabindex="0">
+                <div class="ai-chat-thread-main">
+                  <div class="ai-chat-thread-title">${esc(t.title || 'New Chat')}</div>
+                  <div class="ai-chat-thread-meta">
+                    <span>${esc(t.message_count || 0)} msg</span>
+                    <span>·</span>
+                    <span>${esc(formatChatTime(t.updated_at || t.created_at))}</span>
                   </div>
-                `).join('')}
-              </div>
-            ` : ''}
-
-            ${a.rearranged_attendance && a.rearranged_attendance.length ? `
-              <div class="ai-preview-section">
-                <div class="ai-preview-head">
-                  <strong>Rearranged Attendance Preview (${a.rearranged_attendance.length} staff · Month ${esc(a.active_month || activeMonth)})</strong>
-                  <button type="button" class="btn btn-primary btn-xs" data-apply-att-idx="${idx}">Apply to Attendance &amp; Payroll</button>
                 </div>
-                <div class="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Code</th><th>Employee</th><th>Department</th><th>Present</th><th>Absent</th><th>Late Marks</th><th>Late Ded.</th><th>Paid Leave</th><th>Payable Days</th><th>Match</th><th>Notes</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      ${a.rearranged_attendance.map((row) => `
-                        <tr>
-                          <td><code>${esc(row.employee_code || '-')}</code></td>
-                          <td><strong>${esc(row.employee_name)}</strong></td>
-                          <td>${esc(row.department)}</td>
-                          <td>${esc(row.present_days)}</td>
-                          <td>${esc(row.absent_days)}</td>
-                          <td>${esc(row.late_marks)}</td>
-                          <td>${esc(row.late_deduction_days)}</td>
-                          <td>${esc(row.paid_leaves)}</td>
-                          <td><strong>${esc(row.payable_days)}</strong></td>
-                          <td><span class="badge ${row.matched ? 'badge-pass' : 'badge-warn'}">${row.matched ? 'Matched' : 'Unmatched'}</span></td>
-                          <td style="font-size:11.5px;color:var(--muted)">${esc(row.notes)}</td>
-                        </tr>
-                      `).join('')}
-                    </tbody>
-                  </table>
+                <div class="ai-chat-thread-actions">
+                  <button type="button" class="ai-thread-icon-btn" data-chat-rename="${esc(t.id)}" title="Rename chat" aria-label="Rename chat">&#9998;</button>
+                  <button type="button" class="ai-thread-icon-btn is-danger" data-chat-delete="${esc(t.id)}" title="Delete chat" aria-label="Delete chat">&times;</button>
                 </div>
               </div>
-            ` : ''}
+            `).join('') : `
+              <div class="ai-chat-sidebar-empty">
+                ${searchQ ? 'No matching chats found.' : 'No saved chats yet. Start a conversation on the right.'}
+              </div>
+            `}
+          </div>
+          <div class="ai-chat-sidebar-foot">
+            <span>${(hubState.chatThreads || []).length} saved chat(s)</span>
+            ${(hubState.chatThreads || []).length ? `<button type="button" class="btn btn-xs" id="btn-chat-clear-all">Clear All</button>` : ''}
+          </div>
+        </aside>
 
-            ${a.proposed_fixes && a.proposed_fixes.length ? `
-              <div class="ai-preview-section">
-                <div class="ai-preview-head">
-                  <strong>Proposed ERP Fixes (${a.proposed_fixes.length})</strong>
-                  <button type="button" class="btn btn-primary btn-xs" data-apply-fix-idx="${idx}">Apply All Fixes</button>
+        <section class="ai-chat-main">
+          <header class="ai-chat-stage-head">
+            <div class="ai-chat-stage-left">
+              <button type="button" class="btn btn-xs ai-sidebar-toggle-mobile" id="btn-chat-sidebar-toggle">History (${(hubState.chatThreads || []).length})</button>
+              <div class="ai-chat-active-title-wrap">
+                <div style="display:flex;align-items:center;gap:6px">
+                  <h3 class="ai-chat-active-title">${esc(activeThread ? activeThread.title : 'New Conversation')}</h3>
+                  ${activeThread ? `<button type="button" class="ai-thread-icon-btn" id="btn-active-chat-rename" title="Rename conversation" aria-label="Rename conversation">&#9998;</button>` : ''}
                 </div>
-                <div class="ai-fix-list">
-                  ${a.proposed_fixes.map((f) => `
-                    <div class="ai-fix-row">
-                      <div>
-                        <strong>${esc(f.label)}</strong>
-                        <div style="font-size:12px;color:var(--muted)">${esc(f.reason || '')} ${f.field ? `(<code>${esc(f.field)}</code> → <strong>${esc(typeof f.new_value === 'object' ? JSON.stringify(f.new_value) : f.new_value)}</strong>)` : ''}</div>
+                <span class="ai-chat-active-sub">Multi-turn memory · Constant rules auto-applied · Saved in <code>data/</code></span>
+              </div>
+            </div>
+            <div class="ai-chat-badges">
+              <button type="button" class="btn btn-xs" id="btn-inline-open-gemini">
+                <span class="badge ${badge.cls}" style="margin-right:4px">${esc(badge.text)}</span>
+                ${g.enabled ? esc(g.model) : 'Setup Gemini'}
+              </button>
+              <button type="button" class="btn btn-xs" id="btn-jump-rules-tab">Rules: <strong>${activeRules.length}</strong></button>
+              <button type="button" class="btn btn-xs" id="btn-chat-new-top">+ New</button>
+            </div>
+          </header>
+
+          <div class="ai-chat-stream" id="ai-chat-stream">
+            ${(messages.length || hubState.pendingUserBubble) ? `
+              ${messages.map((m) => m.role === 'user' ? `
+                <div class="ai-msg-row ai-msg-row-user">
+                  <div class="ai-msg-bubble ai-msg-user">
+                    ${(m.filename || m.report_id) ? `
+                      <div class="ai-msg-attach-row">
+                        ${m.filename ? `<span class="ai-msg-attach-chip">&#128196; ${esc(m.filename)}</span>` : ''}
+                        ${m.report_id ? `<span class="ai-msg-attach-chip">&#128202; Report: ${esc(m.report_id)}</span>` : ''}
                       </div>
-                      <span class="badge badge-info">${esc(f.type.replace(/_/g, ' '))}</span>
-                    </div>
+                    ` : ''}
+                    <div class="ai-msg-text">${esc(m.text)}</div>
+                    <div class="ai-msg-time-user">${esc(formatChatTime(m.ts))}</div>
+                  </div>
+                </div>
+              ` : `
+                <div class="ai-msg-row ai-msg-row-assistant">
+                  <div class="ai-msg-avatar" aria-hidden="true">AI</div>
+                  <div class="ai-msg-bubble ai-msg-assistant">
+                    ${renderAssistantBubbleBody(m, activeMonth)}
+                  </div>
+                </div>
+              `).join('')}
+              ${hubState.chatBusy && hubState.pendingUserBubble ? `
+                <div class="ai-msg-row ai-msg-row-user">
+                  <div class="ai-msg-bubble ai-msg-user">
+                    ${hubState.pendingUserBubble.filename ? `<div class="ai-msg-attach-row"><span class="ai-msg-attach-chip">&#128196; ${esc(hubState.pendingUserBubble.filename)}</span></div>` : ''}
+                    <div class="ai-msg-text">${esc(hubState.pendingUserBubble.text)}</div>
+                    <div class="ai-msg-time-user">Sending…</div>
+                  </div>
+                </div>
+                <div class="ai-msg-row ai-msg-row-assistant">
+                  <div class="ai-msg-avatar" aria-hidden="true">AI</div>
+                  <div class="ai-msg-bubble ai-msg-assistant ai-typing-bubble">
+                    <span class="ai-typing-dots" aria-label="Assistant is thinking"><i></i><i></i><i></i></span>
+                    <span class="ai-typing-label">Analyzing your ERP &amp; rules…</span>
+                  </div>
+                </div>
+              ` : ''}
+            ` : `
+              <div class="ai-chat-empty">
+                <div class="ai-chat-empty-badge">Simple HR Smart Assistant</div>
+                <h3>How can I help with your HR &amp; Payroll today?</h3>
+                <p>Chat naturally with full conversation history, upload messy attendance Excel/CSV files for department-wise late-mark calculations, or ask for 1-click fixes across your ERP.</p>
+                <div class="ai-starter-grid">
+                  ${starterCards.map((c) => `
+                    <button type="button" class="ai-starter-card" data-ai-chip="${esc(c.prompt)}">
+                      <span class="ai-starter-icon" aria-hidden="true">${c.icon}</span>
+                      <span class="ai-starter-body">
+                        <strong>${esc(c.label)}</strong>
+                        <span>${esc(c.prompt)}</span>
+                      </span>
+                    </button>
                   `).join('')}
                 </div>
               </div>
-            ` : ''}
+            `}
+          </div>
 
-            ${a.target_view && a.target_view !== 'ai' ? `<div style="margin-top:10px"><button type="button" class="btn btn-xs" data-hub-jump="${esc(a.target_view)}">Open Related Module</button></div>` : ''}
-          </div>
-        `).join('') : `
-          <div class="card" style="text-align:center;padding:28px;color:var(--muted);font-size:13px">
-            Upload an attendance Excel file or type a command above. Click <strong>Gemini Keys &amp; Logs</strong> in the top-right to add keys or check live API logs anytime.
-          </div>
-        `}
+          <form id="ai-hub-ask-form" class="ai-chat-composer-bar">
+            ${(hubState.pendingFile || reportLabel) ? `
+              <div class="ai-composer-attachments">
+                ${hubState.pendingFile ? `
+                  <span class="ai-file-pill">
+                    &#128196; ${esc(hubState.pendingFile.name)}
+                    <button type="button" class="ai-file-clear" id="btn-clear-ai-file" aria-label="Remove attached file">&times;</button>
+                  </span>
+                ` : ''}
+                ${reportLabel ? `
+                  <span class="ai-file-pill">
+                    &#128202; ${esc(reportLabel)}
+                    <button type="button" class="ai-file-clear" id="btn-clear-ai-report" aria-label="Remove attached report">&times;</button>
+                  </span>
+                ` : ''}
+              </div>
+            ` : ''}
+            <div class="ai-composer-input-row">
+              <label class="btn btn-sm ai-file-btn" for="ai-excel-upload" title="Attach Attendance Excel or CSV">
+                &#128206; Excel/CSV
+              </label>
+              <input type="file" id="ai-excel-upload" accept=".xlsx,.xls,.csv,.tsv,.dat,.txt" style="display:none" />
+              <select id="ai-report-attach" class="ai-report-select" aria-label="Attach a report to analyze">
+                <option value="">+ Report</option>
+                ${(hubState.reports || []).map((r) => `<option value="${esc(r.id)}" ${hubState.selectedReportId === r.id ? 'selected' : ''}>${esc(r.title)}</option>`).join('')}
+              </select>
+              <textarea id="ai-hub-ask-input" class="ai-chat-textarea" rows="1" placeholder="Message Smart Assistant… (Enter to send, Shift+Enter for new line)" ${hubState.chatBusy ? 'disabled' : ''}>${esc(hubState.composerDraft)}</textarea>
+              <button type="submit" class="btn btn-primary btn-sm ai-send-btn" ${hubState.chatBusy ? 'disabled' : ''}>${hubState.chatBusy ? 'Thinking…' : 'Send'}</button>
+            </div>
+          </form>
+        </section>
       </div>
     `;
   }
@@ -1294,7 +1461,131 @@
       };
     });
 
-    // ---- Chat & Excel Analyzer Wiring ----
+    // ---- Chat Studio & Persistent History Wiring ----
+    const streamEl = root.querySelector('#ai-chat-stream');
+    if (streamEl) {
+      requestAnimationFrame(() => { streamEl.scrollTop = streamEl.scrollHeight; });
+    }
+
+    function startNewChat() {
+      hubState.activeThreadId = '';
+      hubState.activeThread = null;
+      hubState.pendingFile = null;
+      hubState.selectedReportId = '';
+      hubState.composerDraft = '';
+      hubState.sidebarOpenMobile = false;
+      refreshHubInPlace();
+      const inp = document.getElementById('ai-hub-ask-input');
+      if (inp) inp.focus();
+    }
+
+    const newChatBtn = root.querySelector('#btn-chat-new');
+    if (newChatBtn) newChatBtn.onclick = startNewChat;
+    const newChatTopBtn = root.querySelector('#btn-chat-new-top');
+    if (newChatTopBtn) newChatTopBtn.onclick = startNewChat;
+
+    const toggleSideBtn = root.querySelector('#btn-chat-sidebar-toggle');
+    if (toggleSideBtn) toggleSideBtn.onclick = () => { hubState.sidebarOpenMobile = !hubState.sidebarOpenMobile; refreshHubInPlace(); };
+    const closeSideBtn = root.querySelector('#btn-chat-sidebar-close');
+    if (closeSideBtn) closeSideBtn.onclick = () => { hubState.sidebarOpenMobile = false; refreshHubInPlace(); };
+
+    const chatSearchInput = root.querySelector('#ai-chat-search');
+    if (chatSearchInput) {
+      chatSearchInput.oninput = () => {
+        hubState.chatSearch = chatSearchInput.value || '';
+        const pos = chatSearchInput.selectionStart;
+        refreshHubInPlace();
+        const nextInput = document.getElementById('ai-chat-search');
+        if (nextInput) {
+          nextInput.focus();
+          if (typeof pos === 'number') nextInput.setSelectionRange(pos, pos);
+        }
+      };
+    }
+
+    async function openRenameDialog(threadId, currentTitle) {
+      const nextTitle = await askPrompt('Rename Chat', 'Enter a short name for this conversation:', currentTitle || '', 'e.g. Dec 2026 Attendance Check', 'Rename');
+      if (!nextTitle || !String(nextTitle).trim()) return;
+      const r = await sentinelFetch(`/api/ai/chats/${encodeURIComponent(threadId)}`, { method: 'PUT', body: { title: String(nextTitle).trim() } });
+      if (r.ok && r.data?.ok) {
+        hubState.chatThreads = r.data.threads || hubState.chatThreads;
+        if (hubState.activeThreadId === threadId && r.data.thread) hubState.activeThread = r.data.thread;
+        notifyToast('Chat renamed.');
+        refreshHubInPlace();
+      } else {
+        notifyToast(r.data?.error || 'Could not rename chat', true);
+      }
+    }
+
+    const activeRenameBtn = root.querySelector('#btn-active-chat-rename');
+    if (activeRenameBtn && hubState.activeThread) {
+      activeRenameBtn.onclick = () => openRenameDialog(hubState.activeThread.id, hubState.activeThread.title);
+    }
+
+    root.querySelectorAll('[data-chat-open]').forEach((row) => {
+      row.onclick = async (e) => {
+        if (e.target.closest('button')) return;
+        const tid = row.dataset.chatOpen;
+        if (!tid) return;
+        await loadChatThread(tid);
+        hubState.sidebarOpenMobile = false;
+        refreshHubInPlace();
+      };
+      row.onkeydown = async (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          await loadChatThread(row.dataset.chatOpen);
+          hubState.sidebarOpenMobile = false;
+          refreshHubInPlace();
+        }
+      };
+    });
+
+    root.querySelectorAll('[data-chat-rename]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const tid = btn.dataset.chatRename;
+        const found = (hubState.chatThreads || []).find((t) => t.id === tid);
+        openRenameDialog(tid, found?.title || '');
+      };
+    });
+
+    root.querySelectorAll('[data-chat-delete]').forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const tid = btn.dataset.chatDelete;
+        const ok = await askConfirm('Delete Chat?', 'Permanently delete this saved conversation from history?', 'Delete Chat');
+        if (!ok) return;
+        const r = await sentinelFetch(`/api/ai/chats/${encodeURIComponent(tid)}`, { method: 'DELETE' });
+        if (r.ok && r.data?.ok) {
+          hubState.chatThreads = r.data.threads || [];
+          if (hubState.activeThreadId === tid) {
+            hubState.activeThreadId = '';
+            hubState.activeThread = null;
+            if (hubState.chatThreads.length) await loadChatThread(hubState.chatThreads[0].id);
+          }
+          notifyToast('Chat deleted.');
+          refreshHubInPlace();
+        }
+      };
+    });
+
+    const clearAllBtn = root.querySelector('#btn-chat-clear-all');
+    if (clearAllBtn) {
+      clearAllBtn.onclick = async () => {
+        const ok = await askConfirm('Clear All Chat History?', 'Delete every saved conversation? Your Constant Rules and API keys will stay safe.', 'Clear All');
+        if (!ok) return;
+        const r = await sentinelFetch('/api/ai/chats', { method: 'DELETE' });
+        if (r.ok && r.data?.ok) {
+          hubState.chatThreads = [];
+          hubState.activeThreadId = '';
+          hubState.activeThread = null;
+          notifyToast('Chat history cleared.');
+          refreshHubInPlace();
+        }
+      };
+    }
+
     const fileInput = root.querySelector('#ai-excel-upload');
     if (fileInput) {
       fileInput.onchange = () => {
@@ -1305,7 +1596,7 @@
           const resultStr = String(reader.result || '');
           const base64 = resultStr.includes(',') ? resultStr.split(',')[1] : resultStr;
           hubState.pendingFile = { name: f.name, base64, size: f.size };
-          notifyToast(`Attached "${f.name}" — click Send to analyze with Gemini.`);
+          notifyToast(`Attached "${f.name}" — press Enter or Send to analyze.`);
           refreshHubInPlace();
         };
         reader.readAsDataURL(f);
@@ -1317,19 +1608,52 @@
       clearFileBtn.onclick = () => { hubState.pendingFile = null; refreshHubInPlace(); };
     }
 
+    const clearReportBtn = root.querySelector('#btn-clear-ai-report');
+    if (clearReportBtn) {
+      clearReportBtn.onclick = () => { hubState.selectedReportId = ''; refreshHubInPlace(); };
+    }
+
     const reportSel = root.querySelector('#ai-report-attach');
     if (reportSel) {
-      reportSel.onchange = () => { hubState.selectedReportId = reportSel.value || ''; };
+      reportSel.onchange = () => { hubState.selectedReportId = reportSel.value || ''; refreshHubInPlace(); };
     }
 
     const askForm = root.querySelector('#ai-hub-ask-form');
     const askInput = root.querySelector('#ai-hub-ask-input');
+    function autoSizeTextarea(el) {
+      if (!el) return;
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(140, Math.max(40, el.scrollHeight))}px`;
+    }
+    if (askInput) {
+      autoSizeTextarea(askInput);
+      askInput.oninput = () => {
+        hubState.composerDraft = askInput.value;
+        autoSizeTextarea(askInput);
+      };
+      askInput.onkeydown = (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          submitAsk(askInput.value);
+        }
+      };
+    }
+
     async function submitAsk(qText) {
       const q = String(qText || '').trim();
       if (!q && !hubState.pendingFile) {
-        notifyToast('Type a command or attach an Excel attendance file first.', true);
+        notifyToast('Type a message or attach an Excel attendance file first.', true);
         return;
       }
+      const fileSnap = hubState.pendingFile;
+      const reportSnap = hubState.selectedReportId || '';
+      hubState.composerDraft = '';
+      hubState.pendingUserBubble = {
+        text: q || (fileSnap ? `Analyze ${fileSnap.name}` : ''),
+        filename: fileSnap ? fileSnap.name : '',
+        report_id: reportSnap,
+        ts: new Date().toISOString()
+      };
       hubState.chatBusy = true;
       refreshHubInPlace();
       try {
@@ -1338,24 +1662,35 @@
           body: {
             message: q,
             month: window.HRMS_ACTIVE_MONTH?.() || '',
-            file_base64: hubState.pendingFile ? hubState.pendingFile.base64 : '',
-            filename: hubState.pendingFile ? hubState.pendingFile.name : '',
-            report_id: hubState.selectedReportId || ''
+            thread_id: hubState.activeThreadId || '',
+            file_base64: fileSnap ? fileSnap.base64 : '',
+            filename: fileSnap ? fileSnap.name : '',
+            report_id: reportSnap
           }
         });
         if (r.ok && r.data?.ok) {
-          hubState.qaHistory.unshift(r.data);
-          if (hubState.qaHistory.length > 10) hubState.qaHistory.pop();
+          if (r.data.thread) {
+            hubState.activeThread = r.data.thread;
+            hubState.activeThreadId = r.data.thread.id;
+          }
+          if (Array.isArray(r.data.chat_threads)) {
+            hubState.chatThreads = r.data.chat_threads;
+          }
           hubState.pendingFile = null;
           await refreshGeminiMeta();
         } else {
+          hubState.composerDraft = q;
           notifyToast(r.data?.error || 'Assistant request failed', true);
         }
       } catch (err) {
+        hubState.composerDraft = q;
         notifyToast(`Assistant error: ${err.message}`, true);
       } finally {
         hubState.chatBusy = false;
+        hubState.pendingUserBubble = null;
         refreshHubInPlace();
+        const nextInp = document.getElementById('ai-hub-ask-input');
+        if (nextInp) nextInp.focus();
       }
     }
     if (askForm && askInput) {
@@ -1365,9 +1700,36 @@
       chip.onclick = () => submitAsk(chip.dataset.aiChip);
     });
 
-    root.querySelectorAll('[data-apply-att-idx]').forEach((btn) => {
+    function findAssistantResultByMsgId(msgId) {
+      const msgs = hubState.activeThread?.messages || [];
+      const found = msgs.find((m) => m.id === msgId);
+      return found ? found.result : null;
+    }
+
+    root.querySelectorAll('[data-copy-msg-id]').forEach((btn) => {
       btn.onclick = async () => {
-        const item = hubState.qaHistory[Number(btn.dataset.applyAttIdx)];
+        const res = findAssistantResultByMsgId(btn.dataset.copyMsgId);
+        if (!res) return;
+        const lines = [res.title || '', res.summary || ''];
+        if (Array.isArray(res.bullets) && res.bullets.length) {
+          lines.push(...res.bullets.map((b) => `- ${b}`));
+        }
+        const txt = lines.filter(Boolean).join('\n');
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(txt);
+            notifyToast('Copied response to clipboard.');
+          }
+        } catch (err) {
+          console.warn('[AI UI] clipboard copy warning:', err.message);
+          notifyToast('Copy blocked by browser permissions.', true);
+        }
+      };
+    });
+
+    root.querySelectorAll('[data-apply-att-msg-id]').forEach((btn) => {
+      btn.onclick = async () => {
+        const item = findAssistantResultByMsgId(btn.dataset.applyAttMsgId);
         if (!item || !item.rearranged_attendance?.length) return;
         const ok = await askConfirm(
           'Apply Rearranged Attendance?',
@@ -1390,9 +1752,9 @@
       };
     });
 
-    root.querySelectorAll('[data-apply-fix-idx]').forEach((btn) => {
+    root.querySelectorAll('[data-apply-fix-msg-id]').forEach((btn) => {
       btn.onclick = async () => {
-        const item = hubState.qaHistory[Number(btn.dataset.applyFixIdx)];
+        const item = findAssistantResultByMsgId(btn.dataset.applyFixMsgId);
         if (!item || !item.proposed_fixes?.length) return;
         const ok = await askConfirm(
           'Apply ERP Fixes?',

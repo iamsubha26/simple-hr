@@ -25,7 +25,11 @@ const DATA_DIR = path.join(PAYROLL_ROOT, 'data');
 const DEFAULT_CONFIG_PATH = path.join(DATA_DIR, 'ai_gemini_config.json');
 const DEFAULT_RULES_PATH = path.join(DATA_DIR, 'ai_behavior_rules.json');
 const DEFAULT_LOGS_PATH = path.join(DATA_DIR, 'ai_gemini_logs.jsonl');
+const DEFAULT_CHAT_HISTORY_PATH = path.join(DATA_DIR, 'ai_chat_history.json');
 const MAX_LOG_ENTRIES = 200;
+const MAX_CHAT_THREADS = 50;
+const MAX_MESSAGES_PER_THREAD = 60;
+const MAX_CONTEXT_TURNS = 8;
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const DEPRECATED_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-2.0-flash-lite']);
@@ -597,12 +601,15 @@ function extractJsonFromModelText(rawText) {
   return null;
 }
 
-function callGeminiApi({ apiKey, model = DEFAULT_GEMINI_MODEL, systemInstruction = '', userPrompt = '', timeoutMs = 45000, expectJson = true }) {
+function callGeminiApi({ apiKey, model = DEFAULT_GEMINI_MODEL, systemInstruction = '', userPrompt = '', historyContents = [], timeoutMs = 45000, expectJson = true }) {
   return new Promise((resolve, reject) => {
     if (!apiKey) return reject(new Error('Gemini API key is not configured'));
     const activeModel = normalizeGeminiModel(model);
+    const priorTurns = Array.isArray(historyContents)
+      ? historyContents.filter((t) => t && (t.role === 'user' || t.role === 'model') && Array.isArray(t.parts) && t.parts.length)
+      : [];
     const bodyObj = {
-      contents: [{ role: 'user', parts: [{ text: String(userPrompt || '') }] }],
+      contents: [...priorTurns, { role: 'user', parts: [{ text: String(userPrompt || '') }] }],
       generationConfig: {
         maxOutputTokens: 8192
       }
@@ -666,6 +673,7 @@ async function callGeminiWithFailover({
   model,
   systemInstruction,
   userPrompt,
+  historyContents = [],
   timeoutMs = 45000,
   expectJson = true,
   configPath = DEFAULT_CONFIG_PATH,
@@ -698,6 +706,7 @@ async function callGeminiWithFailover({
         model: normalizeGeminiModel(model || cfg.model),
         systemInstruction,
         userPrompt,
+        historyContents,
         timeoutMs,
         expectJson
       });
@@ -1067,6 +1076,172 @@ const SUPPORTED_FIX_TYPES = new Set([
   'update_employee', 'update_attendance', 'add_department', 'add_branch', 'create_rule', 'recalc_month'
 ]);
 
+// ============================================================================
+// 5b. Persistent Multi-Turn Chat History Store (data/ai_chat_history.json)
+// ============================================================================
+function loadChatHistoryDoc(historyPath = DEFAULT_CHAT_HISTORY_PATH) {
+  const empty = { version: 1, threads: [], updated_at: null };
+  if (!fs.existsSync(historyPath)) return empty;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(historyPath, 'utf8'));
+    if (!parsed || !Array.isArray(parsed.threads)) return empty;
+    return { ...empty, ...parsed };
+  } catch (err) {
+    console.warn('[Gemini] Chat history read warning:', err.message);
+    return empty;
+  }
+}
+
+function saveChatHistoryDoc(doc, historyPath = DEFAULT_CHAT_HISTORY_PATH) {
+  const threads = Array.isArray(doc.threads) ? doc.threads.slice(0, MAX_CHAT_THREADS) : [];
+  const next = { version: 1, threads, updated_at: new Date().toISOString() };
+  writeJsonAtomic(historyPath, next);
+  return next;
+}
+
+function deriveThreadTitle(text, filename = '') {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (clean) return clean.length > 54 ? `${clean.slice(0, 51)}…` : clean;
+  if (filename) return `Excel: ${String(filename).slice(0, 44)}`;
+  return 'New Chat';
+}
+
+function summarizeChatThread(t) {
+  const msgs = Array.isArray(t.messages) ? t.messages : [];
+  const lastMsg = msgs[msgs.length - 1];
+  const previewRaw = lastMsg
+    ? (lastMsg.role === 'assistant' ? (lastMsg.result?.summary || lastMsg.result?.title || lastMsg.text || '') : (lastMsg.text || lastMsg.filename || ''))
+    : '';
+  return {
+    id: t.id,
+    title: t.title || 'New Chat',
+    created_at: t.created_at || null,
+    updated_at: t.updated_at || t.created_at || null,
+    message_count: msgs.length,
+    preview: String(previewRaw).replace(/\s+/g, ' ').trim().slice(0, 90)
+  };
+}
+
+function listChatThreads(historyPath = DEFAULT_CHAT_HISTORY_PATH) {
+  const doc = loadChatHistoryDoc(historyPath);
+  const sorted = [...doc.threads].sort((a, b) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')));
+  return { ok: true, threads: sorted.map(summarizeChatThread) };
+}
+
+function getChatThread(threadId, historyPath = DEFAULT_CHAT_HISTORY_PATH) {
+  const doc = loadChatHistoryDoc(historyPath);
+  const found = doc.threads.find((t) => t.id === threadId);
+  if (!found) throw new Error('Chat thread not found');
+  return { ok: true, thread: found };
+}
+
+function createChatThread({ title = 'New Chat' } = {}, historyPath = DEFAULT_CHAT_HISTORY_PATH) {
+  const doc = loadChatHistoryDoc(historyPath);
+  const now = new Date().toISOString();
+  const thread = {
+    id: `chat_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+    title: String(title || '').trim().slice(0, 80) || 'New Chat',
+    created_at: now,
+    updated_at: now,
+    messages: []
+  };
+  doc.threads.unshift(thread);
+  saveChatHistoryDoc(doc, historyPath);
+  return { ok: true, thread, threads: listChatThreads(historyPath).threads };
+}
+
+function renameChatThread(threadId, title, historyPath = DEFAULT_CHAT_HISTORY_PATH) {
+  const clean = String(title || '').trim().slice(0, 80);
+  if (!clean) throw new Error('Chat title cannot be empty');
+  const doc = loadChatHistoryDoc(historyPath);
+  const found = doc.threads.find((t) => t.id === threadId);
+  if (!found) throw new Error('Chat thread not found');
+  found.title = clean;
+  found.updated_at = new Date().toISOString();
+  saveChatHistoryDoc(doc, historyPath);
+  return { ok: true, thread: found, threads: listChatThreads(historyPath).threads };
+}
+
+function deleteChatThread(threadId, historyPath = DEFAULT_CHAT_HISTORY_PATH) {
+  const doc = loadChatHistoryDoc(historyPath);
+  const idx = doc.threads.findIndex((t) => t.id === threadId);
+  if (idx < 0) throw new Error('Chat thread not found');
+  doc.threads.splice(idx, 1);
+  saveChatHistoryDoc(doc, historyPath);
+  return { ok: true, threads: listChatThreads(historyPath).threads };
+}
+
+function clearChatHistory(historyPath = DEFAULT_CHAT_HISTORY_PATH) {
+  saveChatHistoryDoc({ version: 1, threads: [] }, historyPath);
+  return { ok: true, threads: [] };
+}
+
+function buildHistoryContents(thread) {
+  if (!thread || !Array.isArray(thread.messages) || !thread.messages.length) return [];
+  const recent = thread.messages.slice(-MAX_CONTEXT_TURNS);
+  const out = [];
+  for (const m of recent) {
+    if (m.role === 'user') {
+      const parts = [String(m.text || '').trim()];
+      if (m.filename) parts.push(`[Attached file: ${m.filename}]`);
+      if (m.report_id) parts.push(`[Attached report: ${m.report_id}]`);
+      const txt = parts.filter(Boolean).join(' ');
+      if (txt) out.push({ role: 'user', parts: [{ text: txt }] });
+    } else if (m.role === 'assistant') {
+      const r = m.result || {};
+      const summaryPieces = [
+        r.title ? `Title: ${r.title}` : '',
+        r.summary ? `Answer: ${r.summary}` : (m.text || ''),
+        Array.isArray(r.bullets) && r.bullets.length ? `Points: ${r.bullets.slice(0, 5).join('; ')}` : ''
+      ].filter(Boolean);
+      const txt = summaryPieces.join('\n').slice(0, 1400);
+      if (txt) out.push({ role: 'model', parts: [{ text: txt }] });
+    }
+  }
+  return out;
+}
+
+function appendChatExchange({ threadId = '', userMessage = '', filename = '', reportId = '', assistantResult = null, historyPath = DEFAULT_CHAT_HISTORY_PATH }) {
+  const doc = loadChatHistoryDoc(historyPath);
+  const now = new Date().toISOString();
+  let thread = threadId ? doc.threads.find((t) => t.id === threadId) : null;
+  if (!thread) {
+    thread = {
+      id: `chat_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+      title: deriveThreadTitle(userMessage, filename),
+      created_at: now,
+      updated_at: now,
+      messages: []
+    };
+    doc.threads.unshift(thread);
+  } else {
+    if ((!thread.title || thread.title === 'New Chat') && (!thread.messages || thread.messages.length === 0)) {
+      thread.title = deriveThreadTitle(userMessage, filename);
+    }
+    doc.threads = [thread, ...doc.threads.filter((t) => t.id !== thread.id)];
+  }
+
+  const userMsgObj = {
+    id: `msg_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
+    role: 'user',
+    ts: now,
+    text: String(userMessage || '').trim() || (filename ? `Analyze ${filename}` : 'Check ERP workspace'),
+    filename: String(filename || ''),
+    report_id: String(reportId || '')
+  };
+  const asstMsgObj = {
+    id: `msg_${(Date.now() + 1).toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
+    role: 'assistant',
+    ts: new Date().toISOString(),
+    text: String(assistantResult?.summary || assistantResult?.title || ''),
+    result: assistantResult
+  };
+  thread.messages = [...(thread.messages || []), userMsgObj, asstMsgObj].slice(-MAX_MESSAGES_PER_THREAD);
+  thread.updated_at = asstMsgObj.ts;
+  saveChatHistoryDoc(doc, historyPath);
+  return { thread, threads: listChatThreads(historyPath).threads };
+}
+
 async function runGeminiAssistantChat({
   store,
   message = '',
@@ -1074,9 +1249,11 @@ async function runGeminiAssistantChat({
   fileBase64 = '',
   filename = '',
   reportId = '',
+  threadId = '',
   configPath = DEFAULT_CONFIG_PATH,
   rulesPath = DEFAULT_RULES_PATH,
   logsPath = DEFAULT_LOGS_PATH,
+  historyPath = DEFAULT_CHAT_HISTORY_PATH,
   apiCaller = callGeminiApi
 }) {
   const t0 = Date.now();
@@ -1084,6 +1261,12 @@ async function runGeminiAssistantChat({
   const apiKey = getDecryptedApiKey(configPath);
   const activeRules = cfg.auto_apply_rules !== false ? getActiveBehaviorRules(rulesPath) : [];
   const context = buildSafeCompanyContext(store, month, reportId);
+
+  let existingThread = null;
+  if (threadId) {
+    try { existingThread = getChatThread(threadId, historyPath).thread; } catch (err) { console.warn('[Gemini] Thread lookup warning:', err.message); }
+  }
+  const historyContents = buildHistoryContents(existingThread);
 
   let parsedFile = null;
   if (fileBase64) {
@@ -1096,19 +1279,19 @@ async function runGeminiAssistantChat({
     const localAns = answerDatabaseQuestion(store, message || 'Show payroll summary and anomalies', { activeMonth: context.active_month });
     const bullets = [...(localAns.bullets || [])];
     if (parsedFile) {
-      bullets.unshift(`Parsed "${parsedFile.filename}" (${parsedFile.total_rows} rows across ${parsedFile.sheet_names.length} sheet(s): ${parsedFile.sheet_names.join(', ')}). Click "Manage Gemini Keys & Logs" above to enable Gemini API for automatic rearrangement and department-wise late-mark math.`);
+      bullets.unshift(`Parsed "${parsedFile.filename}" (${parsedFile.total_rows} rows across ${parsedFile.sheet_names.length} sheet(s): ${parsedFile.sheet_names.join(', ')}). Click "Gemini Keys & Logs" above to enable Gemini API for automatic rearrangement and department-wise late-mark math.`);
     }
     if (activeRules.length) {
       bullets.push(`${activeRules.length} Constant AI Behavior Rule(s) are saved and ready — they will automatically execute on every Gemini API call.`);
     }
-    return {
+    const fallbackResult = {
       ok: true,
       engine: 'on-device-fallback',
       model: 'local-sentinel',
       question: message || (parsedFile ? `Uploaded ${parsedFile.filename}` : 'Workspace overview'),
       title: parsedFile ? `File Parsed Locally: ${parsedFile.filename}` : (localAns.title || 'On-Device Assistant'),
       summary: parsedFile
-        ? 'Your Excel file was parsed cleanly on this device. Open "Manage Gemini Keys & Logs" to activate your Gemini API key for full AI rearrangement and 1-click ERP fixes.'
+        ? 'Your Excel file was parsed cleanly on this device. Open "Gemini Keys & Logs" to activate your Gemini API key for full AI rearrangement and 1-click ERP fixes.'
         : (localAns.summary || 'Instant on-device answer (Gemini API is paused or not configured).'),
       bullets,
       department_summary: [],
@@ -1120,6 +1303,15 @@ async function runGeminiAssistantChat({
       target_view: localAns.target_view || 'ai',
       latency_ms: Date.now() - t0
     };
+    const persisted = appendChatExchange({
+      threadId: existingThread ? existingThread.id : '',
+      userMessage: message,
+      filename: parsedFile ? parsedFile.filename : filename,
+      reportId,
+      assistantResult: fallbackResult,
+      historyPath
+    });
+    return { ...fallbackResult, thread_id: persisted.thread.id, thread: persisted.thread, chat_threads: persisted.threads };
   }
 
   const { systemInstruction, userPrompt } = buildGeminiPrompts({ message, context, activeRules, parsedFile });
@@ -1127,6 +1319,7 @@ async function runGeminiAssistantChat({
     model: normalizeGeminiModel(cfg.model),
     systemInstruction,
     userPrompt,
+    historyContents,
     timeoutMs: 45000,
     expectJson: true,
     configPath,
@@ -1191,7 +1384,7 @@ async function runGeminiAssistantChat({
         })
     : [];
 
-  return {
+  const resultObj = {
     ok: true,
     engine: 'gemini-api',
     model: normalizeGeminiModel(cfg.model),
@@ -1208,6 +1401,16 @@ async function runGeminiAssistantChat({
     target_view: String(data.target_view || (rearranged.length ? 'attendance' : 'ai')),
     latency_ms: Date.now() - t0
   };
+
+  const persisted = appendChatExchange({
+    threadId: existingThread ? existingThread.id : '',
+    userMessage: message,
+    filename: parsedFile ? parsedFile.filename : filename,
+    reportId,
+    assistantResult: resultObj,
+    historyPath
+  });
+  return { ...resultObj, thread_id: persisted.thread.id, thread: persisted.thread, chat_threads: persisted.threads };
 }
 
 // ============================================================================
@@ -1419,7 +1622,7 @@ function applyProposedFixesToStore(store, { month, fixes = [], rulesPath = DEFAU
   return { ok: true, applied_count: applied, skipped_count: skipped, details };
 }
 
-function getAssistantMeta(store, configPath = DEFAULT_CONFIG_PATH, rulesPath = DEFAULT_RULES_PATH, logsPath = DEFAULT_LOGS_PATH) {
+function getAssistantMeta(store, configPath = DEFAULT_CONFIG_PATH, rulesPath = DEFAULT_RULES_PATH, logsPath = DEFAULT_LOGS_PATH, historyPath = DEFAULT_CHAT_HISTORY_PATH) {
   const normalized = ensureCompaniesModel(store);
   const activeCmp = getActiveCompany(normalized);
   const departments = Array.from(new Set([
@@ -1432,6 +1635,7 @@ function getAssistantMeta(store, configPath = DEFAULT_CONFIG_PATH, rulesPath = D
     gemini: getSanitizedGeminiConfig(configPath),
     rules: listBehaviorRules(rulesPath),
     logs: listGeminiLogs({ limit: 50 }, logsPath),
+    chat_threads: listChatThreads(historyPath).threads,
     departments,
     reports: (catalog.reports || []).map((r) => ({ id: r.id, title: r.title }))
   };
@@ -1444,6 +1648,7 @@ module.exports = {
   DEFAULT_CONFIG_PATH,
   DEFAULT_RULES_PATH,
   DEFAULT_LOGS_PATH,
+  DEFAULT_CHAT_HISTORY_PATH,
   loadGeminiConfig,
   getSanitizedGeminiConfig,
   saveGeminiConfig,
@@ -1460,6 +1665,12 @@ module.exports = {
   updateBehaviorRule,
   deleteBehaviorRule,
   getActiveBehaviorRules,
+  listChatThreads,
+  getChatThread,
+  createChatThread,
+  renameChatThread,
+  deleteChatThread,
+  clearChatHistory,
   parseAttendanceFileForAssistant,
   buildSafeCompanyContext,
   buildGeminiPrompts,
