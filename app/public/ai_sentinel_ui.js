@@ -345,13 +345,21 @@
         if (!wrap.contains(e.target) && !path.includes(wrap)) closePanel();
       });
       document.addEventListener('keydown', (e) => {
+        if ((e.metaKey || e.ctrlKey) && String(e.key || '').toLowerCase() === 'j') {
+          e.preventDefault();
+          toggleCopilot();
+          return;
+        }
         if (e.key === 'Escape') {
           if (hubState.modalOpen) closeGeminiModal();
+          else if (hubState.copilotOpen) closeCopilot();
           else if (uiState.panelOpen) closePanel();
         }
       });
     }
 
+    ensureCopilotMount();
+    renderCopilotFab();
     runScan({ triggerPopups: true, recordLearning: true });
     if (uiState.pollTimer) clearInterval(uiState.pollTimer);
     uiState.pollTimer = setInterval(() => {
@@ -394,7 +402,10 @@
     testBanner: null,
     modalOpen: false,
     modalTab: 'keys', // 'keys' | 'logs' | 'local'
-    modalBusy: false
+    modalBusy: false,
+    copilotOpen: false,
+    copilotLoaded: false,
+    currentView: 'dashboard'
   };
 
   function saveLastThreadId(id) {
@@ -1506,7 +1517,7 @@
     if (memToggleBtn) {
       memToggleBtn.addEventListener('click', () => {
         hubState.useMemory = hubState.useMemory === false;
-        toast(hubState.useMemory ? 'Conversation memory enabled — assistant will remember earlier messages.' : 'Conversation memory paused for next message.');
+        notifyToast(hubState.useMemory ? 'Conversation memory enabled — assistant will remember earlier messages.' : 'Conversation memory paused for next message.');
         refreshHubInPlace();
       });
     }
@@ -1935,11 +1946,590 @@
     });
   }
 
+  // ==========================================================================
+  // Everywhere Interactive AI Copilot (Floating FAB + Slide-Over Drawer)
+  // Available in every module with module-aware prompts, Excel upload,
+  // shared multi-turn conversation memory, and 1-click live ERP fixes.
+  // ==========================================================================
+  const MODULE_COPILOT_PRESETS = {
+    dashboard: {
+      label: 'Dashboard',
+      shortLabel: 'Dashboard',
+      chips: [
+        'Scan my full ERP and highlight top urgent issues',
+        'Summarize active month payroll cost by branch',
+        'What should I fix before locking this month?'
+      ]
+    },
+    payroll: {
+      label: 'Monthly Payroll',
+      shortLabel: 'Payroll',
+      chips: [
+        'Check this month payroll for anomalies or missing bank details',
+        'Explain PF, ESI & P.Tax deductions for this month',
+        'Recalculate active month payroll with my current rules'
+      ]
+    },
+    employees: {
+      label: 'Employees',
+      shortLabel: 'Employees',
+      chips: [
+        'Find active staff missing bank account or IFSC code',
+        'Audit employee branch and department assignments',
+        'Compare Reverse CTC vs Standard Gross staff count'
+      ]
+    },
+    increments: {
+      label: 'Salary Raises',
+      shortLabel: 'Raises',
+      chips: [
+        'Summarize FY salary increments and annual cost impact',
+        'Which active staff have not received an increment yet?',
+        'Explain how increments adjust Reverse CTC bands'
+      ]
+    },
+    attendance: {
+      label: 'Attendance & Leaves',
+      shortLabel: 'Attendance',
+      chips: [
+        'Check short attendance and late-mark deductions this month',
+        'Apply my branch-wise constant late-mark rules to active month',
+        'Which employees have low Casual Leave (CL) balances?'
+      ]
+    },
+    reports: {
+      label: 'Reports',
+      shortLabel: 'Reports',
+      chips: [
+        'Summarize this month payroll and branch cost breakdown',
+        'Compare branch-wise attendance and payout efficiency',
+        'Check if statutory reports are ready for export'
+      ]
+    },
+    compliance: {
+      label: 'Tax & Compliance',
+      shortLabel: 'Compliance',
+      chips: [
+        'Check EPF, ESIC and WB P.Tax compliance readiness',
+        'List staff eligible for PF or ESI who need review',
+        'Summarize total government statutory deposit this month'
+      ]
+    },
+    operations: {
+      label: 'Loans & Bank Matching',
+      shortLabel: 'Loans',
+      chips: [
+        'Summarize pending advances and loan deductions this month',
+        'Check bank payout readiness across all branches',
+        'Flag any employees on payment hold'
+      ]
+    },
+    company: {
+      label: 'Company & Branches',
+      shortLabel: 'Company',
+      chips: [
+        'List all branches and departments with active headcount',
+        'Help me set up a new branch-wise constant AI rule',
+        'Check if any branch is missing shift timings'
+      ]
+    },
+    settings: {
+      label: 'Payroll Rules',
+      shortLabel: 'Rules',
+      chips: [
+        'Review my active PF, ESI, P.Tax and late-mark rules',
+        'Create a new branch-wise constant late-mark rule',
+        'Explain Reverse CTC vs Standard Gross calculation'
+      ]
+    },
+    qa: {
+      label: 'Backups & Access',
+      shortLabel: 'Backups',
+      chips: [
+        'Run a quick health check across my ERP workspace',
+        'Check active data hygiene and missing employee fields',
+        'Summarize my Gemini API usage and constant rules'
+      ]
+    },
+    ai: {
+      label: 'Smart Assistant',
+      shortLabel: 'AI Studio',
+      chips: [
+        'Scan my full ERP and suggest 1-click fixes',
+        'Analyze an uploaded attendance Excel branch-wise',
+        'Summarize active month payroll by branch'
+      ]
+    }
+  };
+
+  function getModulePreset(view) {
+    return MODULE_COPILOT_PRESETS[view] || MODULE_COPILOT_PRESETS.dashboard;
+  }
+
+  function ensureCopilotMount() {
+    if (!document.getElementById('ai-copilot-fab')) {
+      const fab = document.createElement('button');
+      fab.type = 'button';
+      fab.id = 'ai-copilot-fab';
+      fab.className = 'ai-copilot-fab no-print';
+      fab.setAttribute('aria-label', 'Open Smart Assistant Copilot');
+      fab.setAttribute('aria-expanded', 'false');
+      fab.addEventListener('click', () => toggleCopilot());
+      document.body.appendChild(fab);
+    }
+    if (!document.getElementById('ai-copilot-backdrop')) {
+      const bd = document.createElement('div');
+      bd.id = 'ai-copilot-backdrop';
+      bd.className = 'ai-copilot-backdrop no-print';
+      bd.addEventListener('click', () => closeCopilot());
+      document.body.appendChild(bd);
+    }
+    if (!document.getElementById('ai-copilot-drawer')) {
+      const dr = document.createElement('aside');
+      dr.id = 'ai-copilot-drawer';
+      dr.className = 'ai-copilot-drawer no-print';
+      dr.setAttribute('role', 'dialog');
+      dr.setAttribute('aria-label', 'Smart Assistant Copilot');
+      document.body.appendChild(dr);
+    }
+  }
+
+  function renderCopilotFab() {
+    ensureCopilotMount();
+    const fab = document.getElementById('ai-copilot-fab');
+    if (!fab) return;
+    const hideFab = hubState.currentView === 'ai' || hubState.copilotOpen;
+    fab.classList.toggle('is-hidden', hideFab);
+    fab.setAttribute('aria-expanded', hubState.copilotOpen ? 'true' : 'false');
+    const preset = getModulePreset(hubState.currentView);
+    const unread = Number(uiState.lastResult?.counts?.unread || 0);
+    fab.innerHTML = `
+      <span class="ai-copilot-fab-dot" aria-hidden="true"></span>
+      <span class="ai-copilot-fab-main">Ask AI</span>
+      <span class="ai-copilot-fab-mod">${esc(preset.shortLabel)}</span>
+      ${unread > 0 ? `<span class="ai-copilot-fab-badge" title="${unread} unread ${unread === 1 ? 'alert' : 'alerts'}">${unread}</span>` : '<span class="ai-copilot-fab-kbd">&#8984;J</span>'}
+    `;
+  }
+
+  function syncCopilotUI() {
+    renderCopilotFab();
+    if (hubState.copilotOpen) renderCopilotDrawer();
+    if (hubState.currentView === 'ai') refreshHubInPlace();
+  }
+
+  async function openCopilot() {
+    ensureCopilotMount();
+    if (hubState.currentView === 'ai') return;
+    hubState.copilotOpen = true;
+    document.getElementById('ai-copilot-backdrop')?.classList.add('open');
+    document.getElementById('ai-copilot-drawer')?.classList.add('open');
+    renderCopilotFab();
+    renderCopilotDrawer();
+    if (!hubState.copilotLoaded || !hubState.geminiConfig) {
+      hubState.copilotLoaded = true;
+      await refreshGeminiMeta();
+      if (hubState.copilotOpen) renderCopilotDrawer();
+    }
+    const inp = document.getElementById('ai-copilot-input');
+    if (inp) inp.focus();
+  }
+
+  function closeCopilot() {
+    hubState.copilotOpen = false;
+    document.getElementById('ai-copilot-backdrop')?.classList.remove('open');
+    document.getElementById('ai-copilot-drawer')?.classList.remove('open');
+    renderCopilotFab();
+  }
+
+  function toggleCopilot() {
+    if (hubState.currentView === 'ai') {
+      const inp = document.getElementById('ai-hub-ask-input');
+      if (inp) inp.focus();
+      return;
+    }
+    if (hubState.copilotOpen) closeCopilot();
+    else openCopilot();
+  }
+
+  function onViewChanged(view) {
+    hubState.currentView = String(view || 'dashboard');
+    if (hubState.currentView === 'ai' && hubState.copilotOpen) {
+      closeCopilot();
+    }
+    renderCopilotFab();
+    if (hubState.copilotOpen) renderCopilotDrawer();
+  }
+
+  async function sendCopilotAsk(qText) {
+    const q = String(qText || '').trim();
+    if (!q && !hubState.pendingFile) {
+      notifyToast('Type a question or attach an Excel attendance file first.', true);
+      return;
+    }
+    const fileSnap = hubState.pendingFile;
+    const preset = getModulePreset(hubState.currentView);
+    const contextPrefix = hubState.currentView && hubState.currentView !== 'ai'
+      ? `[Current screen: ${preset.label}] `
+      : '';
+    hubState.composerDraft = '';
+    hubState.pendingUserBubble = {
+      text: q || (fileSnap ? `Analyze ${fileSnap.name}` : ''),
+      filename: fileSnap ? fileSnap.name : '',
+      report_id: '',
+      ts: new Date().toISOString()
+    };
+    hubState.chatBusy = true;
+    renderCopilotDrawer();
+    try {
+      const r = await sentinelFetch('/api/ai/gemini/chat', {
+        method: 'POST',
+        body: {
+          message: q ? `${contextPrefix}${q}` : '',
+          month: window.HRMS_ACTIVE_MONTH?.() || '',
+          thread_id: hubState.activeThreadId || '',
+          use_memory: hubState.useMemory !== false,
+          file_base64: fileSnap ? fileSnap.base64 : '',
+          filename: fileSnap ? fileSnap.name : '',
+          report_id: ''
+        }
+      });
+      if (r.ok && r.data?.ok) {
+        if (r.data.thread) {
+          hubState.activeThread = r.data.thread;
+          hubState.activeThreadId = r.data.thread.id;
+          saveLastThreadId(r.data.thread.id);
+        }
+        if (Array.isArray(r.data.chat_threads)) {
+          hubState.chatThreads = r.data.chat_threads;
+        }
+        hubState.pendingFile = null;
+        await refreshGeminiMeta();
+      } else {
+        hubState.composerDraft = q;
+        notifyToast(r.data?.error || 'Assistant request failed', true);
+      }
+    } catch (err) {
+      hubState.composerDraft = q;
+      notifyToast(`Assistant error: ${err.message}`, true);
+    } finally {
+      hubState.chatBusy = false;
+      hubState.pendingUserBubble = null;
+      syncCopilotUI();
+      const nextInp = document.getElementById('ai-copilot-input');
+      if (nextInp && hubState.copilotOpen) nextInp.focus();
+    }
+  }
+
+  function renderCopilotDrawer() {
+    const drawer = document.getElementById('ai-copilot-drawer');
+    if (!drawer) return;
+    const preset = getModulePreset(hubState.currentView);
+    const g = hubState.geminiConfig || { configured: false, enabled: false, model: 'gemini-3.5-flash-lite' };
+    const badge = getGeminiStatusBadge(g);
+    const activeMonth = window.HRMS_ACTIVE_MONTH?.() || '';
+    const activeThread = hubState.activeThread;
+    const messages = Array.isArray(activeThread?.messages) ? activeThread.messages : [];
+    const threads = Array.isArray(hubState.chatThreads) ? hubState.chatThreads : [];
+    const activeRulesCount = (hubState.rulesData?.rules || []).filter((r) => r.is_active !== false).length;
+
+    drawer.innerHTML = `
+      <header class="ai-copilot-head">
+        <div class="ai-copilot-head-top">
+          <div class="ai-copilot-brand">
+            <span class="ai-copilot-fab-dot" aria-hidden="true"></span>
+            <div>
+              <div class="ai-copilot-title">Smart Assistant Copilot</div>
+              <div class="ai-copilot-sub">Helping in <strong>${esc(preset.label)}</strong> · ${activeRulesCount} constant rule(s)</div>
+            </div>
+          </div>
+          <div class="ai-copilot-head-actions">
+            <button type="button" class="btn btn-xs" id="btn-copilot-expand" title="Open full 2-pane Smart Assistant Studio">Full Studio</button>
+            <button type="button" class="btn btn-xs" id="btn-copilot-keys" title="Gemini API Keys & Logs">Keys</button>
+            <button type="button" class="btn btn-xs" id="btn-copilot-close" aria-label="Close Copilot">&times;</button>
+          </div>
+        </div>
+        <div class="ai-copilot-toolbar">
+          <select id="ai-copilot-thread-sel" class="ai-copilot-thread-sel" aria-label="Switch conversation">
+            <option value="">+ New Conversation</option>
+            ${threads.slice(0, 20).map((t) => `<option value="${esc(t.id)}" ${t.id === hubState.activeThreadId ? 'selected' : ''}>${esc(t.title)} (${t.message_count || 0})</option>`).join('')}
+          </select>
+          <button type="button" class="btn btn-xs ai-memory-pill ${hubState.useMemory !== false ? 'is-on' : 'is-off'}" id="btn-copilot-memory" title="Toggle multi-turn memory">
+            <span class="ai-memory-dot" aria-hidden="true"></span>${hubState.useMemory !== false ? `Mem (${Math.min(messages.length, 24)})` : 'Mem Off'}
+          </button>
+          <span class="badge ${badge.cls}">${esc(badge.text)}</span>
+        </div>
+      </header>
+
+      <div class="ai-copilot-chips-bar">
+        <span class="ai-copilot-chips-lbl">Quick actions for ${esc(preset.shortLabel)}:</span>
+        <div class="ai-copilot-chips-list">
+          ${preset.chips.map((c) => `<button type="button" class="ai-copilot-chip" data-copilot-chip="${esc(c)}">${esc(c)}</button>`).join('')}
+        </div>
+      </div>
+
+      <div class="ai-copilot-stream" id="ai-copilot-stream">
+        ${(messages.length || hubState.pendingUserBubble) ? `
+          ${messages.map((m) => m.role === 'user' ? `
+            <div class="ai-msg-row ai-msg-row-user">
+              <div class="ai-msg-bubble ai-msg-user">
+                ${m.filename ? `<div class="ai-msg-attach-row"><span class="ai-msg-attach-chip">&#128196; ${esc(m.filename)}</span></div>` : ''}
+                <div class="ai-msg-text">${esc(String(m.text || '').replace(/^\[Current screen:[^\]]+\]\s*/i, ''))}</div>
+                <div class="ai-msg-time-user">${esc(formatChatTime(m.ts))}</div>
+              </div>
+            </div>
+          ` : `
+            <div class="ai-msg-row ai-msg-row-assistant">
+              <div class="ai-msg-avatar" aria-hidden="true">AI</div>
+              <div class="ai-msg-bubble ai-msg-assistant">
+                ${renderAssistantBubbleBody(m, activeMonth)}
+              </div>
+            </div>
+          `).join('')}
+          ${hubState.chatBusy && hubState.pendingUserBubble ? `
+            <div class="ai-msg-row ai-msg-row-user">
+              <div class="ai-msg-bubble ai-msg-user">
+                ${hubState.pendingUserBubble.filename ? `<div class="ai-msg-attach-row"><span class="ai-msg-attach-chip">&#128196; ${esc(hubState.pendingUserBubble.filename)}</span></div>` : ''}
+                <div class="ai-msg-text">${esc(hubState.pendingUserBubble.text)}</div>
+                <div class="ai-msg-time-user">Sending…</div>
+              </div>
+            </div>
+            <div class="ai-msg-row ai-msg-row-assistant">
+              <div class="ai-msg-avatar" aria-hidden="true">AI</div>
+              <div class="ai-msg-bubble ai-msg-assistant ai-typing-bubble">
+                <span class="ai-typing-dots" aria-label="Assistant is thinking"><i></i><i></i><i></i></span>
+                <span class="ai-typing-label">Thinking with ${esc(preset.label)} context…</span>
+              </div>
+            </div>
+          ` : ''}
+        ` : `
+          <div class="ai-copilot-empty">
+            <div class="ai-copilot-empty-title">Ready to help in ${esc(preset.label)}</div>
+            <p>Ask any question, upload an attendance Excel/CSV, or click a quick action above. Your conversation memory and branch-wise rules stay active across every module.</p>
+          </div>
+        `}
+      </div>
+
+      <form id="ai-copilot-form" class="ai-copilot-composer">
+        ${hubState.pendingFile ? `
+          <div class="ai-composer-attachments">
+            <span class="ai-attach-pill">&#128196; ${esc(hubState.pendingFile.name)} <button type="button" class="ai-attach-x" id="btn-copilot-clear-file" aria-label="Remove file">&times;</button></span>
+          </div>
+        ` : ''}
+        <div class="ai-copilot-input-row">
+          <input type="file" id="ai-copilot-file-in" accept=".xlsx,.xls,.csv" style="display:none" />
+          <button type="button" class="btn btn-sm" id="btn-copilot-attach" title="Upload Attendance Excel or CSV">&#128206;</button>
+          <textarea id="ai-copilot-input" class="ai-chat-textarea" rows="1" placeholder="Ask about ${esc(preset.label)}… (Enter to send)" ${hubState.chatBusy ? 'disabled' : ''}>${esc(hubState.composerDraft)}</textarea>
+          <button type="submit" class="btn btn-primary btn-sm" id="btn-copilot-send" ${hubState.chatBusy ? 'disabled' : ''}>${hubState.chatBusy ? '…' : 'Send'}</button>
+        </div>
+      </form>
+    `;
+
+    const stream = drawer.querySelector('#ai-copilot-stream');
+    if (stream) requestAnimationFrame(() => { stream.scrollTop = stream.scrollHeight; });
+
+    drawer.querySelector('#btn-copilot-close')?.addEventListener('click', closeCopilot);
+    drawer.querySelector('#btn-copilot-keys')?.addEventListener('click', () => openGeminiModal('keys'));
+    drawer.querySelector('#btn-copilot-expand')?.addEventListener('click', () => {
+      closeCopilot();
+      jumpToModule('ai');
+    });
+    drawer.querySelector('#btn-copilot-memory')?.addEventListener('click', () => {
+      hubState.useMemory = hubState.useMemory === false;
+      notifyToast(hubState.useMemory ? 'Conversation memory enabled.' : 'Conversation memory paused.');
+      renderCopilotDrawer();
+    });
+
+    const threadSel = drawer.querySelector('#ai-copilot-thread-sel');
+    if (threadSel) {
+      threadSel.onchange = async () => {
+        const val = threadSel.value;
+        if (!val) {
+          hubState.activeThreadId = '';
+          hubState.activeThread = null;
+          saveLastThreadId('');
+        } else {
+          await loadChatThread(val);
+        }
+        renderCopilotDrawer();
+      };
+    }
+
+    drawer.querySelectorAll('[data-copilot-chip]').forEach((chip) => {
+      chip.addEventListener('click', () => sendCopilotAsk(chip.dataset.copilotChip));
+    });
+
+    const attachBtn = drawer.querySelector('#btn-copilot-attach');
+    const fileIn = drawer.querySelector('#ai-copilot-file-in');
+    if (attachBtn && fileIn) {
+      attachBtn.onclick = () => fileIn.click();
+      fileIn.onchange = () => {
+        const f = fileIn.files?.[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || '');
+          const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+          hubState.pendingFile = { name: f.name, base64: b64 };
+          renderCopilotDrawer();
+        };
+        reader.readAsDataURL(f);
+      };
+    }
+    drawer.querySelector('#btn-copilot-clear-file')?.addEventListener('click', () => {
+      hubState.pendingFile = null;
+      renderCopilotDrawer();
+    });
+
+    drawer.ondragover = (e) => { e.preventDefault(); drawer.classList.add('is-dragover'); };
+    drawer.ondragleave = () => { drawer.classList.remove('is-dragover'); };
+    drawer.ondrop = (e) => {
+      e.preventDefault();
+      drawer.classList.remove('is-dragover');
+      const f = e.dataTransfer?.files?.[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+        hubState.pendingFile = { name: f.name, base64: b64 };
+        notifyToast(`Attached ${f.name} — click Send to analyze.`);
+        renderCopilotDrawer();
+      };
+      reader.readAsDataURL(f);
+    };
+
+    const form = drawer.querySelector('#ai-copilot-form');
+    const inp = drawer.querySelector('#ai-copilot-input');
+    if (inp) {
+      inp.oninput = () => {
+        hubState.composerDraft = inp.value;
+        inp.style.height = 'auto';
+        inp.style.height = `${Math.min(120, Math.max(38, inp.scrollHeight))}px`;
+      };
+      inp.onkeydown = (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          sendCopilotAsk(inp.value);
+        }
+      };
+    }
+    if (form && inp) {
+      form.onsubmit = (e) => { e.preventDefault(); sendCopilotAsk(inp.value); };
+    }
+
+    function findCopilotMsgResult(msgId) {
+      const msgs = hubState.activeThread?.messages || [];
+      const found = msgs.find((m) => m.id === msgId);
+      return found ? found.result : null;
+    }
+
+    drawer.querySelectorAll('[data-copy-msg-id]').forEach((btn) => {
+      btn.onclick = async () => {
+        const res = findCopilotMsgResult(btn.dataset.copyMsgId);
+        if (!res) return;
+        const txt = [res.title || '', res.summary || '', ...(res.bullets || []).map((b) => `- ${b}`)].filter(Boolean).join('\n');
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(txt);
+            notifyToast('Copied response to clipboard.');
+          }
+        } catch (err) { console.warn('[Copilot] copy warning:', err.message); }
+      };
+    });
+
+    drawer.querySelectorAll('[data-apply-att-msg-id]').forEach((btn) => {
+      btn.onclick = async () => {
+        const item = findCopilotMsgResult(btn.dataset.applyAttMsgId);
+        if (!item || !item.rearranged_attendance?.length) return;
+        const ok = await askConfirm(
+          'Apply Rearranged Attendance?',
+          `Update monthly attendance & recalculate payroll for ${item.active_month} (${item.rearranged_attendance.length} rows)?`,
+          'Apply to Payroll'
+        );
+        if (!ok) return;
+        const r = await sentinelFetch('/api/ai/gemini/apply-attendance', {
+          method: 'POST',
+          body: { month: item.active_month, rows: item.rearranged_attendance }
+        });
+        if (r.ok && r.data?.ok) {
+          notifyToast(`Attendance applied for ${r.data.month}: ${r.data.updated_count} updated, ${r.data.created_count} added.`);
+          if (typeof window.HRMS_V2?.reloadStore === 'function') await window.HRMS_V2.reloadStore();
+          await runScan({ triggerPopups: false, recordLearning: true });
+          syncCopilotUI();
+        } else {
+          notifyToast(r.data?.error || 'Could not apply attendance', true);
+        }
+      };
+    });
+
+    drawer.querySelectorAll('[data-apply-fix-msg-id]').forEach((btn) => {
+      btn.onclick = async () => {
+        const item = findCopilotMsgResult(btn.dataset.applyFixMsgId);
+        if (!item || !item.proposed_fixes?.length) return;
+        const ok = await askConfirm(
+          'Apply ERP Fixes?',
+          `Apply ${item.proposed_fixes.length} proposed fix(es) to your Simple HR ERP?`,
+          'Apply Fixes'
+        );
+        if (!ok) return;
+        const r = await sentinelFetch('/api/ai/gemini/apply-fixes', {
+          method: 'POST',
+          body: { month: item.active_month, fixes: item.proposed_fixes }
+        });
+        if (r.ok && r.data?.ok) {
+          notifyToast(`Applied ${r.data.applied_count} ERP fix(es) successfully.`);
+          if (typeof window.HRMS_V2?.reloadStore === 'function') await window.HRMS_V2.reloadStore();
+          await refreshGeminiMeta();
+          await runScan({ triggerPopups: false, recordLearning: true });
+          syncCopilotUI();
+        } else {
+          notifyToast(r.data?.error || 'Could not apply fixes', true);
+        }
+      };
+    });
+
+    drawer.querySelectorAll('[data-apply-one-fix]').forEach((btn) => {
+      btn.onclick = async () => {
+        const msgId = btn.dataset.fixMsgId;
+        const idx = Number(btn.dataset.applyOneFix);
+        const item = findCopilotMsgResult(msgId);
+        const fix = item?.proposed_fixes?.[idx];
+        if (!fix) return;
+        const ok = await askConfirm('Apply ERP Fix?', `${fix.label || fix.type}: set ${fix.field} to ${JSON.stringify(fix.new_value)}?`, 'Apply Fix');
+        if (!ok) return;
+        const r = await sentinelFetch('/api/ai/gemini/apply-fixes', {
+          method: 'POST',
+          body: { month: item.active_month, fixes: [fix] }
+        });
+        if (r.ok && r.data?.ok) {
+          notifyToast(`Applied fix: ${fix.label || fix.type}`);
+          if (typeof window.HRMS_V2?.reloadStore === 'function') await window.HRMS_V2.reloadStore();
+          await refreshGeminiMeta();
+          await runScan({ triggerPopups: false, recordLearning: true });
+          syncCopilotUI();
+        } else {
+          notifyToast(r.data?.error || 'Could not apply fix', true);
+        }
+      };
+    });
+
+    drawer.querySelectorAll('[data-hub-jump]').forEach((btn) => {
+      btn.onclick = () => {
+        closeCopilot();
+        jumpToModule(btn.dataset.hubJump);
+      };
+    });
+  }
+
   window.AI_SENTINEL = {
     start,
     scan: runScan,
     openPanel,
     closePanel,
+    openCopilot,
+    closeCopilot,
+    toggleCopilot,
+    onViewChanged,
     openGeminiModal,
     closeGeminiModal,
     loadHubData,

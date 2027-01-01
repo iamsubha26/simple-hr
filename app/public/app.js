@@ -4532,6 +4532,7 @@ function render() {
   animateKPIs();
   bindEvents();
   if (state.view === 'ai' && window.AI_SENTINEL) window.AI_SENTINEL.wireHubView();
+  window.AI_SENTINEL?.onViewChanged?.(state.view);
   enhanceWideTables(root);
   if (sameView) {
     if (savedScrolls.length) {
