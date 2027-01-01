@@ -1,9 +1,10 @@
 'use strict';
 
 // ============================================================================
-// Simple HR — Gemini API Assistant, Constant Behavior Rules & Excel Analyzer
+// Simple HR — Gemini API Assistant, Multi-Key Vault, Logs Manager,
+// Constant Behavior Rules, Excel Attendance Analyzer & Full-ERP Fixer
 // Zero external npm dependencies (pure Node.js built-ins).
-// All config & rules persist inside PAYROLL_ROOT/data/ (portable single folder).
+// All config, keys, rules & logs persist inside PAYROLL_ROOT/data/.
 // PII (PAN, Aadhaar, Bank Account, UAN) is NEVER sent to external APIs.
 // ============================================================================
 
@@ -15,14 +16,16 @@ const crypto = require('node:crypto');
 const { PAYROLL_ROOT } = require('./db');
 const { encryptPII, decryptPII } = require('./security');
 const { parseSpreadsheetBuffer } = require('./xlsx_engine');
-const { ensureCompaniesModel, getActiveCompany } = require('./company_engine');
+const { ensureCompaniesModel, getActiveCompany, addDepartment, addBranch } = require('./company_engine');
 const { recalcRecord, roundMoney } = require('./payroll_math');
 const { buildReportDataset, getReportCatalog } = require('./report_engine');
-const { answerDatabaseQuestion } = require('./ai_sentinel_engine');
+const { answerDatabaseQuestion, runSentinelScan } = require('./ai_sentinel_engine');
 
 const DATA_DIR = path.join(PAYROLL_ROOT, 'data');
 const DEFAULT_CONFIG_PATH = path.join(DATA_DIR, 'ai_gemini_config.json');
 const DEFAULT_RULES_PATH = path.join(DATA_DIR, 'ai_behavior_rules.json');
+const DEFAULT_LOGS_PATH = path.join(DATA_DIR, 'ai_gemini_logs.jsonl');
+const MAX_LOG_ENTRIES = 200;
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const DEPRECATED_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-2.0-flash-lite']);
@@ -31,6 +34,26 @@ const SUPPORTED_MODELS = [
   { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Smart & Complex Excel)' },
   { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Legacy Compatible)' }
 ];
+
+const RULE_CATEGORIES = [
+  { id: 'attendance', label: 'Attendance & Late Marks' },
+  { id: 'payroll', label: 'Payroll & Deductions' },
+  { id: 'excel', label: 'Excel Cleanup & Mapping' },
+  { id: 'reports', label: 'Reports & Summaries' },
+  { id: 'general', label: 'General AI Behavior' }
+];
+
+const ALLOWED_EMP_FIX_FIELDS = new Set([
+  'department', 'designation', 'branch', 'shift_name', 'status',
+  'base_gross', 'salary_mode', 'pf_enabled', 'esi_enabled', 'ptax_enabled',
+  'phone', 'email', 'doj'
+]);
+const ALLOWED_EMP_BOOL_FIELDS = new Set(['pf_enabled', 'esi_enabled', 'ptax_enabled']);
+const ALLOWED_EMP_NUM_FIELDS = new Set(['base_gross']);
+const ALLOWED_ATT_FIX_FIELDS = new Set([
+  'present_from_system', 'cl_used', 'late_deduction_days',
+  'advance_deduction', 'extra_h', 'extra_cl'
+]);
 
 function isLikelyFilePath(val) {
   const s = String(val || '').trim();
@@ -44,16 +67,20 @@ function normalizeGeminiModel(model) {
   return m;
 }
 
-const RULE_CATEGORIES = [
-  { id: 'attendance', label: 'Attendance & Late Marks' },
-  { id: 'payroll', label: 'Payroll & Deductions' },
-  { id: 'excel', label: 'Excel Cleanup & Mapping' },
-  { id: 'reports', label: 'Reports & Summaries' },
-  { id: 'general', label: 'General AI Behavior' }
-];
-
-const ALLOWED_EMP_FIX_FIELDS = new Set(['department', 'designation', 'branch', 'shift_name', 'status']);
-const ALLOWED_ATT_FIX_FIELDS = new Set(['present_from_system', 'cl_used', 'late_deduction_days', 'advance_deduction', 'extra_h', 'extra_cl']);
+function validateApiKeyString(raw) {
+  const trimmed = String(raw || '').trim().replace(/^["']|["']$/g, '');
+  if (!trimmed) throw new Error('Please paste your Gemini API key.');
+  if (isLikelyFilePath(trimmed)) {
+    throw new Error('That looks like a file path, not a Gemini API key. Copy your key from Google AI Studio (aistudio.google.com/apikey).');
+  }
+  if (/\s/.test(trimmed)) {
+    throw new Error('Gemini API keys cannot contain spaces or line breaks. Paste only the key string.');
+  }
+  if (trimmed.length < 16) {
+    throw new Error('That API key looks too short or truncated. Please copy the full key from Google AI Studio.');
+  }
+  return trimmed;
+}
 
 function ensureDataDir(filePath) {
   const dir = path.dirname(filePath);
@@ -78,15 +105,27 @@ function maskApiKey(rawKey) {
 }
 
 // ============================================================================
-// 1. Encrypted Gemini API Configuration (data/ai_gemini_config.json)
+// 1. Encrypted Multi-Key Gemini Vault (data/ai_gemini_config.json)
 // ============================================================================
+function decryptKeyEntry(entry) {
+  if (!entry || !entry.api_key_enc) return '';
+  try {
+    return String(decryptPII(entry.api_key_enc) || '').trim();
+  } catch (err) {
+    console.warn('[Gemini] Key decrypt warning:', err.message);
+    return '';
+  }
+}
+
 function loadGeminiConfig(configPath = DEFAULT_CONFIG_PATH) {
   const defaults = {
     enabled: false,
     model: DEFAULT_GEMINI_MODEL,
     api_key_enc: '',
-    temperature: 0.2,
+    active_key_id: '',
+    api_keys: [],
     auto_apply_rules: true,
+    auto_failover: true,
     last_tested_at: null,
     last_test_status: 'untested',
     last_test_message: '',
@@ -97,6 +136,31 @@ function loadGeminiConfig(configPath = DEFAULT_CONFIG_PATH) {
     const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     const merged = { ...defaults, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
     merged.model = normalizeGeminiModel(merged.model);
+    if (!Array.isArray(merged.api_keys)) merged.api_keys = [];
+
+    // Seamless migration from single api_key_enc to multi-key vault
+    if (merged.api_keys.length === 0 && merged.api_key_enc) {
+      const raw = decryptKeyEntry({ api_key_enc: merged.api_key_enc });
+      if (raw && !isLikelyFilePath(raw)) {
+        const migratedId = 'key_primary';
+        merged.api_keys.push({
+          id: migratedId,
+          label: 'Primary Gemini Key',
+          api_key_enc: merged.api_key_enc,
+          masked: maskApiKey(raw),
+          created_at: merged.updated_at || new Date().toISOString(),
+          last_used_at: merged.last_tested_at || null,
+          last_status: merged.last_test_status || 'untested',
+          last_error: merged.last_test_status === 'error' ? (merged.last_test_message || '') : '',
+          usage_count: 0
+        });
+        merged.active_key_id = migratedId;
+      }
+    }
+
+    if (merged.api_keys.length > 0 && !merged.api_keys.some((k) => k.id === merged.active_key_id)) {
+      merged.active_key_id = merged.api_keys[0].id;
+    }
     return merged;
   } catch (err) {
     console.warn('[Gemini] Config read warning:', err.message);
@@ -104,33 +168,52 @@ function loadGeminiConfig(configPath = DEFAULT_CONFIG_PATH) {
   }
 }
 
-function getDecryptedApiKey(configPath = DEFAULT_CONFIG_PATH) {
+function getActiveKeyRecord(configPath = DEFAULT_CONFIG_PATH) {
   const cfg = loadGeminiConfig(configPath);
-  if (!cfg.api_key_enc) return '';
-  try {
-    return String(decryptPII(cfg.api_key_enc) || '').trim();
-  } catch (err) {
-    console.warn('[Gemini] Key decrypt warning:', err.message);
-    return '';
-  }
+  if (!cfg.api_keys.length) return null;
+  const active = cfg.api_keys.find((k) => k.id === cfg.active_key_id) || cfg.api_keys[0];
+  const raw = decryptKeyEntry(active);
+  if (!raw) return null;
+  return { ...active, raw_key: raw };
+}
+
+function getDecryptedApiKey(configPath = DEFAULT_CONFIG_PATH) {
+  const rec = getActiveKeyRecord(configPath);
+  return rec ? rec.raw_key : '';
 }
 
 function getSanitizedGeminiConfig(configPath = DEFAULT_CONFIG_PATH) {
   const cfg = loadGeminiConfig(configPath);
-  const rawKey = getDecryptedApiKey(configPath);
+  const activeRec = getActiveKeyRecord(configPath);
+  const rawKey = activeRec ? activeRec.raw_key : '';
   const keyLooksInvalid = isLikelyFilePath(rawKey);
+  const sanitizedKeys = cfg.api_keys.map((k) => ({
+    id: k.id,
+    label: k.label || 'Gemini Key',
+    masked: k.masked || maskApiKey(decryptKeyEntry(k)),
+    is_active: k.id === cfg.active_key_id,
+    created_at: k.created_at || null,
+    last_used_at: k.last_used_at || null,
+    last_status: k.last_status || 'untested',
+    last_error: k.last_error || '',
+    usage_count: Number(k.usage_count || 0)
+  }));
+
   return {
     enabled: Boolean(cfg.enabled && rawKey && !keyLooksInvalid),
     model: normalizeGeminiModel(cfg.model),
     has_api_key: Boolean(rawKey),
     key_looks_invalid: keyLooksInvalid,
     masked_api_key: maskApiKey(rawKey),
-    temperature: Number.isFinite(Number(cfg.temperature)) ? Number(cfg.temperature) : 0.2,
+    active_key_id: activeRec ? activeRec.id : '',
+    active_key_label: activeRec ? activeRec.label : '',
+    api_keys: sanitizedKeys,
     auto_apply_rules: cfg.auto_apply_rules !== false,
+    auto_failover: cfg.auto_failover !== false,
     last_tested_at: cfg.last_tested_at || null,
     last_test_status: keyLooksInvalid ? 'error' : (cfg.last_test_status || 'untested'),
     last_test_message: keyLooksInvalid
-      ? 'Saved value looks like a file path instead of a Gemini API key. Click Remove Key and paste your API key from Google AI Studio (aistudio.google.com/apikey).'
+      ? 'Saved value looks like a file path instead of a Gemini API key. Remove it and add your key from Google AI Studio.'
       : (cfg.last_test_message || ''),
     updated_at: cfg.updated_at || null,
     supported_models: SUPPORTED_MODELS
@@ -139,41 +222,65 @@ function getSanitizedGeminiConfig(configPath = DEFAULT_CONFIG_PATH) {
 
 function saveGeminiConfig(patch = {}, configPath = DEFAULT_CONFIG_PATH) {
   const current = loadGeminiConfig(configPath);
-  const next = { ...current };
+  const next = { ...current, api_keys: [...current.api_keys] };
 
-  if (typeof patch.api_key === 'string') {
-    const trimmed = patch.api_key.trim();
-    if (trimmed) {
-      if (isLikelyFilePath(trimmed)) {
-        throw new Error('That looks like a file path, not a Gemini API key. Paste your API key from Google AI Studio (aistudio.google.com/apikey).');
-      }
-      if (/\s/.test(trimmed)) {
-        throw new Error('Gemini API keys cannot contain spaces. Paste only the key string.');
-      }
-      next.api_key_enc = encryptPII(trimmed);
-      next.last_test_status = 'untested';
-      next.last_test_message = '';
-      if (patch.enabled === undefined) next.enabled = true;
+  if (typeof patch.api_key === 'string' && patch.api_key.trim()) {
+    const cleanKey = validateApiKeyString(patch.api_key);
+    const enc = encryptPII(cleanKey);
+    const masked = maskApiKey(cleanKey);
+    const label = String(patch.key_label || '').trim() || `Gemini Key ${next.api_keys.length + 1}`;
+    const existingActiveIdx = next.api_keys.findIndex((k) => k.id === next.active_key_id);
+    if (patch.add_new_key || existingActiveIdx < 0) {
+      const id = `key_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+      next.api_keys.push({
+        id,
+        label,
+        api_key_enc: enc,
+        masked,
+        created_at: new Date().toISOString(),
+        last_used_at: null,
+        last_status: 'untested',
+        last_error: '',
+        usage_count: 0
+      });
+      next.active_key_id = id;
+    } else {
+      next.api_keys[existingActiveIdx] = {
+        ...next.api_keys[existingActiveIdx],
+        label: patch.key_label ? label : next.api_keys[existingActiveIdx].label,
+        api_key_enc: enc,
+        masked,
+        last_status: 'untested',
+        last_error: ''
+      };
     }
+    next.api_key_enc = enc;
+    // Always auto-enable when saving a brand-new key unless explicitly disabled
+    next.enabled = patch.enabled === false ? false : true;
+    next.last_test_status = 'untested';
+    next.last_test_message = '';
   }
+
   if (patch.clear_api_key === true) {
     next.api_key_enc = '';
+    next.api_keys = [];
+    next.active_key_id = '';
     next.enabled = false;
     next.last_test_status = 'untested';
     next.last_test_message = '';
   }
+
   if (typeof patch.model === 'string' && patch.model.trim()) {
     const m = normalizeGeminiModel(patch.model.trim());
     const valid = SUPPORTED_MODELS.some((x) => x.id === m) || /^[a-z0-9._-]+$/i.test(m);
     if (!valid) throw new Error('Invalid Gemini model name');
     next.model = m;
   }
-  if (typeof patch.enabled === 'boolean') next.enabled = patch.enabled;
-  if (typeof patch.auto_apply_rules === 'boolean') next.auto_apply_rules = patch.auto_apply_rules;
-  if (patch.temperature !== undefined) {
-    const t = Number(patch.temperature);
-    if (Number.isFinite(t)) next.temperature = Math.max(0, Math.min(1, t));
+  if (typeof patch.enabled === 'boolean' && !(typeof patch.api_key === 'string' && patch.api_key.trim())) {
+    next.enabled = patch.enabled;
   }
+  if (typeof patch.auto_apply_rules === 'boolean') next.auto_apply_rules = patch.auto_apply_rules;
+  if (typeof patch.auto_failover === 'boolean') next.auto_failover = patch.auto_failover;
   if (patch.last_tested_at !== undefined) next.last_tested_at = patch.last_tested_at;
   if (patch.last_test_status !== undefined) next.last_test_status = patch.last_test_status;
   if (patch.last_test_message !== undefined) next.last_test_message = patch.last_test_message;
@@ -183,9 +290,172 @@ function saveGeminiConfig(patch = {}, configPath = DEFAULT_CONFIG_PATH) {
   return getSanitizedGeminiConfig(configPath);
 }
 
+function addApiKey({ label = '', api_key = '', make_active = true } = {}, configPath = DEFAULT_CONFIG_PATH) {
+  const cleanKey = validateApiKeyString(api_key);
+  const cfg = loadGeminiConfig(configPath);
+  const id = `key_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+  const enc = encryptPII(cleanKey);
+  const entry = {
+    id,
+    label: String(label || '').trim() || `Gemini Key ${cfg.api_keys.length + 1}`,
+    api_key_enc: enc,
+    masked: maskApiKey(cleanKey),
+    created_at: new Date().toISOString(),
+    last_used_at: null,
+    last_status: 'untested',
+    last_error: '',
+    usage_count: 0
+  };
+  cfg.api_keys.push(entry);
+  if (make_active || !cfg.active_key_id) {
+    cfg.active_key_id = id;
+    cfg.api_key_enc = enc;
+    cfg.enabled = true;
+    cfg.last_test_status = 'untested';
+    cfg.last_test_message = '';
+  }
+  cfg.updated_at = new Date().toISOString();
+  writeJsonAtomic(configPath, cfg, 0o600);
+  return { ok: true, key_id: id, config: getSanitizedGeminiConfig(configPath) };
+}
+
+function activateApiKey(keyId, configPath = DEFAULT_CONFIG_PATH) {
+  const cfg = loadGeminiConfig(configPath);
+  const found = cfg.api_keys.find((k) => k.id === keyId);
+  if (!found) throw new Error('API key not found');
+  cfg.active_key_id = found.id;
+  cfg.api_key_enc = found.api_key_enc;
+  cfg.enabled = true;
+  cfg.last_test_status = found.last_status || 'untested';
+  cfg.last_test_message = found.last_error || '';
+  cfg.updated_at = new Date().toISOString();
+  writeJsonAtomic(configPath, cfg, 0o600);
+  return { ok: true, config: getSanitizedGeminiConfig(configPath) };
+}
+
+function deleteApiKey(keyId, configPath = DEFAULT_CONFIG_PATH) {
+  const cfg = loadGeminiConfig(configPath);
+  const idx = cfg.api_keys.findIndex((k) => k.id === keyId);
+  if (idx < 0) throw new Error('API key not found');
+  cfg.api_keys.splice(idx, 1);
+  if (cfg.active_key_id === keyId) {
+    if (cfg.api_keys.length > 0) {
+      cfg.active_key_id = cfg.api_keys[0].id;
+      cfg.api_key_enc = cfg.api_keys[0].api_key_enc;
+    } else {
+      cfg.active_key_id = '';
+      cfg.api_key_enc = '';
+      cfg.enabled = false;
+      cfg.last_test_status = 'untested';
+      cfg.last_test_message = '';
+    }
+  }
+  cfg.updated_at = new Date().toISOString();
+  writeJsonAtomic(configPath, cfg, 0o600);
+  return { ok: true, config: getSanitizedGeminiConfig(configPath) };
+}
+
+function recordKeyUsage(keyId, { ok, error = '' }, configPath = DEFAULT_CONFIG_PATH) {
+  if (!keyId) return;
+  try {
+    const cfg = loadGeminiConfig(configPath);
+    const k = cfg.api_keys.find((x) => x.id === keyId);
+    if (!k) return;
+    k.last_used_at = new Date().toISOString();
+    k.last_status = ok ? 'ok' : 'error';
+    k.last_error = ok ? '' : String(error || 'Request failed').slice(0, 240);
+    k.usage_count = Number(k.usage_count || 0) + 1;
+    if (cfg.active_key_id === keyId) {
+      cfg.last_tested_at = k.last_used_at;
+      cfg.last_test_status = k.last_status;
+      cfg.last_test_message = ok ? `Connected (${cfg.model})` : k.last_error;
+    }
+    writeJsonAtomic(configPath, cfg, 0o600);
+  } catch (err) {
+    console.warn('[Gemini] Key usage record warning:', err.message);
+  }
+}
+
 // ============================================================================
-// 2. Constant AI Behavior Rules Store (data/ai_behavior_rules.json)
-//    Stays constant by default across all chats, Excel analyses, and reports.
+// 2. Gemini API Logs Manager (data/ai_gemini_logs.jsonl)
+// ============================================================================
+function appendGeminiLog(entry = {}, logsPath = DEFAULT_LOGS_PATH) {
+  try {
+    ensureDataDir(logsPath);
+    const rec = {
+      id: `glog_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
+      ts: new Date().toISOString(),
+      action: String(entry.action || 'chat'),
+      model: String(entry.model || DEFAULT_GEMINI_MODEL),
+      key_label: String(entry.key_label || 'Active Key'),
+      ok: Boolean(entry.ok),
+      status_code: Number(entry.status_code || (entry.ok ? 200 : 0)),
+      latency_ms: Math.max(0, Number(entry.latency_ms || 0)),
+      input_tokens: Number(entry.input_tokens || 0),
+      output_tokens: Number(entry.output_tokens || 0),
+      rules_count: Number(entry.rules_count || 0),
+      filename: String(entry.filename || ''),
+      summary: String(entry.summary || '').slice(0, 180),
+      error: String(entry.error || '').slice(0, 260)
+    };
+    fs.appendFileSync(logsPath, JSON.stringify(rec) + '\n', 'utf8');
+
+    // Keep log file compact (max MAX_LOG_ENTRIES lines)
+    const raw = fs.readFileSync(logsPath, 'utf8');
+    const lines = raw.split('\n').filter(Boolean);
+    if (lines.length > MAX_LOG_ENTRIES + 25) {
+      fs.writeFileSync(logsPath, lines.slice(-MAX_LOG_ENTRIES).join('\n') + '\n', 'utf8');
+    }
+    return rec;
+  } catch (err) {
+    console.warn('[Gemini] Log write warning:', err.message);
+    return null;
+  }
+}
+
+function listGeminiLogs({ limit = 100, status = 'all' } = {}, logsPath = DEFAULT_LOGS_PATH) {
+  if (!fs.existsSync(logsPath)) {
+    return { ok: true, logs: [], stats: { total: 0, success: 0, errors: 0, avg_latency_ms: 0, total_tokens: 0 } };
+  }
+  try {
+    const lines = fs.readFileSync(logsPath, 'utf8').split('\n').filter(Boolean);
+    const parsed = [];
+    for (const line of lines) {
+      try { parsed.push(JSON.parse(line)); } catch (err) { void err; }
+    }
+    const total = parsed.length;
+    const success = parsed.filter((x) => x.ok).length;
+    const errors = total - success;
+    const avgLatency = total ? Math.round(parsed.reduce((s, x) => s + Number(x.latency_ms || 0), 0) / total) : 0;
+    const totalTokens = parsed.reduce((s, x) => s + Number(x.input_tokens || 0) + Number(x.output_tokens || 0), 0);
+
+    let filtered = parsed;
+    if (status === 'ok' || status === 'success') filtered = parsed.filter((x) => x.ok);
+    else if (status === 'error' || status === 'errors') filtered = parsed.filter((x) => !x.ok);
+
+    const maxItems = Math.max(1, Math.min(200, Number(limit || 100)));
+    return {
+      ok: true,
+      logs: filtered.slice(-maxItems).reverse(),
+      stats: { total, success, errors, avg_latency_ms: avgLatency, total_tokens: totalTokens }
+    };
+  } catch (err) {
+    console.warn('[Gemini] Log read warning:', err.message);
+    return { ok: true, logs: [], stats: { total: 0, success: 0, errors: 0, avg_latency_ms: 0, total_tokens: 0 } };
+  }
+}
+
+function clearGeminiLogs(logsPath = DEFAULT_LOGS_PATH) {
+  try {
+    if (fs.existsSync(logsPath)) fs.writeFileSync(logsPath, '', 'utf8');
+  } catch (err) {
+    console.warn('[Gemini] Log clear warning:', err.message);
+  }
+  return { ok: true, logs: [], stats: { total: 0, success: 0, errors: 0, avg_latency_ms: 0, total_tokens: 0 } };
+}
+
+// ============================================================================
+// 3. Constant AI Behavior Rules Store (data/ai_behavior_rules.json)
 // ============================================================================
 function loadBehaviorRulesDoc(rulesPath = DEFAULT_RULES_PATH) {
   const empty = { version: 1, constant_by_default: true, rules: [], updated_at: null };
@@ -309,7 +579,7 @@ function getActiveBehaviorRules(rulesPath = DEFAULT_RULES_PATH) {
 }
 
 // ============================================================================
-// 3. Zero-Dependency HTTPS Gemini API Client
+// 4. Zero-Dependency HTTPS Gemini API Client (Supports AQ. & AIza keys + Failover)
 // ============================================================================
 function extractJsonFromModelText(rawText) {
   const s = String(rawText || '').trim();
@@ -375,13 +645,14 @@ function callGeminiApi({ apiKey, model = DEFAULT_GEMINI_MODEL, systemInstruction
         resolve({
           text,
           json: expectJson ? extractJsonFromModelText(text) : null,
-          usage: parsed?.usageMetadata || null
+          usage: parsed?.usageMetadata || null,
+          statusCode: res.statusCode
         });
       });
     });
 
     req.on('timeout', () => {
-      req.destroy(new Error('Gemini API request timed out. Try a smaller file or Gemini 2.5 Flash.'));
+      req.destroy(new Error('Gemini API request timed out. Try a smaller file or Gemini 3.5 Flash-Lite.'));
     });
     req.on('error', (err) => {
       reject(new Error(`Unable to reach Gemini API: ${err.message}`));
@@ -391,19 +662,108 @@ function callGeminiApi({ apiKey, model = DEFAULT_GEMINI_MODEL, systemInstruction
   });
 }
 
-async function testGeminiConnection({ apiKey = '', model = '', configPath = DEFAULT_CONFIG_PATH } = {}) {
+async function callGeminiWithFailover({
+  model,
+  systemInstruction,
+  userPrompt,
+  timeoutMs = 45000,
+  expectJson = true,
+  configPath = DEFAULT_CONFIG_PATH,
+  logsPath = DEFAULT_LOGS_PATH,
+  action = 'chat',
+  rulesCount = 0,
+  filename = '',
+  apiCaller = callGeminiApi
+}) {
   const cfg = loadGeminiConfig(configPath);
-  const keyToUse = String(apiKey || '').trim() || getDecryptedApiKey(configPath);
+  const ordered = [];
+  const active = cfg.api_keys.find((k) => k.id === cfg.active_key_id);
+  if (active) ordered.push(active);
+  if (cfg.auto_failover !== false) {
+    for (const k of cfg.api_keys) {
+      if (!active || k.id !== active.id) ordered.push(k);
+    }
+  }
+  if (!ordered.length) throw new Error('No Gemini API key configured');
+
+  let lastErr = null;
+  for (let i = 0; i < ordered.length; i += 1) {
+    const keyEntry = ordered[i];
+    const rawKey = decryptKeyEntry(keyEntry);
+    if (!rawKey) continue;
+    const t0 = Date.now();
+    try {
+      const res = await apiCaller({
+        apiKey: rawKey,
+        model: normalizeGeminiModel(model || cfg.model),
+        systemInstruction,
+        userPrompt,
+        timeoutMs,
+        expectJson
+      });
+      const latencyMs = Date.now() - t0;
+      recordKeyUsage(keyEntry.id, { ok: true }, configPath);
+      appendGeminiLog({
+        action,
+        model: normalizeGeminiModel(model || cfg.model),
+        key_label: keyEntry.label || 'Gemini Key',
+        ok: true,
+        status_code: res.statusCode || 200,
+        latency_ms: latencyMs,
+        input_tokens: res.usage?.promptTokenCount || 0,
+        output_tokens: res.usage?.candidatesTokenCount || 0,
+        rules_count: rulesCount,
+        filename,
+        summary: res.json?.title || 'Completed'
+      }, logsPath);
+      return { res, keyUsed: keyEntry };
+    } catch (err) {
+      const latencyMs = Date.now() - t0;
+      lastErr = err;
+      recordKeyUsage(keyEntry.id, { ok: false, error: err.message }, configPath);
+      appendGeminiLog({
+        action,
+        model: normalizeGeminiModel(model || cfg.model),
+        key_label: keyEntry.label || 'Gemini Key',
+        ok: false,
+        status_code: err.statusCode || 0,
+        latency_ms: latencyMs,
+        rules_count: rulesCount,
+        filename,
+        error: err.message
+      }, logsPath);
+      // Fail over to backup key on 429 quota/rate-limit or 401/403 key error
+      const canRetry = (err.statusCode === 429 || err.statusCode === 401 || err.statusCode === 403) && i + 1 < ordered.length;
+      if (!canRetry) throw err;
+    }
+  }
+  throw lastErr || new Error('Gemini API call failed');
+}
+
+async function testGeminiConnection({ apiKey = '', keyId = '', model = '', configPath = DEFAULT_CONFIG_PATH, logsPath = DEFAULT_LOGS_PATH, apiCaller = callGeminiApi } = {}) {
+  const cfg = loadGeminiConfig(configPath);
+  let targetKeyEntry = null;
+  let keyToUse = String(apiKey || '').trim();
+  if (!keyToUse && keyId) {
+    targetKeyEntry = cfg.api_keys.find((k) => k.id === keyId) || null;
+    if (targetKeyEntry) keyToUse = decryptKeyEntry(targetKeyEntry);
+  }
+  if (!keyToUse) {
+    targetKeyEntry = cfg.api_keys.find((k) => k.id === cfg.active_key_id) || cfg.api_keys[0] || null;
+    if (targetKeyEntry) keyToUse = decryptKeyEntry(targetKeyEntry);
+  }
+
   const modelToUse = normalizeGeminiModel(model || cfg.model);
   if (!keyToUse) {
-    return { ok: false, error: 'Please enter a Gemini API key first.' };
+    return { ok: false, error: 'Please add or paste a Gemini API key first.' };
   }
   if (isLikelyFilePath(keyToUse)) {
-    return { ok: false, error: 'The saved value looks like a file path, not a Gemini API key. Click Remove Key, paste your API key from Google AI Studio (aistudio.google.com/apikey), and save again.' };
+    return { ok: false, error: 'The saved value looks like a file path, not a Gemini API key. Remove it and paste your key from Google AI Studio.' };
   }
+  const keyLabel = targetKeyEntry ? targetKeyEntry.label : 'Direct Key Test';
   const t0 = Date.now();
   try {
-    const res = await callGeminiApi({
+    const res = await apiCaller({
       apiKey: keyToUse,
       model: modelToUse,
       userPrompt: 'Respond with JSON {"status":"ok","message":"Gemini connected"}',
@@ -412,29 +772,53 @@ async function testGeminiConnection({ apiKey = '', model = '', configPath = DEFA
     });
     const latencyMs = Date.now() - t0;
     const msg = `Connected to ${modelToUse} in ${latencyMs}ms`;
-    if (!apiKey) {
+    if (targetKeyEntry) {
+      recordKeyUsage(targetKeyEntry.id, { ok: true }, configPath);
       saveGeminiConfig({
+        enabled: true,
         last_tested_at: new Date().toISOString(),
         last_test_status: 'ok',
         last_test_message: msg
       }, configPath);
     }
-    return { ok: true, model: modelToUse, latency_ms: latencyMs, message: msg, reply: res.json || res.text };
+    appendGeminiLog({
+      action: 'test_connection',
+      model: modelToUse,
+      key_label: keyLabel,
+      ok: true,
+      status_code: res.statusCode || 200,
+      latency_ms: latencyMs,
+      input_tokens: res.usage?.promptTokenCount || 0,
+      output_tokens: res.usage?.candidatesTokenCount || 0,
+      summary: msg
+    }, logsPath);
+    return { ok: true, model: modelToUse, latency_ms: latencyMs, message: msg, reply: res.json || res.text, config: getSanitizedGeminiConfig(configPath) };
   } catch (err) {
+    const latencyMs = Date.now() - t0;
     const msg = err.message || 'Connection failed';
-    if (!apiKey) {
+    if (targetKeyEntry) {
+      recordKeyUsage(targetKeyEntry.id, { ok: false, error: msg }, configPath);
       saveGeminiConfig({
         last_tested_at: new Date().toISOString(),
         last_test_status: 'error',
         last_test_message: msg
       }, configPath);
     }
-    return { ok: false, model: modelToUse, error: msg };
+    appendGeminiLog({
+      action: 'test_connection',
+      model: modelToUse,
+      key_label: keyLabel,
+      ok: false,
+      status_code: err.statusCode || 0,
+      latency_ms: latencyMs,
+      error: msg
+    }, logsPath);
+    return { ok: false, model: modelToUse, error: msg, config: getSanitizedGeminiConfig(configPath) };
   }
 }
 
 // ============================================================================
-// 4. Attendance Excel / CSV / DAT Parsing & Prompt Assembly
+// 5. Attendance Excel / CSV / DAT Parsing & Full-ERP Context Assembly
 // ============================================================================
 function parseAttendanceFileForAssistant(buffer, filename = 'attendance.xlsx') {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
@@ -491,7 +875,9 @@ function buildSafeCompanyContext(store, activeMonth = '', reportId = '') {
     department: e.department || 'General',
     branch: e.branch || '',
     designation: e.designation || '',
+    shift_name: e.shift_name || '',
     status: e.status || 'active',
+    salary_mode: e.salary_mode || 'gross',
     base_gross: Number(e.base_gross || 0),
     pf_enabled: Boolean(e.pf_enabled),
     esi_enabled: Boolean(e.esi_enabled),
@@ -515,9 +901,27 @@ function buildSafeCompanyContext(store, activeMonth = '', reportId = '') {
     cl_used: Number(r.cl_used || 0),
     late_deduction_days: Number(r.late_deduction_days || 0),
     payable_days: Number(r.payable_days || 0),
+    advance_deduction: Number(r.advance_deduction || 0),
     net_pay: Number(r.net_pay || 0),
     in_hand_bank: Number(r.in_hand_bank || 0)
   })) : [];
+
+  // Live ERP health alerts (zero PII) so Gemini can directly fix detected issues
+  let liveAlerts = [];
+  try {
+    const scan = runSentinelScan(normalized, { activeMonth: ym, recordLearning: false });
+    if (scan && Array.isArray(scan.findings)) {
+      liveAlerts = scan.findings.slice(0, 15).map((f) => ({
+        severity: f.severity,
+        code: f.code,
+        title: f.title,
+        message: f.message,
+        target_view: f.target_view
+      }));
+    }
+  } catch (err) {
+    console.warn('[Gemini] Sentinel context warning:', err.message);
+  }
 
   let attachedReport = null;
   if (reportId) {
@@ -554,6 +958,9 @@ function buildSafeCompanyContext(store, activeMonth = '', reportId = '') {
     employees_count: employees.length,
     employees,
     month_records: monthRecords,
+    pending_leaves_count: (normalized.leaves || []).filter((l) => l.status === 'pending').length,
+    active_loans_count: (normalized.arrears_loans || []).filter((x) => x.status === 'active').length,
+    live_erp_alerts: liveAlerts,
     attached_report: attachedReport
   };
 }
@@ -573,18 +980,24 @@ function buildGeminiPrompts({ message, context, activeRules, parsedFile }) {
   ].join('\n\n');
 
   const systemInstruction = [
-    'You are the Simple HR Smart Assistant powered by Gemini API inside an Indian HRMS & Payroll application.',
-    'You MUST strictly obey all Constant AI Behavior Rules (both Global and Department-Wise) on every request, file analysis, attendance calculation, late-mark calculation, and report review.',
+    'You are the Simple HR Smart Assistant powered by Gemini API inside a full Indian HRMS & Payroll ERP.',
+    'You MUST strictly obey all Constant AI Behavior Rules (both Global and Department-Wise) on every request, file analysis, attendance calculation, late-mark calculation, ERP fix, and report review.',
     'When a biometric or attendance Excel/CSV file is attached:',
     '1. Detect the file layout automatically (even messy device exports like ONtime, Secureye, matrix sheets, or punch logs).',
     '2. Match each person in the file to the company employee list by employee code or closest name.',
     '3. Apply the matching Department-Wise Constant Rules (and Global Rules) to compute present_days, absent_days, late_marks, late_deduction_days, paid_leaves, and final payable_days.',
     '4. Rearrange the messy data into a clean structured `rearranged_attendance` array.',
-    'When the user asks to fix issues in the app (e.g. employee department/branch/designation/status or attendance days), populate `proposed_fixes` using only allowed fields (employee: department, designation, branch, shift_name, status; attendance: present_from_system, cl_used, late_deduction_days, advance_deduction, extra_h, extra_cl).',
+    'When the user asks to fix issues anywhere in the ERP (employees, departments, branches, attendance, payroll math, or saving a new constant rule), populate `proposed_fixes` using these supported action types:',
+    '- `update_employee`: target_id = employee_id, field in (department, designation, branch, shift_name, status, base_gross, salary_mode, pf_enabled, esi_enabled, ptax_enabled, phone, email, doj), new_value',
+    '- `update_attendance`: target_id = employee_id, field in (present_from_system, cl_used, late_deduction_days, advance_deduction, extra_h, extra_cl), new_value',
+    '- `add_department`: field = "name", new_value = department name',
+    '- `add_branch`: field = "name", new_value = branch name',
+    '- `create_rule`: field = "instruction", new_value = { title, scope: "global"|"department", department, category, instruction }',
+    '- `recalc_month`: field = "month", new_value = YYYY-MM',
     'Always respond with valid JSON matching this exact schema:',
     JSON.stringify({
       title: 'Short clear title',
-      answer: 'Plain-English summary answering the user and explaining calculations',
+      answer: 'Plain-English summary answering the user and explaining calculations or fixes',
       bullets: ['Key finding or rule applied'],
       department_summary: [
         { department: 'Sales', employees: 0, total_late_marks: 0, total_deduction_days: 0, avg_payable_days: 0, rule_applied: 'Summary of rule used' }
@@ -608,20 +1021,20 @@ function buildGeminiPrompts({ message, context, activeRules, parsedFile }) {
       proposed_fixes: [
         {
           id: 'fix_1',
-          type: 'update_employee | update_attendance',
-          target_id: 'employee_id',
-          label: 'Short description of fix',
-          field: 'department | branch | designation | status | present_from_system | cl_used | late_deduction_days | advance_deduction | extra_h | extra_cl',
+          type: 'update_employee | update_attendance | add_department | add_branch | create_rule | recalc_month',
+          target_id: 'employee_id or empty for company-level action',
+          label: 'Short plain-English description of fix',
+          field: 'field name',
           new_value: 'New value',
-          reason: 'Why this fix is recommended'
+          reason: 'Why this fix helps'
         }
       ],
-      target_view: 'attendance | payroll | employees | reports | ai'
+      target_view: 'attendance | payroll | employees | reports | company | ai'
     })
   ].join('\n');
 
   const userPayload = {
-    user_command: String(message || '').trim() || (parsedFile ? 'Analyze this uploaded attendance file, rearrange the data cleanly, and calculate attendance, late marks, and payable days department-wise using my constant rules.' : 'Summarize workspace health and key action items.'),
+    user_command: String(message || '').trim() || (parsedFile ? 'Analyze this uploaded attendance file, rearrange the data cleanly, and calculate attendance, late marks, and payable days department-wise using my constant rules.' : 'Check my full ERP health, highlight any issues, and propose 1-click fixes.'),
     constant_rules_count: activeRules.length,
     company_context: context,
     uploaded_file: parsedFile || null
@@ -650,6 +1063,10 @@ function resolveEmployeeIdForRow(row, employees) {
   return '';
 }
 
+const SUPPORTED_FIX_TYPES = new Set([
+  'update_employee', 'update_attendance', 'add_department', 'add_branch', 'create_rule', 'recalc_month'
+]);
+
 async function runGeminiAssistantChat({
   store,
   message = '',
@@ -659,6 +1076,7 @@ async function runGeminiAssistantChat({
   reportId = '',
   configPath = DEFAULT_CONFIG_PATH,
   rulesPath = DEFAULT_RULES_PATH,
+  logsPath = DEFAULT_LOGS_PATH,
   apiCaller = callGeminiApi
 }) {
   const t0 = Date.now();
@@ -678,10 +1096,10 @@ async function runGeminiAssistantChat({
     const localAns = answerDatabaseQuestion(store, message || 'Show payroll summary and anomalies', { activeMonth: context.active_month });
     const bullets = [...(localAns.bullets || [])];
     if (parsedFile) {
-      bullets.unshift(`Parsed "${parsedFile.filename}" (${parsedFile.total_rows} rows across ${parsedFile.sheet_names.length} sheet(s): ${parsedFile.sheet_names.join(', ')}). Connect your Gemini API key in the Gemini Setup tab to analyze, rearrange, and calculate department-wise attendance automatically.`);
+      bullets.unshift(`Parsed "${parsedFile.filename}" (${parsedFile.total_rows} rows across ${parsedFile.sheet_names.length} sheet(s): ${parsedFile.sheet_names.join(', ')}). Click "Manage Gemini Keys & Logs" above to enable Gemini API for automatic rearrangement and department-wise late-mark math.`);
     }
     if (activeRules.length) {
-      bullets.push(`${activeRules.length} Constant AI Behavior Rule(s) are saved and ready — they will automatically execute on every Gemini API call once your key is connected.`);
+      bullets.push(`${activeRules.length} Constant AI Behavior Rule(s) are saved and ready — they will automatically execute on every Gemini API call.`);
     }
     return {
       ok: true,
@@ -690,8 +1108,8 @@ async function runGeminiAssistantChat({
       question: message || (parsedFile ? `Uploaded ${parsedFile.filename}` : 'Workspace overview'),
       title: parsedFile ? `File Parsed Locally: ${parsedFile.filename}` : (localAns.title || 'On-Device Assistant'),
       summary: parsedFile
-        ? 'Your Excel file was parsed cleanly on this device. Add your Gemini API key in Gemini Setup to enable full AI rearrangement, department-wise late-mark math, and 1-click app fixes.'
-        : (localAns.summary || 'Instant on-device answer (Gemini API not connected yet).'),
+        ? 'Your Excel file was parsed cleanly on this device. Open "Manage Gemini Keys & Logs" to activate your Gemini API key for full AI rearrangement and 1-click ERP fixes.'
+        : (localAns.summary || 'Instant on-device answer (Gemini API is paused or not configured).'),
       bullets,
       department_summary: [],
       rearranged_attendance: [],
@@ -705,13 +1123,18 @@ async function runGeminiAssistantChat({
   }
 
   const { systemInstruction, userPrompt } = buildGeminiPrompts({ message, context, activeRules, parsedFile });
-  const apiRes = await apiCaller({
-    apiKey,
+  const { res: apiRes } = await callGeminiWithFailover({
     model: normalizeGeminiModel(cfg.model),
     systemInstruction,
     userPrompt,
     timeoutMs: 45000,
-    expectJson: true
+    expectJson: true,
+    configPath,
+    logsPath,
+    action: parsedFile ? 'excel_analysis' : 'erp_chat',
+    rulesCount: activeRules.length,
+    filename: parsedFile ? parsedFile.filename : '',
+    apiCaller
   });
 
   const data = apiRes.json && typeof apiRes.json === 'object' ? apiRes.json : {
@@ -751,17 +1174,21 @@ async function runGeminiAssistantChat({
 
   const proposedFixes = Array.isArray(data.proposed_fixes)
     ? data.proposed_fixes
-        .filter((f) => f && (f.type === 'update_employee' || f.type === 'update_attendance'))
+        .filter((f) => f && SUPPORTED_FIX_TYPES.has(f.type))
         .map((f, idx) => ({
           id: String(f.id || `fix_${idx + 1}`),
           type: f.type,
           target_id: String(f.target_id || ''),
-          label: String(f.label || `Update ${f.field}`),
+          label: String(f.label || `Apply ${f.type}`),
           field: String(f.field || ''),
           new_value: f.new_value,
           reason: String(f.reason || '')
         }))
-        .filter((f) => (f.type === 'update_employee' ? ALLOWED_EMP_FIX_FIELDS.has(f.field) : ALLOWED_ATT_FIX_FIELDS.has(f.field)))
+        .filter((f) => {
+          if (f.type === 'update_employee') return ALLOWED_EMP_FIX_FIELDS.has(f.field);
+          if (f.type === 'update_attendance') return ALLOWED_ATT_FIX_FIELDS.has(f.field);
+          return true;
+        })
     : [];
 
   return {
@@ -784,7 +1211,7 @@ async function runGeminiAssistantChat({
 }
 
 // ============================================================================
-// 5. Safe Validated Appliers (Attendance Plan + App Fixes)
+// 6. Safe Validated Full-ERP Appliers (Attendance Plan + Full ERP Fixes)
 // ============================================================================
 function ensureDraftMonth(store, ym) {
   if (!/^\d{4}-\d{2}$/.test(String(ym || ''))) throw new Error('Valid month (YYYY-MM) is required');
@@ -895,26 +1322,37 @@ function applyAttendancePlanToStore(store, { month, rows = [] } = {}) {
   };
 }
 
-function applyProposedFixesToStore(store, { month, fixes = [] } = {}) {
+function applyProposedFixesToStore(store, { month, fixes = [], rulesPath = DEFAULT_RULES_PATH } = {}) {
   if (!Array.isArray(fixes) || !fixes.length) {
     throw new Error('No fixes provided to apply');
   }
+  ensureCompaniesModel(store);
+  const activeCmp = getActiveCompany(store);
   const empMap = new Map((store.employees || []).map((e) => [e.id, e]));
   let applied = 0;
   let skipped = 0;
   const details = [];
 
   for (const fix of fixes) {
-    if (!fix || !fix.target_id || !fix.field) { skipped += 1; continue; }
+    if (!fix || !SUPPORTED_FIX_TYPES.has(fix.type)) { skipped += 1; continue; }
+
     if (fix.type === 'update_employee') {
-      if (!ALLOWED_EMP_FIX_FIELDS.has(fix.field)) { skipped += 1; continue; }
+      if (!fix.target_id || !ALLOWED_EMP_FIX_FIELDS.has(fix.field)) { skipped += 1; continue; }
       const emp = empMap.get(fix.target_id);
       if (!emp) { skipped += 1; continue; }
-      emp[fix.field] = String(fix.new_value ?? '').trim();
+      if (ALLOWED_EMP_BOOL_FIELDS.has(fix.field)) {
+        emp[fix.field] = Boolean(fix.new_value === true || fix.new_value === 'true' || fix.new_value === 1);
+      } else if (ALLOWED_EMP_NUM_FIELDS.has(fix.field)) {
+        const n = Number(fix.new_value);
+        if (!Number.isFinite(n) || n < 0) { skipped += 1; continue; }
+        emp[fix.field] = n;
+      } else {
+        emp[fix.field] = String(fix.new_value ?? '').trim();
+      }
       applied += 1;
       details.push(`${emp.name}: set ${fix.field} = ${emp[fix.field]}`);
     } else if (fix.type === 'update_attendance') {
-      if (!ALLOWED_ATT_FIX_FIELDS.has(fix.field)) { skipped += 1; continue; }
+      if (!fix.target_id || !ALLOWED_ATT_FIX_FIELDS.has(fix.field)) { skipped += 1; continue; }
       const mobj = ensureDraftMonth(store, month);
       const emp = empMap.get(fix.target_id);
       const rec = (mobj.records || []).find((r) => r.employee_id === fix.target_id);
@@ -925,6 +1363,54 @@ function applyProposedFixesToStore(store, { month, fixes = [] } = {}) {
       recalcRecord(rec, mobj, emp, store.policies || {}, true);
       applied += 1;
       details.push(`${emp.name} (${month}): set ${fix.field} = ${numVal}`);
+    } else if (fix.type === 'add_department') {
+      const name = String(typeof fix.new_value === 'object' ? fix.new_value?.name : fix.new_value || '').trim();
+      if (!name || !activeCmp) { skipped += 1; continue; }
+      try {
+        addDepartment(store, activeCmp.id, { name });
+        applied += 1;
+        details.push(`Added department: ${name}`);
+      } catch (err) {
+        console.warn('[Gemini] add_department skipped:', err.message);
+        skipped += 1;
+      }
+    } else if (fix.type === 'add_branch') {
+      const name = String(typeof fix.new_value === 'object' ? fix.new_value?.name : fix.new_value || '').trim();
+      if (!name || !activeCmp) { skipped += 1; continue; }
+      try {
+        addBranch(store, activeCmp.id, { name });
+        applied += 1;
+        details.push(`Added branch: ${name}`);
+      } catch (err) {
+        console.warn('[Gemini] add_branch skipped:', err.message);
+        skipped += 1;
+      }
+    } else if (fix.type === 'create_rule') {
+      const payload = typeof fix.new_value === 'object' && fix.new_value
+        ? fix.new_value
+        : { title: fix.label || 'Assistant Rule', scope: 'global', category: 'general', instruction: String(fix.new_value || '') };
+      try {
+        createBehaviorRule(payload, rulesPath);
+        applied += 1;
+        details.push(`Saved constant rule: ${payload.title || 'Assistant Rule'}`);
+      } catch (err) {
+        console.warn('[Gemini] create_rule skipped:', err.message);
+        skipped += 1;
+      }
+    } else if (fix.type === 'recalc_month') {
+      const ym = String(fix.new_value || month || '').trim();
+      try {
+        const mobj = ensureDraftMonth(store, ym);
+        for (const rec of mobj.records || []) {
+          const emp = empMap.get(rec.employee_id);
+          if (emp) recalcRecord(rec, mobj, emp, store.policies || {}, true);
+        }
+        applied += 1;
+        details.push(`Recalculated full payroll for ${ym} (${(mobj.records || []).length} records)`);
+      } catch (err) {
+        console.warn('[Gemini] recalc_month skipped:', err.message);
+        skipped += 1;
+      }
     } else {
       skipped += 1;
     }
@@ -933,7 +1419,7 @@ function applyProposedFixesToStore(store, { month, fixes = [] } = {}) {
   return { ok: true, applied_count: applied, skipped_count: skipped, details };
 }
 
-function getAssistantMeta(store, configPath = DEFAULT_CONFIG_PATH, rulesPath = DEFAULT_RULES_PATH) {
+function getAssistantMeta(store, configPath = DEFAULT_CONFIG_PATH, rulesPath = DEFAULT_RULES_PATH, logsPath = DEFAULT_LOGS_PATH) {
   const normalized = ensureCompaniesModel(store);
   const activeCmp = getActiveCompany(normalized);
   const departments = Array.from(new Set([
@@ -945,6 +1431,7 @@ function getAssistantMeta(store, configPath = DEFAULT_CONFIG_PATH, rulesPath = D
     ok: true,
     gemini: getSanitizedGeminiConfig(configPath),
     rules: listBehaviorRules(rulesPath),
+    logs: listGeminiLogs({ limit: 50 }, logsPath),
     departments,
     reports: (catalog.reports || []).map((r) => ({ id: r.id, title: r.title }))
   };
@@ -953,12 +1440,20 @@ function getAssistantMeta(store, configPath = DEFAULT_CONFIG_PATH, rulesPath = D
 module.exports = {
   SUPPORTED_MODELS,
   RULE_CATEGORIES,
+  DEFAULT_GEMINI_MODEL,
   DEFAULT_CONFIG_PATH,
   DEFAULT_RULES_PATH,
+  DEFAULT_LOGS_PATH,
   loadGeminiConfig,
   getSanitizedGeminiConfig,
   saveGeminiConfig,
+  addApiKey,
+  activateApiKey,
+  deleteApiKey,
   getDecryptedApiKey,
+  appendGeminiLog,
+  listGeminiLogs,
+  clearGeminiLogs,
   testGeminiConnection,
   listBehaviorRules,
   createBehaviorRule,

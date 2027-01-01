@@ -466,12 +466,76 @@ test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and exp
     assert.equal(appliedFixes.applied_count, 1);
     assert.equal(store.employees[0].designation, 'Sales Executive');
 
+    // 5. Multi-Key Vault, Automatic Failover on HTTP 429, API Logs Manager & Full-ERP Fixes
+    const logsPath = path.join(tmpDir, 'ai_gemini_logs.jsonl');
+    const addedKey2 = gemini.addApiKey({ label: 'Backup Gemini Key', api_key: 'AQ.Ab8RN6BACKUPKEY1234567890WXYZ', make_active: false }, cfgPath);
+    assert.equal(addedKey2.config.api_keys.length, 2, 'Vault must hold both primary and backup keys');
+    assert.equal(addedKey2.config.active_key_id !== addedKey2.key_id, true, 'Primary key remains active when make_active=false');
+
+    // Test automatic failover: first key fails with 429 quota, second key succeeds
+    const attemptedKeys = [];
+    const failoverRes = await gemini.runGeminiAssistantChat({
+      store,
+      message: 'Create Accounts department and recalculate payroll',
+      month: '2026-12',
+      configPath: cfgPath,
+      rulesPath,
+      logsPath,
+      apiCaller: async ({ apiKey }) => {
+        attemptedKeys.push(apiKey);
+        if (attemptedKeys.length === 1) {
+          const e = new Error('Resource exhausted (429)');
+          e.statusCode = 429;
+          throw e;
+        }
+        return {
+          text: '{}',
+          usage: { promptTokenCount: 120, candidatesTokenCount: 45, totalTokenCount: 165 },
+          json: {
+            title: 'ERP Fix Ready',
+            answer: 'Added Accounts department and queued payroll recalculation.',
+            bullets: ['Backup key took over automatically after 429'],
+            department_summary: [],
+            rearranged_attendance: [],
+            proposed_fixes: [
+              { id: 'fx_dept', type: 'add_department', label: 'Add Accounts Department', new_value: 'Accounts', reason: 'Requested' },
+              { id: 'fx_recalc', type: 'recalc_month', label: 'Recalculate 2026-12', reason: 'Sync totals' }
+            ],
+            target_view: 'company'
+          }
+        };
+      }
+    });
+    assert.equal(failoverRes.ok, true);
+    assert.equal(attemptedKeys.length, 2, 'Automatic failover must retry with backup key on 429');
+
+    // Verify API Logs Manager recorded both attempts (1 error + 1 success) & clear works
+    const logsData = gemini.listGeminiLogs({}, logsPath);
+    assert.equal(logsData.logs.length, 2, 'Both failed primary and succeeded backup API calls must be logged');
+    assert.equal(logsData.stats.errors, 1);
+    assert.equal(logsData.stats.success, 1);
+    assert.equal(logsData.stats.total_tokens, 165);
+    const clearedLogs = gemini.clearGeminiLogs(logsPath);
+    assert.equal(clearedLogs.ok, true);
+    assert.equal(gemini.listGeminiLogs({}, logsPath).logs.length, 0);
+
+    // Apply full-ERP fixes (add_department + recalc_month)
+    const erpApplied = gemini.applyProposedFixesToStore(store, { month: '2026-12', fixes: failoverRes.proposed_fixes });
+    assert.equal(erpApplied.applied_count, 2);
+    assert.ok(store.companies[0].departments.some((d) => d.name === 'Accounts'), 'add_department fix must create department');
+
+    // Activate backup key & delete old key
+    const actRes = gemini.activateApiKey(addedKey2.key_id, cfgPath);
+    assert.equal(actRes.config.active_key_id, addedKey2.key_id);
+    const delKeyRes = gemini.deleteApiKey(addedKey2.config.api_keys[0].id, cfgPath);
+    assert.equal(delKeyRes.config.api_keys.length, 1);
+
     // Delete rule works cleanly
     const del = gemini.deleteBehaviorRule(r1.rule.id, rulesPath);
     assert.equal(del.total_count, 1);
 
     passed += 1;
-    console.log('  [PASS] gemini_assistant_engine: encrypted key, constant dept rules CRUD, zero-PII prompt & attendance applier');
+    console.log('  [PASS] gemini_assistant_engine: multi-key vault, 429 failover, API logs, constant dept rules, zero-PII & full-ERP applier');
     console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

@@ -47,6 +47,7 @@ const { detectLocalAiProviders, fixEmployeeRowsWithLocalAi } = require('./lib/lo
 const { runSentinelScan, recordSentinelFeedback, loadBrain, summarizeBrain, answerDatabaseQuestion } = require('./lib/ai_sentinel_engine');
 const {
   getSanitizedGeminiConfig, saveGeminiConfig, testGeminiConnection,
+  addApiKey, activateApiKey, deleteApiKey, listGeminiLogs, clearGeminiLogs,
   listBehaviorRules, createBehaviorRule, updateBehaviorRule, deleteBehaviorRule,
   runGeminiAssistantChat, applyAttendancePlanToStore, applyProposedFixesToStore,
   getAssistantMeta
@@ -935,8 +936,67 @@ const server = http.createServer(async (req, res) => {
       const sess = requireAuth(req, res, 'edit_employees', true);
       if (!sess) return;
       const body = await readBody(req);
-      const result = await testGeminiConnection({ apiKey: body.api_key || '', model: body.model || '' });
+      const result = await testGeminiConnection({ apiKey: body.api_key || '', keyId: body.key_id || '', model: body.model || '' });
       return sendJson(res, result.ok ? 200 : 400, { ...result, config: getSanitizedGeminiConfig() });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/ai/gemini/keys') {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      try {
+        const added = addApiKey({ label: body.label || '', api_key: body.api_key || '', make_active: body.make_active !== false });
+        appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'gemini_key_added', entity_type: 'ai_gemini', entity_id: added.key_id });
+        let testResult = null;
+        if (body.auto_test !== false) {
+          testResult = await testGeminiConnection({ keyId: added.key_id, model: body.model || '' });
+        }
+        return sendJson(res, 200, { ok: true, key_id: added.key_id, config: getSanitizedGeminiConfig(), test: testResult });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && /^\/api\/ai\/gemini\/keys\/[^/]+\/activate$/.test(pathname)) {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      const keyId = decodeURIComponent(pathname.slice('/api/ai/gemini/keys/'.length, -'/activate'.length));
+      try {
+        const out = activateApiKey(keyId);
+        appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'gemini_key_activated', entity_type: 'ai_gemini', entity_id: keyId });
+        return sendJson(res, 200, out);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'DELETE' && /^\/api\/ai\/gemini\/keys\/[^/]+$/.test(pathname)) {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      const keyId = decodeURIComponent(pathname.slice('/api/ai/gemini/keys/'.length));
+      try {
+        const out = deleteApiKey(keyId);
+        appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'gemini_key_deleted', entity_type: 'ai_gemini', entity_id: keyId });
+        return sendJson(res, 200, out);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'GET' && pathname === '/api/ai/gemini/logs') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      const status = url.searchParams.get('status') || 'all';
+      const limit = Number(url.searchParams.get('limit') || 100);
+      return sendJson(res, 200, listGeminiLogs({ limit, status }));
+    }
+
+    if (req.method === 'DELETE' && pathname === '/api/ai/gemini/logs') {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      const out = clearGeminiLogs();
+      appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'gemini_logs_cleared', entity_type: 'ai_gemini' });
+      return sendJson(res, 200, out);
     }
 
     if (req.method === 'GET' && pathname === '/api/ai/rules') {

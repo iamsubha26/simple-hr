@@ -1,7 +1,8 @@
 'use strict';
 
 // ============================================================================
-// Simple HR — Smart Assistant (Gemini API + Constant Rules + Excel Analyzer)
+// Simple HR — Smart Assistant (Gemini Manager Modal + Multi-Key Vault +
+// API Logs Manager + Constant Dept Rules + Excel Analyzer + Full-ERP Fixer)
 // & On-Device AI Sentinel Notification Center (CSP-safe, Zero Inline Handlers)
 // ============================================================================
 (function initAiSentinelUI() {
@@ -65,6 +66,17 @@
     if (btn) btn.click();
   }
 
+  function formatShortTime(iso) {
+    if (!iso) return '—';
+    try {
+      const d = new Date(iso);
+      return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    } catch (err) {
+      console.warn('[AI UI] time format warning:', err.message);
+      return String(iso).slice(0, 19);
+    }
+  }
+
   function updateHeaderBell(res) {
     const bellBtn = document.getElementById('ai-sentinel-bell-btn');
     const badge = document.getElementById('ai-sentinel-badge');
@@ -109,7 +121,7 @@
       <div class="ai-popup-tip"><strong>Improve:</strong> ${esc(item.suggestion)}</div>
       <div class="ai-popup-actions">
         <button type="button" class="btn btn-primary btn-xs" data-pop-jump="${esc(item.target_view)}">Jump &amp; Fix</button>
-        <button type="button" class="btn btn-xs" data-pop-dismiss="${esc(item.id)}" data-pop-code="${esc(item.code)}">Dismiss (Teach AI)</button>
+        <button type="button" class="btn btn-xs" data-pop-dismiss="${esc(item.id)}" data-pop-code="${esc(item.code)}">Dismiss</button>
       </div>
       <div class="ai-popup-progress"></div>
     `;
@@ -160,35 +172,7 @@
       : allItems.filter((x) => x.severity === uiState.activeTab);
 
     let bodyHtml = '';
-    if (uiState.activeTab === 'brain') {
-      const hist = (brain.daily_history || []).slice(-7).reverse();
-      bodyHtml = `
-        <div class="ai-brain-grid">
-          <div class="ai-brain-stat"><span>Learning Days</span><strong>${esc(brain.learning_days || 1)}</strong></div>
-          <div class="ai-brain-stat"><span>Live Scans</span><strong>${esc(brain.scans_completed || 0)}</strong></div>
-          <div class="ai-brain-stat"><span>Patterns Learned</span><strong>${esc(brain.patterns_learned || 0)}</strong></div>
-          <div class="ai-brain-stat"><span>AI Precision</span><strong>${esc(brain.accuracy_pct || 90)}%</strong></div>
-        </div>
-        <div class="ai-brain-note">
-          <strong>Adaptive Local Sentinel:</strong> Tracks rolling statistical baselines for your payroll and adjusts alert confidence from your feedback.
-        </div>
-        ${hist.length ? `
-          <div class="ai-brain-hist-title">Recent Daily Health Snapshots</div>
-          <div class="ai-brain-hist">
-            ${hist.map((d) => `
-              <div class="ai-brain-hist-row">
-                <span>${esc(d.date)}</span>
-                <span>Score <strong>${esc(d.score)}/100</strong></span>
-                <span>${esc(d.errors)} err · ${esc(d.warnings)} warn</span>
-              </div>
-            `).join('')}
-          </div>
-        ` : ''}
-        <div style="margin-top:12px;display:flex;justify-content:flex-end">
-          <button type="button" class="btn btn-sm" id="btn-ai-restore-dismissed">Restore Dismissed Alerts (${esc(brain.dismissed_count || 0)})</button>
-        </div>
-      `;
-    } else if (!filtered.length) {
+    if (!filtered.length) {
       bodyHtml = `
         <div class="ai-panel-empty">
           <div style="font-size:22px;margin-bottom:4px">&#10003;</div>
@@ -205,13 +189,12 @@
           </div>
           <div class="ai-item-title">${esc(it.title)}</div>
           <div class="ai-item-msg">${esc(it.message)}</div>
-          <div class="ai-item-tip"><strong>Suggested Improvement:</strong> ${esc(it.suggestion)}</div>
+          <div class="ai-item-tip"><strong>Suggested Fix:</strong> ${esc(it.suggestion)}</div>
           <div class="ai-item-actions">
             <button type="button" class="btn btn-primary btn-xs" data-ai-jump="${esc(it.target_view)}" data-ai-id="${esc(it.id)}" data-ai-code="${esc(it.code)}">Open Module</button>
             ${it.severity !== 'insight' ? `
               <button type="button" class="btn btn-xs" data-ai-act="fixed" data-ai-id="${esc(it.id)}" data-ai-code="${esc(it.code)}">Mark Fixed</button>
               <button type="button" class="btn btn-xs" data-ai-act="dismiss" data-ai-id="${esc(it.id)}" data-ai-code="${esc(it.code)}">Dismiss</button>
-              <button type="button" class="btn btn-xs" data-ai-act="helpful" data-ai-id="${esc(it.id)}" data-ai-code="${esc(it.code)}">Helpful</button>
             ` : ''}
           </div>
         </div>
@@ -225,8 +208,8 @@
           <div class="ai-panel-sub">Health <strong>${esc(res.health_score)}/100</strong> · ${esc(res.scan_ms)}ms</div>
         </div>
         <div class="ai-panel-head-btns">
-          <button type="button" class="btn btn-xs" id="btn-ai-rescan" title="Run live scan now">Scan Now</button>
-          <button type="button" class="btn btn-xs" id="btn-ai-read-all" title="Mark all notifications read">Read All</button>
+          <button type="button" class="btn btn-xs btn-primary" id="btn-panel-open-modal">Gemini Keys</button>
+          <button type="button" class="btn btn-xs" id="btn-ai-rescan" title="Run live scan now">Scan</button>
         </div>
       </div>
       <div class="ai-panel-tabs" role="tablist">
@@ -234,7 +217,6 @@
         <button type="button" class="ai-tab ${uiState.activeTab === 'error' ? 'active' : ''}" data-ai-tab="error">Errors (${counts.error})</button>
         <button type="button" class="ai-tab ${uiState.activeTab === 'warning' ? 'active' : ''}" data-ai-tab="warning">Warnings (${counts.warning})</button>
         <button type="button" class="ai-tab ${uiState.activeTab === 'insight' ? 'active' : ''}" data-ai-tab="insight">Insights (${counts.insight})</button>
-        <button type="button" class="ai-tab ${uiState.activeTab === 'brain' ? 'active' : ''}" data-ai-tab="brain">AI Brain</button>
       </div>
       <div class="ai-panel-body">${bodyHtml}</div>
     `;
@@ -242,28 +224,12 @@
     panel.querySelectorAll('[data-ai-tab]').forEach((b) => {
       b.onclick = (e) => { e.stopPropagation(); uiState.activeTab = b.dataset.aiTab; renderPanel(); };
     });
+    const openModalBtn = panel.querySelector('#btn-panel-open-modal');
+    if (openModalBtn) {
+      openModalBtn.onclick = (e) => { e.stopPropagation(); closePanel(); openGeminiModal('keys'); };
+    }
     const rescanBtn = panel.querySelector('#btn-ai-rescan');
     if (rescanBtn) rescanBtn.onclick = (e) => { e.stopPropagation(); runScan({ triggerPopups: false, recordLearning: true }); };
-
-    const readAllBtn = panel.querySelector('#btn-ai-read-all');
-    if (readAllBtn) {
-      readAllBtn.onclick = async (e) => {
-        e.stopPropagation();
-        const ids = (res.findings || []).map((f) => f.id);
-        await sendFeedback({ action: 'read_all', ids });
-        await runScan({ triggerPopups: false, recordLearning: false });
-      };
-    }
-
-    const restoreBtn = panel.querySelector('#btn-ai-restore-dismissed');
-    if (restoreBtn) {
-      restoreBtn.onclick = async (e) => {
-        e.stopPropagation();
-        await sendFeedback({ action: 'restore_all' });
-        uiState.poppedIds.clear();
-        await runScan({ triggerPopups: false, recordLearning: false });
-      };
-    }
 
     panel.querySelectorAll('[data-ai-jump]').forEach((b) => {
       b.onclick = () => {
@@ -358,7 +324,10 @@
         if (!wrap.contains(e.target) && !path.includes(wrap)) closePanel();
       });
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && uiState.panelOpen) closePanel();
+        if (e.key === 'Escape') {
+          if (hubState.modalOpen) closeGeminiModal();
+          else if (uiState.panelOpen) closePanel();
+        }
       });
     }
 
@@ -374,66 +343,516 @@
   }
 
   // ============================================================================
-  // Dedicated Full-Page Smart Assistant (data-view="ai")
-  // Tabs: ask (Chat & Excel Analyzer) | rules (Constant AI Rules) | findings | brain | local (Gemini Setup & Engines)
+  // Hub State & Gemini Manager Modal State
   // ============================================================================
   const hubState = {
-    tab: 'ask',
+    tab: 'ask', // 'ask' | 'rules' | 'health'
     filter: 'all',
     brainDetail: null,
     localProviders: null,
     geminiConfig: null,
     rulesData: { rules: [], active_count: 0, total_count: 0, categories: [] },
+    logsData: { logs: [], stats: { total: 0, success: 0, errors: 0, avg_latency_ms: 0, total_tokens: 0 } },
+    logFilter: 'all',
     departments: [],
     reports: [],
     qaHistory: [],
-    pendingFile: null, // { name, base64, size }
+    pendingFile: null,
     selectedReportId: '',
     chatBusy: false,
     editingRuleId: null,
     ruleDraft: { title: '', scope: 'global', department: '', category: 'attendance', instruction: '', is_active: true },
-    testBanner: null
+    testBanner: null,
+    modalOpen: false,
+    modalTab: 'keys', // 'keys' | 'logs' | 'local'
+    modalBusy: false
   };
 
-  async function loadHubData() {
-    await runScan({ triggerPopups: false, recordLearning: true });
-    const [bRes, lRes, mRes] = await Promise.all([
-      sentinelFetch('/api/ai/sentinel/brain'),
-      sentinelFetch('/api/ai/local/status'),
-      sentinelFetch('/api/ai/gemini/meta')
-    ]);
-    if (bRes.ok && bRes.data?.ok) hubState.brainDetail = bRes.data;
-    if (lRes.ok && lRes.data?.ok) hubState.localProviders = lRes.data;
+  async function refreshGeminiMeta() {
+    const mRes = await sentinelFetch('/api/ai/gemini/meta');
     if (mRes.ok && mRes.data?.ok) {
       hubState.geminiConfig = mRes.data.gemini || null;
       hubState.rulesData = mRes.data.rules || { rules: [], active_count: 0, total_count: 0, categories: [] };
+      hubState.logsData = mRes.data.logs || hubState.logsData;
       hubState.departments = mRes.data.departments || [];
       hubState.reports = mRes.data.reports || [];
     }
   }
 
+  async function refreshGeminiLogs() {
+    const q = new URLSearchParams({ status: hubState.logFilter, limit: '100' });
+    const lRes = await sentinelFetch(`/api/ai/gemini/logs?${q.toString()}`);
+    if (lRes.ok && lRes.data?.ok) hubState.logsData = lRes.data;
+  }
+
+  async function loadHubData() {
+    await runScan({ triggerPopups: false, recordLearning: true });
+    const [bRes, lRes] = await Promise.all([
+      sentinelFetch('/api/ai/sentinel/brain'),
+      sentinelFetch('/api/ai/local/status'),
+      refreshGeminiMeta()
+    ]);
+    if (bRes.ok && bRes.data?.ok) hubState.brainDetail = bRes.data;
+    if (lRes.ok && lRes.data?.ok) hubState.localProviders = lRes.data;
+  }
+
+  function getGeminiStatusBadge(g) {
+    const cfg = g || {};
+    if (cfg.key_looks_invalid) return { cls: 'badge-err', text: 'Invalid Key' };
+    if (cfg.last_test_status === 'ok' && cfg.enabled) return { cls: 'badge-pass', text: 'Connected & Live' };
+    if (cfg.last_test_status === 'error') return { cls: 'badge-err', text: 'Connection Issue' };
+    if (cfg.enabled && cfg.has_api_key) return { cls: 'badge-info', text: 'Ready (Untested)' };
+    if (cfg.has_api_key) return { cls: 'badge-warn', text: 'Paused' };
+    return { cls: 'badge-warn', text: 'Not Connected' };
+  }
+
+  // ============================================================================
+  // Sleek Gemini Manager Modal (API Keys Manager + API Logs Manager + Model)
+  // ============================================================================
+  function ensureModalElement() {
+    let el = document.getElementById('gemini-manager-modal');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'gemini-manager-modal';
+      el.className = 'gem-modal-backdrop';
+      el.setAttribute('role', 'dialog');
+      el.setAttribute('aria-modal', 'true');
+      el.setAttribute('aria-label', 'Gemini API & Logs Manager');
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+
+  async function openGeminiModal(tab = 'keys') {
+    hubState.modalOpen = true;
+    hubState.modalTab = tab || 'keys';
+    hubState.testBanner = null;
+    await refreshGeminiMeta();
+    if (hubState.modalTab === 'logs') await refreshGeminiLogs();
+    if (hubState.modalTab === 'local' && !hubState.localProviders) {
+      const lRes = await sentinelFetch('/api/ai/local/status');
+      if (lRes.ok && lRes.data?.ok) hubState.localProviders = lRes.data;
+    }
+    renderGeminiModal();
+  }
+
+  function closeGeminiModal() {
+    hubState.modalOpen = false;
+    const el = document.getElementById('gemini-manager-modal');
+    if (el) el.remove();
+    refreshHubInPlace();
+  }
+
+  function renderGeminiModal() {
+    if (!hubState.modalOpen) return;
+    const modal = ensureModalElement();
+    const g = hubState.geminiConfig || {
+      enabled: false,
+      model: 'gemini-3.5-flash-lite',
+      has_api_key: false,
+      api_keys: [],
+      auto_apply_rules: true,
+      auto_failover: true,
+      supported_models: [
+        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Fast & Recommended)' },
+        { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Smart & Complex Excel)' },
+        { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Legacy Compatible)' }
+      ]
+    };
+    const badge = getGeminiStatusBadge(g);
+    const keys = Array.isArray(g.api_keys) ? g.api_keys : [];
+    const logs = hubState.logsData?.logs || [];
+    const stats = hubState.logsData?.stats || { total: 0, success: 0, errors: 0, avg_latency_ms: 0, total_tokens: 0 };
+    const providers = hubState.localProviders?.providers || [];
+
+    let bodyHtml = '';
+    if (hubState.modalTab === 'keys') {
+      bodyHtml = `
+        <div class="gem-modal-section">
+          <div class="gem-sec-head">
+            <div>
+              <h4>1. Add Gemini API Key</h4>
+              <p class="muted">Paste your key from Google AI Studio (aistudio.google.com/apikey). It encrypts with AES-256-GCM inside <code>data/</code>, activates automatically, and runs a live test.</p>
+            </div>
+          </div>
+          <form id="ai-gemini-add-key-form" class="gem-add-key-row">
+            <input type="text" id="gem-new-key-label" placeholder="Key Name (e.g. Primary Key)" value="" />
+            <input type="password" id="gem-new-key-val" placeholder="Paste API Key (AQ.… or AIza…)" autocomplete="off" required />
+            <button type="submit" class="btn btn-primary btn-sm" ${hubState.modalBusy ? 'disabled' : ''}>${hubState.modalBusy ? 'Saving & Testing…' : 'Save & Test Key'}</button>
+          </form>
+        </div>
+
+        ${hubState.testBanner ? `
+          <div class="ai-test-banner ${hubState.testBanner.ok ? 'ok' : 'err'}" style="margin-bottom:14px">
+            <strong>${hubState.testBanner.ok ? 'Connected:' : 'Error:'}</strong> ${esc(hubState.testBanner.message)}
+          </div>
+        ` : (g.last_test_message ? `
+          <div class="ai-test-banner ${g.last_test_status === 'ok' ? 'ok' : 'err'}" style="margin-bottom:14px">
+            <strong>Last Check:</strong> ${esc(g.last_test_message)}
+          </div>
+        ` : '')}
+
+        <div class="gem-modal-section">
+          <div class="gem-sec-head">
+            <h4>2. Saved API Keys (${keys.length})</h4>
+            <span class="muted" style="font-size:12px">Add a backup key for automatic quota failover</span>
+          </div>
+          ${keys.length ? `
+            <div class="gem-keys-list">
+              ${keys.map((k) => `
+                <div class="gem-key-card ${k.is_active ? 'gem-key-active' : ''}">
+                  <div class="gem-key-main">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                      <strong>${esc(k.label)}</strong>
+                      <code>${esc(k.masked)}</code>
+                      ${k.is_active ? `<span class="badge badge-pass">Active</span>` : `<span class="badge">Standby</span>`}
+                      ${k.last_status === 'ok' ? `<span class="badge badge-pass">Verified</span>` : (k.last_status === 'error' ? `<span class="badge badge-err">Error</span>` : '')}
+                    </div>
+                    <div class="gem-key-meta">
+                      Calls: <strong>${esc(k.usage_count || 0)}</strong> · Last used: ${esc(formatShortTime(k.last_used_at))}
+                      ${k.last_error ? ` · <span style="color:#dc2626">${esc(k.last_error)}</span>` : ''}
+                    </div>
+                  </div>
+                  <div class="gem-key-actions">
+                    ${!k.is_active ? `<button type="button" class="btn btn-xs btn-primary" data-key-activate="${esc(k.id)}">Use Key</button>` : ''}
+                    <button type="button" class="btn btn-xs" data-key-test="${esc(k.id)}" ${hubState.modalBusy ? 'disabled' : ''}>Test</button>
+                    <button type="button" class="btn btn-xs" data-key-del="${esc(k.id)}">Delete</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          ` : `
+            <div class="gem-empty-box">No API keys saved yet. Paste your Gemini API key above to connect.</div>
+          `}
+        </div>
+
+        <form id="ai-gemini-config-form" class="gem-modal-section" style="margin-bottom:0">
+          <div class="gem-sec-head">
+            <h4>3. Model &amp; Behavior Settings</h4>
+          </div>
+          <div class="gem-settings-row">
+            <div class="field" style="flex:1;min-width:220px">
+              <label for="gemini-model">Gemini Model</label>
+              <select id="gemini-model">
+                ${(g.supported_models || []).map((m) => `<option value="${esc(m.id)}" ${g.model === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="gem-checks-col">
+              <label class="ai-check-label">
+                <input type="checkbox" id="gemini-enabled" ${g.enabled ? 'checked' : ''} />
+                <span>Gemini API Active in Smart Assistant</span>
+              </label>
+              <label class="ai-check-label">
+                <input type="checkbox" id="gemini-auto-rules" ${g.auto_apply_rules !== false ? 'checked' : ''} />
+                <span>Auto-apply Constant Department Rules on every request</span>
+              </label>
+              <label class="ai-check-label">
+                <input type="checkbox" id="gemini-auto-failover" ${g.auto_failover !== false ? 'checked' : ''} />
+                <span>Auto-switch to backup key if quota/rate limit hits</span>
+              </label>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+            <button type="submit" class="btn btn-primary btn-sm">Save Model Settings</button>
+          </div>
+        </form>
+      `;
+    } else if (hubState.modalTab === 'logs') {
+      bodyHtml = `
+        <div class="gem-log-stats">
+          <div class="kpi-card"><span>Total Calls</span><strong>${esc(stats.total)}</strong></div>
+          <div class="kpi-card"><span>Success</span><strong style="color:#059669">${esc(stats.success)}</strong></div>
+          <div class="kpi-card"><span>Errors</span><strong style="color:${stats.errors > 0 ? '#dc2626' : '#059669'}">${esc(stats.errors)}</strong></div>
+          <div class="kpi-card"><span>Avg Speed</span><strong>${esc(stats.avg_latency_ms)}ms</strong></div>
+          <div class="kpi-card"><span>Tokens Used</span><strong>${esc(stats.total_tokens)}</strong></div>
+        </div>
+
+        <div class="gem-log-toolbar">
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn btn-xs ${hubState.logFilter === 'all' ? 'btn-primary' : ''}" data-log-filter="all">All</button>
+            <button type="button" class="btn btn-xs ${hubState.logFilter === 'ok' ? 'btn-primary' : ''}" data-log-filter="ok">Success</button>
+            <button type="button" class="btn btn-xs ${hubState.logFilter === 'error' ? 'btn-primary' : ''}" data-log-filter="error">Errors</button>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn btn-xs" id="btn-logs-refresh">Refresh</button>
+            <button type="button" class="btn btn-xs" id="btn-logs-export">Export JSON</button>
+            <button type="button" class="btn btn-xs" id="btn-logs-clear">Clear Logs</button>
+          </div>
+        </div>
+
+        ${logs.length ? `
+          <div class="table-wrap" style="max-height:340px;overflow:auto">
+            <table>
+              <thead>
+                <tr><th>Time</th><th>Action</th><th>Key</th><th>Model</th><th>Status</th><th>Speed</th><th>Tokens</th><th>Details</th></tr>
+              </thead>
+              <tbody>
+                ${logs.map((l) => `
+                  <tr>
+                    <td style="white-space:nowrap;font-size:11.5px">${esc(formatShortTime(l.ts))}</td>
+                    <td><code>${esc(l.action)}</code></td>
+                    <td style="font-size:12px">${esc(l.key_label)}</td>
+                    <td style="font-size:11.5px">${esc(l.model)}</td>
+                    <td><span class="badge ${l.ok ? 'badge-pass' : 'badge-err'}">${l.ok ? 'OK' : `ERR ${l.status_code || ''}`}</span></td>
+                    <td style="white-space:nowrap">${esc(l.latency_ms)}ms</td>
+                    <td style="white-space:nowrap">${esc((l.input_tokens || 0) + (l.output_tokens || 0))}</td>
+                    <td style="font-size:11.5px;max-width:260px">${esc(l.ok ? (l.filename ? `${l.filename} · ${l.summary}` : l.summary) : l.error)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : `
+          <div class="gem-empty-box">No Gemini API calls logged yet. Test a key or send a chat command to see live logs here.</div>
+        `}
+      `;
+    } else {
+      bodyHtml = `
+        <div class="gem-modal-section" style="margin-bottom:0">
+          <div class="gem-sec-head">
+            <div>
+              <h4>Optional Offline AI Engines (127.0.0.1)</h4>
+              <p class="muted">Built-in AI Sentinel works 100% offline. Local Ollama / oMLX / LM Studio is optional for offline bulk spreadsheet fixes.</p>
+            </div>
+            <button type="button" class="btn btn-xs" id="btn-modal-check-llm">Re-check</button>
+          </div>
+          <div class="ai-llm-grid">
+            ${providers.length ? providers.map((p) => `
+              <div class="ai-brain-stat">
+                <span>${esc(p.name || p.id)} (${esc(p.endpoint || '127.0.0.1')})</span>
+                <strong style="font-size:14px;color:${p.online ? '#059669' : 'var(--muted)'}">${p.online ? 'Online' : 'Not Running'}</strong>
+                <span style="font-size:11px">${p.online && p.models?.length ? `Models: ${esc(p.models.slice(0, 3).join(', '))}` : 'Optional · Local Loopback'}</span>
+              </div>
+            `).join('') : `<div class="gem-empty-box">Click Re-check to scan for local AI servers on 127.0.0.1.</div>`}
+          </div>
+        </div>
+      `;
+    }
+
+    modal.innerHTML = `
+      <div class="gem-modal-dialog">
+        <div class="gem-modal-head">
+          <div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <h3 style="margin:0">Gemini Manager</h3>
+              <span class="badge ${badge.cls}">${esc(badge.text)}</span>
+            </div>
+            <p style="margin:3px 0 0;font-size:12px;color:var(--muted)">Manage API keys, switch models, and inspect live API logs in one simple place.</p>
+          </div>
+          <button type="button" class="gem-modal-close" id="btn-gem-modal-close" aria-label="Close modal">&times;</button>
+        </div>
+
+        <div class="gem-modal-tabs" role="tablist">
+          <button type="button" class="ai-tab ${hubState.modalTab === 'keys' ? 'active' : ''}" data-modal-tab="keys">API Keys &amp; Model (${keys.length})</button>
+          <button type="button" class="ai-tab ${hubState.modalTab === 'logs' ? 'active' : ''}" data-modal-tab="logs">API Logs (${stats.total})</button>
+          <button type="button" class="ai-tab ${hubState.modalTab === 'local' ? 'active' : ''}" data-modal-tab="local">Offline Engines</button>
+        </div>
+
+        <div class="gem-modal-body">${bodyHtml}</div>
+      </div>
+    `;
+
+    // Wire backdrop & close
+    modal.onclick = (e) => {
+      if (e.target === modal) closeGeminiModal();
+    };
+    const closeBtn = modal.querySelector('#btn-gem-modal-close');
+    if (closeBtn) closeBtn.onclick = closeGeminiModal;
+
+    modal.querySelectorAll('[data-modal-tab]').forEach((b) => {
+      b.onclick = async () => {
+        hubState.modalTab = b.dataset.modalTab;
+        if (hubState.modalTab === 'logs') await refreshGeminiLogs();
+        if (hubState.modalTab === 'local' && !hubState.localProviders) {
+          const lRes = await sentinelFetch('/api/ai/local/status');
+          if (lRes.ok && lRes.data?.ok) hubState.localProviders = lRes.data;
+        }
+        renderGeminiModal();
+      };
+    });
+
+    // Add Key + Auto-Enable + Auto-Test
+    const addKeyForm = modal.querySelector('#ai-gemini-add-key-form');
+    if (addKeyForm) {
+      addKeyForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const label = modal.querySelector('#gem-new-key-label')?.value || '';
+        const apiKey = modal.querySelector('#gem-new-key-val')?.value || '';
+        const model = modal.querySelector('#gemini-model')?.value || hubState.geminiConfig?.model || 'gemini-3.5-flash-lite';
+        hubState.modalBusy = true;
+        hubState.testBanner = { ok: true, message: 'Encrypting key and testing live Gemini connection…' };
+        renderGeminiModal();
+        try {
+          const r = await sentinelFetch('/api/ai/gemini/keys', {
+            method: 'POST',
+            body: { label, api_key: apiKey, model, make_active: true, auto_test: true }
+          });
+          if (r.ok && r.data?.ok) {
+            hubState.geminiConfig = r.data.config;
+            const t = r.data.test;
+            hubState.testBanner = {
+              ok: Boolean(t ? t.ok : true),
+              message: t ? (t.ok ? t.message : `Key saved, but test failed: ${t.error}`) : 'API key saved and activated!'
+            };
+            notifyToast(t && t.ok ? 'Gemini API key saved and connected!' : 'Key saved — check test message.');
+          } else {
+            hubState.testBanner = { ok: false, message: r.data?.error || 'Could not save API key' };
+            notifyToast(r.data?.error || 'Could not save API key', true);
+          }
+        } catch (err) {
+          hubState.testBanner = { ok: false, message: err.message };
+        } finally {
+          hubState.modalBusy = false;
+          await refreshGeminiLogs();
+          renderGeminiModal();
+        }
+      };
+    }
+
+    modal.querySelectorAll('[data-key-activate]').forEach((b) => {
+      b.onclick = async () => {
+        const id = b.dataset.keyActivate;
+        const r = await sentinelFetch(`/api/ai/gemini/keys/${encodeURIComponent(id)}/activate`, { method: 'POST', body: {} });
+        if (r.ok && r.data?.ok) {
+          hubState.geminiConfig = r.data.config;
+          notifyToast('Active Gemini API key switched.');
+          renderGeminiModal();
+        }
+      };
+    });
+
+    modal.querySelectorAll('[data-key-test]').forEach((b) => {
+      b.onclick = async () => {
+        const id = b.dataset.keyTest;
+        const model = modal.querySelector('#gemini-model')?.value || hubState.geminiConfig?.model || 'gemini-3.5-flash-lite';
+        hubState.modalBusy = true;
+        hubState.testBanner = { ok: true, message: `Testing connection with ${model}…` };
+        renderGeminiModal();
+        const r = await sentinelFetch('/api/ai/gemini/test', { method: 'POST', body: { key_id: id, model } });
+        if (r.data?.config) hubState.geminiConfig = r.data.config;
+        hubState.testBanner = {
+          ok: Boolean(r.ok && r.data?.ok),
+          message: r.ok && r.data?.ok ? (r.data.message || 'Connected!') : (r.data?.error || 'Connection failed')
+        };
+        hubState.modalBusy = false;
+        await refreshGeminiLogs();
+        renderGeminiModal();
+      };
+    });
+
+    modal.querySelectorAll('[data-key-del]').forEach((b) => {
+      b.onclick = async () => {
+        const id = b.dataset.keyDel;
+        const ok = await askConfirm('Delete API Key?', 'Remove this encrypted Gemini API key from your vault?', 'Delete Key');
+        if (!ok) return;
+        const r = await sentinelFetch(`/api/ai/gemini/keys/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (r.ok && r.data?.ok) {
+          hubState.geminiConfig = r.data.config;
+          hubState.testBanner = null;
+          notifyToast('API key deleted.');
+          renderGeminiModal();
+        }
+      };
+    });
+
+    const cfgForm = modal.querySelector('#ai-gemini-config-form');
+    if (cfgForm) {
+      cfgForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const model = modal.querySelector('#gemini-model')?.value || 'gemini-3.5-flash-lite';
+        const enabled = Boolean(modal.querySelector('#gemini-enabled')?.checked);
+        const autoApply = Boolean(modal.querySelector('#gemini-auto-rules')?.checked);
+        const autoFailover = Boolean(modal.querySelector('#gemini-auto-failover')?.checked);
+        const r = await sentinelFetch('/api/ai/gemini/config', {
+          method: 'POST',
+          body: { model, enabled, auto_apply_rules: autoApply, auto_failover: autoFailover }
+        });
+        if (r.ok && r.data?.ok) {
+          hubState.geminiConfig = r.data.config;
+          notifyToast('Gemini model & behavior settings saved.');
+          renderGeminiModal();
+        } else {
+          notifyToast(r.data?.error || 'Failed to save settings', true);
+        }
+      };
+    }
+
+    // Logs controls
+    modal.querySelectorAll('[data-log-filter]').forEach((b) => {
+      b.onclick = async () => {
+        hubState.logFilter = b.dataset.logFilter;
+        await refreshGeminiLogs();
+        renderGeminiModal();
+      };
+    });
+    const refLogs = modal.querySelector('#btn-logs-refresh');
+    if (refLogs) {
+      refLogs.onclick = async () => { await refreshGeminiLogs(); renderGeminiModal(); };
+    }
+    const expLogs = modal.querySelector('#btn-logs-export');
+    if (expLogs) {
+      expLogs.onclick = () => {
+        const blob = new Blob([JSON.stringify(hubState.logsData || {}, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `SimpleHR_Gemini_Logs_${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      };
+    }
+    const clrLogs = modal.querySelector('#btn-logs-clear');
+    if (clrLogs) {
+      clrLogs.onclick = async () => {
+        const ok = await askConfirm('Clear Gemini Logs?', 'Delete all saved Gemini API call logs?', 'Clear Logs');
+        if (!ok) return;
+        const r = await sentinelFetch('/api/ai/gemini/logs', { method: 'DELETE' });
+        if (r.ok && r.data?.ok) {
+          hubState.logsData = r.data;
+          notifyToast('Gemini API logs cleared.');
+          renderGeminiModal();
+        }
+      };
+    }
+
+    const chkLlm = modal.querySelector('#btn-modal-check-llm');
+    if (chkLlm) {
+      chkLlm.onclick = async () => {
+        const lRes = await sentinelFetch('/api/ai/local/status');
+        if (lRes.ok && lRes.data?.ok) hubState.localProviders = lRes.data;
+        renderGeminiModal();
+      };
+    }
+  }
+
+  // ============================================================================
+  // Main Smart Assistant Tabs (Simplified to 3 Clean Tabs)
+  // ============================================================================
   function renderChatAndExcelTab() {
     const g = hubState.geminiConfig || {};
+    const badge = getGeminiStatusBadge(g);
     const activeRules = (hubState.rulesData.rules || []).filter((r) => r.is_active !== false);
     const activeMonth = window.HRMS_ACTIVE_MONTH?.() || '';
     const quickPrompts = [
+      'Scan my full ERP, find all data or payroll errors, and give me 1-click fixes',
       'Analyze uploaded Excel file, rearrange attendance, and calculate late marks department-wise',
-      'Check all employees for missing data or department errors and suggest fixes',
-      'Summarize payroll cost, top salaries, and anomalies for this month',
-      'Review attached report and highlight key action items'
+      'Check employees with missing department, branch, or designation and fix them',
+      'Summarize payroll cost, top salaries, and anomalies for this month'
     ];
 
     return `
       <div class="card ai-ask-box">
         <div class="ai-chat-header-row">
           <div>
-            <h3 style="margin:0 0 4px">Gemini Chat &amp; Attendance Excel Analyzer</h3>
-            <p style="margin:0;font-size:12.5px;color:var(--muted)">Upload any biometric/attendance Excel (<code>.xls</code>, <code>.xlsx</code>, <code>.csv</code>, <code>.dat</code>), attach a report, or ask to fix app issues. Your active constant rules run automatically every time.</p>
+            <h3 style="margin:0 0 4px">ERP Work Helper &amp; Attendance Excel Analyzer</h3>
+            <p style="margin:0;font-size:12.5px;color:var(--muted)">Ask Gemini to fix issues across your full ERP, upload any attendance Excel/CSV to rearrange and calculate department-wise late marks, or analyze any report.</p>
           </div>
           <div class="ai-chat-badges">
-            <span class="badge ${g.enabled ? 'badge-pass' : 'badge-warn'}">${g.enabled ? `Gemini Connected · ${esc(g.model)}` : 'Gemini Key Not Set (Local Mode)'}</span>
-            <button type="button" class="btn btn-xs" id="btn-jump-rules-tab">Constant Rules Active: <strong>${activeRules.length}</strong></button>
-            ${!g.enabled ? `<button type="button" class="btn btn-xs btn-primary" id="btn-jump-gemini-setup">Connect Gemini API</button>` : ''}
+            <button type="button" class="btn btn-xs" id="btn-inline-open-gemini">
+              <span class="badge ${badge.cls}" style="margin-right:4px">${esc(badge.text)}</span>
+              ${g.enabled ? esc(g.model) : 'Setup Gemini'}
+            </button>
+            <button type="button" class="btn btn-xs" id="btn-jump-rules-tab">Constant Rules: <strong>${activeRules.length}</strong></button>
           </div>
         </div>
 
@@ -455,8 +874,8 @@
             ` : ''}
           </div>
           <div class="ai-ask-form">
-            <input type="text" id="ai-hub-ask-input" placeholder="Type a command, e.g. 'Rearrange this Excel sheet and apply Sales &amp; Service late-mark rules'…" autocomplete="off" ${hubState.chatBusy ? 'disabled' : ''} />
-            <button type="submit" class="btn btn-primary btn-sm" ${hubState.chatBusy ? 'disabled' : ''}>${hubState.chatBusy ? 'Analyzing…' : 'Send to Assistant'}</button>
+            <input type="text" id="ai-hub-ask-input" placeholder="Ask Gemini to fix ERP errors, rearrange Excel attendance, or run a payroll check…" autocomplete="off" ${hubState.chatBusy ? 'disabled' : ''} />
+            <button type="submit" class="btn btn-primary btn-sm" ${hubState.chatBusy ? 'disabled' : ''}>${hubState.chatBusy ? 'Working…' : 'Send'}</button>
           </div>
         </form>
 
@@ -470,7 +889,7 @@
           <div class="card ai-ask-answer">
             <div class="ai-item-top">
               <span class="ai-sev-pill ai-sev-insight">Command: ${esc(a.question)}</span>
-              <span class="ai-conf-tag">${a.engine === 'gemini-api' ? `Gemini · ${esc(a.model)}` : 'On-Device Fallback'} · ${esc(a.latency_ms)}ms</span>
+              <span class="ai-conf-tag">${a.engine === 'gemini-api' ? `Gemini · ${esc(a.model)}` : 'On-Device Mode'} · ${esc(a.latency_ms)}ms</span>
             </div>
             ${a.file_info ? `<div class="ai-meta-strip">File analyzed: <strong>${esc(a.file_info.filename)}</strong> (${esc(a.file_info.total_rows)} rows · Sheets: ${esc((a.file_info.sheet_names || []).join(', '))})</div>` : ''}
             ${a.rules_applied && a.rules_applied.length ? `
@@ -499,7 +918,7 @@
               <div class="ai-preview-section">
                 <div class="ai-preview-head">
                   <strong>Rearranged Attendance Preview (${a.rearranged_attendance.length} staff · Month ${esc(a.active_month || activeMonth)})</strong>
-                  <button type="button" class="btn btn-primary btn-xs" data-apply-att-idx="${idx}">Apply to Monthly Attendance &amp; Payroll</button>
+                  <button type="button" class="btn btn-primary btn-xs" data-apply-att-idx="${idx}">Apply to Attendance &amp; Payroll</button>
                 </div>
                 <div class="table-wrap">
                   <table>
@@ -533,7 +952,7 @@
             ${a.proposed_fixes && a.proposed_fixes.length ? `
               <div class="ai-preview-section">
                 <div class="ai-preview-head">
-                  <strong>Proposed App Fixes (${a.proposed_fixes.length})</strong>
+                  <strong>Proposed ERP Fixes (${a.proposed_fixes.length})</strong>
                   <button type="button" class="btn btn-primary btn-xs" data-apply-fix-idx="${idx}">Apply All Fixes</button>
                 </div>
                 <div class="ai-fix-list">
@@ -541,9 +960,9 @@
                     <div class="ai-fix-row">
                       <div>
                         <strong>${esc(f.label)}</strong>
-                        <div style="font-size:12px;color:var(--muted)">Set <code>${esc(f.field)}</code> = <strong>${esc(f.new_value)}</strong> — ${esc(f.reason)}</div>
+                        <div style="font-size:12px;color:var(--muted)">${esc(f.reason || '')} ${f.field ? `(<code>${esc(f.field)}</code> → <strong>${esc(typeof f.new_value === 'object' ? JSON.stringify(f.new_value) : f.new_value)}</strong>)` : ''}</div>
                       </div>
-                      <span class="badge badge-info">${esc(f.type === 'update_employee' ? 'Employee' : 'Attendance')}</span>
+                      <span class="badge badge-info">${esc(f.type.replace(/_/g, ' '))}</span>
                     </div>
                   `).join('')}
                 </div>
@@ -554,7 +973,7 @@
           </div>
         `).join('') : `
           <div class="card" style="text-align:center;padding:28px;color:var(--muted);font-size:13px">
-            Upload a biometric/attendance Excel file or type a command above. All active rules from the <strong>AI Rules (Constant)</strong> tab are applied automatically.
+            Upload an attendance Excel file or type a command above. Click <strong>Gemini Keys &amp; Logs</strong> in the top-right to add keys or check live API logs anytime.
           </div>
         `}
       </div>
@@ -574,30 +993,9 @@
     const isEdit = Boolean(hubState.editingRuleId);
 
     const templates = [
-      {
-        label: '+ Dept Late-Mark Rule',
-        title: 'Department Late Mark & Grace Rule',
-        scope: 'department',
-        department: hubState.departments[0] || 'Sales',
-        category: 'attendance',
-        instruction: 'Shift starts at 10:00 AM with 15 minutes grace time (up to 10:15 AM). Arrivals after 10:15 AM count as 1 late mark. Every 3 late marks deducts 0.5 day salary; 6 late marks deducts 1 full day.'
-      },
-      {
-        label: '+ Excel Cleanup Rule',
-        title: 'Rearrange Messy Attendance Excel',
-        scope: 'global',
-        department: '',
-        category: 'excel',
-        instruction: 'Always match employees by code first, then closest name. Ignore blank/header rows, treat Sunday as weekly off, and output clean department-wise attendance totals with clear notes on every deduction.'
-      },
-      {
-        label: '+ Report Summary Rule',
-        title: 'Executive Report Formatting',
-        scope: 'global',
-        department: '',
-        category: 'reports',
-        instruction: 'When reviewing any payroll or attendance report, highlight department-wise totals, flag any employee with more than 3 late marks or sudden net-pay change over 15%, and use simple plain English.'
-      }
+      { label: '+ Dept Late-Mark Rule' },
+      { label: '+ Excel Cleanup Rule' },
+      { label: '+ Report Summary Rule' }
     ];
 
     return `
@@ -661,7 +1059,7 @@
       <div class="card" style="margin-top:14px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
           <h3 style="margin:0">Saved Constant Rules (${rules.filter((r) => r.is_active !== false).length} Active / ${rules.length} Total)</h3>
-          <span class="badge badge-pass">Persisted in data/ai_behavior_rules.json</span>
+          <span class="badge badge-pass">Saved in data/ai_behavior_rules.json</span>
         </div>
         ${rules.length ? `
           <div class="ai-rules-list">
@@ -693,101 +1091,65 @@
     `;
   }
 
-  function renderGeminiSetupTab() {
-    const g = hubState.geminiConfig || {
-      enabled: false,
-      model: 'gemini-3.5-flash-lite',
-      has_api_key: false,
-      masked_api_key: '',
-      auto_apply_rules: true,
-      supported_models: [
-        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Fast & Recommended)' },
-        { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Smart & Complex Excel)' },
-        { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Legacy Compatible)' }
-      ]
-    };
-    const statusBadgeClass = g.last_test_status === 'ok' && g.enabled ? 'badge-pass' : ((g.last_test_status === 'error' || g.key_looks_invalid) ? 'badge-err' : 'badge-warn');
-    const statusBadgeText = g.key_looks_invalid
-      ? 'Invalid Key (File Path)'
-      : (g.last_test_status === 'ok' && g.enabled
-        ? 'Connected & Active'
-        : (g.last_test_status === 'error'
-          ? 'Connection Failed'
-          : (g.enabled ? 'Key Saved (Click Test)' : (g.has_api_key ? 'Saved (Paused)' : 'Not Configured'))));
-    const providers = hubState.localProviders?.providers || [];
-
+  function renderHealthAndAlertsTab(res, counts, allItems, filtered, brain) {
+    const hist = (brain.daily_history || []).slice(-7).reverse();
     return `
-      <div class="card" style="margin-bottom:14px">
-        <div class="ai-chat-header-row" style="margin-bottom:12px">
-          <div>
-            <h3 style="margin:0 0 4px">Gemini API Backend Setup</h3>
-            <p style="margin:0;font-size:12.5px;color:var(--muted)">Your API key is encrypted with AES-256-GCM inside your portable <code>data/</code> folder and used only by the local backend. Sensitive employee PII (PAN, Aadhaar, Bank Account, UAN) is never sent to Gemini. Get a key from Google AI Studio (aistudio.google.com).</p>
-          </div>
-          <span class="badge ${statusBadgeClass}">${statusBadgeText}</span>
+      <div class="ai-hub-toolbar">
+        <div class="ai-hub-filters">
+          <button type="button" class="btn btn-xs ${hubState.filter === 'all' ? 'btn-primary' : ''}" data-hub-filter="all">All (${allItems.length})</button>
+          <button type="button" class="btn btn-xs ${hubState.filter === 'error' ? 'btn-primary' : ''}" data-hub-filter="error">Critical Errors (${counts.error})</button>
+          <button type="button" class="btn btn-xs ${hubState.filter === 'warning' ? 'btn-primary' : ''}" data-hub-filter="warning">Warnings (${counts.warning})</button>
+          <button type="button" class="btn btn-xs ${hubState.filter === 'insight' ? 'btn-primary' : ''}" data-hub-filter="insight">Insights (${counts.insight})</button>
         </div>
-
-        <form id="ai-gemini-config-form" class="ai-rule-form">
-          <div class="ai-rule-grid">
-            <div class="field">
-              <label for="gemini-api-key">Gemini API Key ${g.has_api_key ? `(Saved: ${esc(g.masked_api_key)})` : ''}</label>
-              <input type="password" id="gemini-api-key" placeholder="${g.has_api_key ? 'Leave blank to keep saved key, or paste new key' : 'Paste your Gemini API key (AIza…)'}" autocomplete="off" />
-            </div>
-            <div class="field">
-              <label for="gemini-model">Gemini Model</label>
-              <select id="gemini-model">
-                ${(g.supported_models || []).map((m) => `<option value="${esc(m.id)}" ${g.model === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
-              </select>
-            </div>
-          </div>
-
-          <div class="ai-rule-form-actions" style="margin-top:12px">
-            <div style="display:flex;gap:16px;flex-wrap:wrap">
-              <label class="ai-check-label">
-                <input type="checkbox" id="gemini-enabled" ${g.enabled || !g.has_api_key ? 'checked' : ''} />
-                <span>Enable Gemini API in Smart Assistant</span>
-              </label>
-              <label class="ai-check-label">
-                <input type="checkbox" id="gemini-auto-rules" ${g.auto_apply_rules !== false ? 'checked' : ''} />
-                <span>Auto-apply Constant AI Rules on every request</span>
-              </label>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button type="submit" class="btn btn-primary btn-sm">Save Gemini Settings</button>
-              <button type="button" class="btn btn-sm" id="btn-gemini-test">Test Connection</button>
-              ${g.has_api_key ? `<button type="button" class="btn btn-sm" id="btn-gemini-clear">Remove Key</button>` : ''}
-            </div>
-          </div>
-        </form>
-
-        ${hubState.testBanner ? `
-          <div class="ai-test-banner ${hubState.testBanner.ok ? 'ok' : 'err'}">
-            <strong>${hubState.testBanner.ok ? 'Success:' : 'Connection Issue:'}</strong> ${esc(hubState.testBanner.message)}
-          </div>
-        ` : (g.last_test_message ? `
-          <div class="ai-test-banner ${g.last_test_status === 'ok' ? 'ok' : 'err'}">
-            <strong>Last Check:</strong> ${esc(g.last_test_message)}
-          </div>
-        ` : '')}
-      </div>
-
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-          <div>
-            <h3 style="margin:0">Optional Local AI Engines (Offline)</h3>
-            <p style="margin:4px 0 0;font-size:12.5px;color:var(--muted)">Built-in AI Sentinel works 100% offline. Local Ollama / oMLX / LM Studio on 127.0.0.1 is optional for bulk spreadsheet auto-fixing.</p>
-          </div>
-          <button type="button" class="btn btn-sm" id="btn-hub-check-llm">Re-check Local Engines</button>
-        </div>
-        <div class="ai-llm-grid">
-          ${providers.length ? providers.map((p) => `
-            <div class="ai-brain-stat">
-              <span>${esc(p.name || p.id)} (${esc(p.endpoint || '127.0.0.1')})</span>
-              <strong style="font-size:14px;color:${p.online ? '#059669' : 'var(--muted)'}">${p.online ? 'Online' : 'Not Running'}</strong>
-              <span style="font-size:11px">${p.online && p.models?.length ? `Models: ${esc(p.models.slice(0, 3).join(', '))}` : 'Optional · Local Loopback'}</span>
-            </div>
-          `).join('') : `<div style="color:var(--muted);font-size:13px">Click "Re-check Local Engines" to probe 127.0.0.1 loopback providers.</div>`}
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn btn-sm" id="btn-hub-read-all">Mark All Read</button>
+          <button type="button" class="btn btn-sm" id="btn-hub-restore-dismissed">Restore Dismissed (${esc(brain.dismissed_count || 0)})</button>
         </div>
       </div>
+
+      ${filtered.length ? `
+        <div class="ai-hub-list" style="margin-bottom:14px">
+          ${filtered.map((it) => `
+            <div class="ai-item ai-item-${esc(it.severity)} ai-hub-card">
+              <div class="ai-item-top">
+                <span class="ai-sev-pill ai-sev-${esc(it.severity)}">${it.severity === 'error' ? 'Critical Error' : (it.severity === 'warning' ? 'Smart Warning' : 'Live Insight')}</span>
+                <span class="ai-conf-tag">${esc(it.confidence)}% AI confidence · ${esc(it.code)}</span>
+              </div>
+              <div class="ai-item-title">${esc(it.title)}</div>
+              <div class="ai-item-msg">${esc(it.message)}</div>
+              <div class="ai-item-tip"><strong>Suggested Fix:</strong> ${esc(it.suggestion)}</div>
+              <div class="ai-item-actions">
+                <button type="button" class="btn btn-primary btn-xs" data-hub-jump="${esc(it.target_view)}" data-hub-id="${esc(it.id)}" data-hub-code="${esc(it.code)}">Jump &amp; Fix</button>
+                ${it.severity !== 'insight' ? `
+                  <button type="button" class="btn btn-xs" data-hub-act="fixed" data-hub-id="${esc(it.id)}" data-hub-code="${esc(it.code)}">Mark Fixed</button>
+                  <button type="button" class="btn btn-xs" data-hub-act="dismiss" data-hub-id="${esc(it.id)}" data-hub-code="${esc(it.code)}">Dismiss</button>
+                ` : ''}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      ` : `
+        <div class="card" style="text-align:center;padding:28px;margin-bottom:14px">
+          <div style="font-size:26px;margin-bottom:4px">&#10003;</div>
+          <h3 style="margin:0 0 4px">Zero Issues Found</h3>
+          <p style="margin:0;color:var(--muted);font-size:13px">Scanned your live ERP database in ${esc(res.scan_ms)}ms.</p>
+        </div>
+      `}
+
+      ${hist.length ? `
+        <div class="card">
+          <h3 style="margin:0 0 10px">Recent Health Trend</h3>
+          <div class="ai-brain-hist">
+            ${hist.map((d) => `
+              <div class="ai-brain-hist-row">
+                <strong>${esc(d.date)}</strong>
+                <div class="ai-trend-bar"><span style="width:${Math.max(8, Math.min(100, Number(d.score || 0)))}%"></span></div>
+                <span><strong>${esc(d.score)}/100</strong> · ${esc(d.errors)} err · ${esc(d.warnings)} warn</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
     `;
   }
 
@@ -806,102 +1168,17 @@
     const allItems = [...(res.findings || []), ...(res.insights || [])];
     const filtered = hubState.filter === 'all' ? allItems : allItems.filter((x) => x.severity === hubState.filter);
     const g = hubState.geminiConfig || {};
+    const badge = getGeminiStatusBadge(g);
     const activeRuleCount = (hubState.rulesData.rules || []).filter((r) => r.is_active !== false).length;
+    const totalLogs = hubState.logsData?.stats?.total || 0;
 
     let tabHtml = '';
     if (hubState.tab === 'ask') {
       tabHtml = renderChatAndExcelTab();
     } else if (hubState.tab === 'rules') {
       tabHtml = renderConstantRulesTab();
-    } else if (hubState.tab === 'findings') {
-      tabHtml = `
-        <div class="ai-hub-toolbar">
-          <div class="ai-hub-filters">
-            <button type="button" class="btn btn-xs ${hubState.filter === 'all' ? 'btn-primary' : ''}" data-hub-filter="all">All (${allItems.length})</button>
-            <button type="button" class="btn btn-xs ${hubState.filter === 'error' ? 'btn-primary' : ''}" data-hub-filter="error">Critical Errors (${counts.error})</button>
-            <button type="button" class="btn btn-xs ${hubState.filter === 'warning' ? 'btn-primary' : ''}" data-hub-filter="warning">Warnings (${counts.warning})</button>
-            <button type="button" class="btn btn-xs ${hubState.filter === 'insight' ? 'btn-primary' : ''}" data-hub-filter="insight">Real-Time Insights (${counts.insight})</button>
-          </div>
-          <button type="button" class="btn btn-sm" id="btn-hub-read-all">Mark All Read</button>
-        </div>
-        ${filtered.length ? `
-          <div class="ai-hub-list">
-            ${filtered.map((it) => `
-              <div class="ai-item ai-item-${esc(it.severity)} ai-hub-card">
-                <div class="ai-item-top">
-                  <span class="ai-sev-pill ai-sev-${esc(it.severity)}">${it.severity === 'error' ? 'Critical Error' : (it.severity === 'warning' ? 'Smart Warning' : 'Live Insight')}</span>
-                  <span class="ai-conf-tag">${esc(it.confidence)}% AI confidence · Rule: ${esc(it.code)}</span>
-                </div>
-                <div class="ai-item-title">${esc(it.title)}</div>
-                <div class="ai-item-msg">${esc(it.message)}</div>
-                <div class="ai-item-tip"><strong>Suggested Improvement:</strong> ${esc(it.suggestion)}</div>
-                <div class="ai-item-actions">
-                  <button type="button" class="btn btn-primary btn-xs" data-hub-jump="${esc(it.target_view)}" data-hub-id="${esc(it.id)}" data-hub-code="${esc(it.code)}">Jump &amp; Fix</button>
-                  ${it.severity !== 'insight' ? `
-                    <button type="button" class="btn btn-xs" data-hub-act="fixed" data-hub-id="${esc(it.id)}" data-hub-code="${esc(it.code)}">Mark Fixed</button>
-                    <button type="button" class="btn btn-xs" data-hub-act="dismiss" data-hub-id="${esc(it.id)}" data-hub-code="${esc(it.code)}">Dismiss (Teach AI)</button>
-                    <button type="button" class="btn btn-xs" data-hub-act="helpful" data-hub-id="${esc(it.id)}" data-hub-code="${esc(it.code)}">Helpful</button>
-                  ` : ''}
-                </div>
-              </div>
-            `).join('')}
-          </div>
-        ` : `
-          <div class="card" style="text-align:center;padding:34px">
-            <div style="font-size:28px;margin-bottom:6px">&#10003;</div>
-            <h3 style="margin:0 0 6px">Zero Issues in This Filter</h3>
-            <p style="margin:0;color:var(--muted);font-size:13px">On-device AI scanned your entire database in ${esc(res.scan_ms)}ms.</p>
-          </div>
-        `}
-      `;
-    } else if (hubState.tab === 'brain') {
-      const hist = (brain.daily_history || []).slice(-14).reverse();
-      const ruleStats = hubState.brainDetail?.rule_stats || {};
-      const ruleRows = Object.entries(ruleStats);
-      tabHtml = `
-        <div class="ai-brain-note" style="margin-bottom:14px">
-          <strong>How Simple HR AI Improves Day by Day:</strong> Every scan updates Welford rolling statistical baselines per company and employee inside <code>data/ai_sentinel_brain.json</code>.
-        </div>
-        <div class="card" style="margin-bottom:14px">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-            <h3 style="margin:0">Daily Health &amp; Learning History</h3>
-            <button type="button" class="btn btn-sm" id="btn-hub-restore-dismissed">Restore Dismissed (${esc(brain.dismissed_count || 0)})</button>
-          </div>
-          ${hist.length ? `
-            <div class="ai-brain-hist">
-              ${hist.map((d) => `
-                <div class="ai-brain-hist-row">
-                  <strong>${esc(d.date)}</strong>
-                  <div class="ai-trend-bar"><span style="width:${Math.max(8, Math.min(100, Number(d.score || 0)))}%"></span></div>
-                  <span><strong>${esc(d.score)}/100</strong> · ${esc(d.errors)} err · ${esc(d.warnings)} warn · ${esc(d.employees)} staff</span>
-                </div>
-              `).join('')}
-            </div>
-          ` : `<div style="color:var(--muted);font-size:13px">Run your first scan to start building daily history.</div>`}
-        </div>
-        <div class="card">
-          <h3 style="margin:0 0 10px">Assistant Accuracy Rules</h3>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Rule Code</th><th>Triggered</th><th>Fixed</th><th>Helpful</th><th>Dismissed</th><th>Adaptive Weight</th></tr></thead>
-              <tbody>
-                ${ruleRows.length ? ruleRows.map(([code, st]) => `
-                  <tr>
-                    <td><code>${esc(code)}</code></td>
-                    <td>${esc(st.triggered || 0)}</td>
-                    <td>${esc(st.fixed || 0)}</td>
-                    <td>${esc(st.helpful || 0)}</td>
-                    <td>${esc(st.dismissed || 0)}</td>
-                    <td><strong>${esc(Number(st.weight || 1).toFixed(2))}×</strong></td>
-                  </tr>
-                `).join('') : `<tr><td colspan="6" style="text-align:center;color:var(--muted)">No rule triggers recorded yet — your ledger is clean.</td></tr>`}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      `;
     } else {
-      tabHtml = renderGeminiSetupTab();
+      tabHtml = renderHealthAndAlertsTab(res, counts, allItems, filtered, brain);
     }
 
     return `
@@ -909,29 +1186,27 @@
         <div class="mod-hero-main">
           <div class="mod-hero-eyebrow">${g.enabled ? `Gemini API Active (${esc(g.model)})` : 'On-Device Sentinel'} · ${activeRuleCount} Constant Rule(s)</div>
           <h2 class="mod-hero-title">Smart Assistant</h2>
-          <p class="mod-hero-sub">Chat with Gemini API, upload biometric/attendance Excel files to rearrange &amp; calculate department-wise late marks automatically, and keep constant AI behavior rules saved by default.</p>
+          <p class="mod-hero-sub">Simple ERP work helper powered by Gemini API: fix data issues across your ERP, rearrange attendance Excel files department-wise, and keep constant rules active by default.</p>
         </div>
         <div class="mod-hero-actions">
-          <span class="badge ${g.enabled ? 'badge-pass' : 'badge-info'}">${g.enabled ? 'Gemini Ready' : 'Local Mode'}</span>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-hub-rescan">Run Live Scan</button>
-          <button type="button" class="btn btn-sm" id="btn-hub-export-json">Export AI Report</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-open-gemini-modal">Gemini Keys &amp; Logs</button>
+          <button type="button" class="btn btn-sm" id="btn-open-gemini-logs">API Logs (${totalLogs})</button>
+          <button type="button" class="btn btn-sm" id="btn-hub-rescan">Scan ERP</button>
         </div>
       </section>
 
       <div class="ai-hub-kpis">
-        <div class="kpi-card"><span>System Health</span><strong style="color:${res.health_score >= 90 ? '#059669' : (res.health_score >= 70 ? '#d97706' : '#dc2626')}">${esc(res.health_score)} / 100</strong></div>
-        <div class="kpi-card"><span>Gemini API</span><strong style="color:${g.enabled ? '#059669' : 'var(--muted)'}">${g.enabled ? 'Connected' : 'Not Set'}</strong></div>
+        <div class="kpi-card"><span>ERP Health</span><strong style="color:${res.health_score >= 90 ? '#059669' : (res.health_score >= 70 ? '#d97706' : '#dc2626')}">${esc(res.health_score)} / 100</strong></div>
+        <div class="kpi-card"><span>Gemini Status</span><strong><span class="badge ${badge.cls}">${esc(badge.text)}</span></strong></div>
+        <div class="kpi-card"><span>Saved API Keys</span><strong>${(g.api_keys || []).length} Key(s)</strong></div>
         <div class="kpi-card"><span>Constant Rules</span><strong>${activeRuleCount} Active</strong></div>
-        <div class="kpi-card"><span>Critical Errors</span><strong style="color:${counts.error > 0 ? '#dc2626' : '#059669'}">${esc(counts.error)}</strong></div>
-        <div class="kpi-card"><span>Smart Warnings</span><strong style="color:${counts.warning > 0 ? '#d97706' : '#059669'}">${esc(counts.warning)}</strong></div>
+        <div class="kpi-card"><span>Live Alerts</span><strong style="color:${counts.error > 0 ? '#dc2626' : '#059669'}">${esc(counts.error)} err · ${esc(counts.warning)} warn</strong></div>
       </div>
 
       <div class="ai-hub-tabs" role="tablist">
-        <button type="button" class="ai-tab ${hubState.tab === 'ask' ? 'active' : ''}" data-hub-tab="ask">Chat &amp; Excel Analyzer</button>
-        <button type="button" class="ai-tab ${hubState.tab === 'rules' ? 'active' : ''}" data-hub-tab="rules">AI Rules (Constant · ${activeRuleCount})</button>
-        <button type="button" class="ai-tab ${hubState.tab === 'findings' ? 'active' : ''}" data-hub-tab="findings">Alerts &amp; Fixes (${allItems.length})</button>
-        <button type="button" class="ai-tab ${hubState.tab === 'brain' ? 'active' : ''}" data-hub-tab="brain">Health Trends</button>
-        <button type="button" class="ai-tab ${hubState.tab === 'local' ? 'active' : ''}" data-hub-tab="local">Gemini API &amp; Engines</button>
+        <button type="button" class="ai-tab ${hubState.tab === 'ask' ? 'active' : ''}" data-hub-tab="ask">Chat &amp; ERP Work Helper</button>
+        <button type="button" class="ai-tab ${hubState.tab === 'rules' ? 'active' : ''}" data-hub-tab="rules">Constant Rules (${activeRuleCount})</button>
+        <button type="button" class="ai-tab ${hubState.tab === 'health' ? 'active' : ''}" data-hub-tab="health">Health &amp; Alerts (${allItems.length})</button>
       </div>
 
       <div class="ai-hub-body">${tabHtml}</div>
@@ -950,35 +1225,25 @@
     const root = document.getElementById('app-root');
     if (!root) return;
 
+    const openModalBtn = root.querySelector('#btn-open-gemini-modal');
+    if (openModalBtn) openModalBtn.onclick = () => openGeminiModal('keys');
+
+    const openLogsBtn = root.querySelector('#btn-open-gemini-logs');
+    if (openLogsBtn) openLogsBtn.onclick = () => openGeminiModal('logs');
+
+    const inlineOpenBtn = root.querySelector('#btn-inline-open-gemini');
+    if (inlineOpenBtn) inlineOpenBtn.onclick = () => openGeminiModal('keys');
+
     root.querySelectorAll('[data-hub-tab]').forEach((b) => {
       b.onclick = async () => {
         hubState.tab = b.dataset.hubTab;
-        if (hubState.tab === 'brain' && !hubState.brainDetail) {
-          const bRes = await sentinelFetch('/api/ai/sentinel/brain');
-          if (bRes.ok && bRes.data?.ok) hubState.brainDetail = bRes.data;
-        }
-        if (hubState.tab === 'local' && !hubState.localProviders) {
-          const lRes = await sentinelFetch('/api/ai/local/status');
-          if (lRes.ok && lRes.data?.ok) hubState.localProviders = lRes.data;
-        }
-        if ((hubState.tab === 'rules' || hubState.tab === 'local' || hubState.tab === 'ask') && !hubState.geminiConfig) {
-          const mRes = await sentinelFetch('/api/ai/gemini/meta');
-          if (mRes.ok && mRes.data?.ok) {
-            hubState.geminiConfig = mRes.data.gemini;
-            hubState.rulesData = mRes.data.rules;
-            hubState.departments = mRes.data.departments || [];
-            hubState.reports = mRes.data.reports || [];
-          }
-        }
+        if (!hubState.geminiConfig) await refreshGeminiMeta();
         refreshHubInPlace();
       };
     });
 
     const jumpRulesBtn = root.querySelector('#btn-jump-rules-tab');
     if (jumpRulesBtn) jumpRulesBtn.onclick = () => { hubState.tab = 'rules'; refreshHubInPlace(); };
-
-    const jumpGeminiBtn = root.querySelector('#btn-jump-gemini-setup');
-    if (jumpGeminiBtn) jumpGeminiBtn.onclick = () => { hubState.tab = 'local'; refreshHubInPlace(); };
 
     root.querySelectorAll('[data-hub-filter]').forEach((b) => {
       b.onclick = () => { hubState.filter = b.dataset.hubFilter; refreshHubInPlace(); };
@@ -988,20 +1253,8 @@
     if (rescan) {
       rescan.onclick = async () => {
         await loadHubData();
+        notifyToast('ERP scan completed.');
         refreshHubInPlace();
-      };
-    }
-
-    const expBtn = root.querySelector('#btn-hub-export-json');
-    if (expBtn) {
-      expBtn.onclick = () => {
-        const blob = new Blob([JSON.stringify(uiState.lastResult || {}, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `SimpleHR_AI_Health_Report_${new Date().toISOString().slice(0, 10)}.json`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
       };
     }
 
@@ -1021,15 +1274,6 @@
         await sendFeedback({ action: 'restore_all' });
         uiState.poppedIds.clear();
         await loadHubData();
-        refreshHubInPlace();
-      };
-    }
-
-    const chkLlm = root.querySelector('#btn-hub-check-llm');
-    if (chkLlm) {
-      chkLlm.onclick = async () => {
-        const lRes = await sentinelFetch('/api/ai/local/status');
-        if (lRes.ok && lRes.data?.ok) hubState.localProviders = lRes.data;
         refreshHubInPlace();
       };
     }
@@ -1060,7 +1304,7 @@
           const resultStr = String(reader.result || '');
           const base64 = resultStr.includes(',') ? resultStr.split(',')[1] : resultStr;
           hubState.pendingFile = { name: f.name, base64, size: f.size };
-          notifyToast(`Attached "${f.name}" — send your command to analyze with Gemini.`);
+          notifyToast(`Attached "${f.name}" — click Send to analyze with Gemini.`);
           refreshHubInPlace();
         };
         reader.readAsDataURL(f);
@@ -1102,6 +1346,7 @@
           hubState.qaHistory.unshift(r.data);
           if (hubState.qaHistory.length > 10) hubState.qaHistory.pop();
           hubState.pendingFile = null;
+          await refreshGeminiMeta();
         } else {
           notifyToast(r.data?.error || 'Assistant request failed', true);
         }
@@ -1149,8 +1394,8 @@
         const item = hubState.qaHistory[Number(btn.dataset.applyFixIdx)];
         if (!item || !item.proposed_fixes?.length) return;
         const ok = await askConfirm(
-          'Apply Assistant Fixes?',
-          `Apply ${item.proposed_fixes.length} proposed fix(es) to your Simple HR database?`,
+          'Apply ERP Fixes?',
+          `Apply ${item.proposed_fixes.length} proposed fix(es) to your Simple HR ERP?`,
           'Apply Fixes'
         );
         if (!ok) return;
@@ -1159,9 +1404,9 @@
           body: { month: item.active_month, fixes: item.proposed_fixes }
         });
         if (r.ok && r.data?.ok) {
-          notifyToast(`Applied ${r.data.applied_count} fix(es) cleanly.`);
+          notifyToast(`Applied ${r.data.applied_count} ERP fix(es) cleanly.`);
           if (typeof window.HRMS_V2?.reloadStore === 'function') await window.HRMS_V2.reloadStore();
-          await runScan({ triggerPopups: false, recordLearning: true });
+          await loadHubData();
           refreshHubInPlace();
         } else {
           notifyToast(r.data?.error || 'Could not apply fixes', true);
@@ -1291,62 +1536,6 @@
         }
       };
     });
-
-    // ---- Gemini API Config Wiring ----
-    const gemForm = root.querySelector('#ai-gemini-config-form');
-    if (gemForm) {
-      gemForm.onsubmit = async (e) => {
-        e.preventDefault();
-        const apiKey = root.querySelector('#gemini-api-key')?.value || '';
-        const model = root.querySelector('#gemini-model')?.value || 'gemini-3.5-flash-lite';
-        const enabled = Boolean(root.querySelector('#gemini-enabled')?.checked);
-        const autoApply = Boolean(root.querySelector('#gemini-auto-rules')?.checked);
-        const r = await sentinelFetch('/api/ai/gemini/config', {
-          method: 'POST',
-          body: { api_key: apiKey, model, enabled, auto_apply_rules: autoApply }
-        });
-        if (r.ok && r.data?.ok) {
-          hubState.geminiConfig = r.data.config;
-          hubState.testBanner = { ok: true, message: 'Gemini settings saved securely (AES-256-GCM encrypted in data/).' };
-          notifyToast('Gemini API settings saved.');
-          refreshHubInPlace();
-        } else {
-          notifyToast(r.data?.error || 'Failed to save Gemini settings', true);
-        }
-      };
-    }
-
-    const testBtn = root.querySelector('#btn-gemini-test');
-    if (testBtn) {
-      testBtn.onclick = async () => {
-        const apiKey = root.querySelector('#gemini-api-key')?.value || '';
-        const model = root.querySelector('#gemini-model')?.value || hubState.geminiConfig?.model || 'gemini-3.5-flash-lite';
-        hubState.testBanner = { ok: true, message: 'Testing Gemini API connection…' };
-        refreshHubInPlace();
-        const r = await sentinelFetch('/api/ai/gemini/test', { method: 'POST', body: { api_key: apiKey, model } });
-        if (r.data?.config) hubState.geminiConfig = r.data.config;
-        hubState.testBanner = {
-          ok: Boolean(r.ok && r.data?.ok),
-          message: r.ok && r.data?.ok ? (r.data.message || 'Connected!') : (r.data?.error || 'Connection failed')
-        };
-        refreshHubInPlace();
-      };
-    }
-
-    const clearKeyBtn = root.querySelector('#btn-gemini-clear');
-    if (clearKeyBtn) {
-      clearKeyBtn.onclick = async () => {
-        const ok = await askConfirm('Remove Gemini API Key?', 'Clear your saved Gemini API key from this device?', 'Remove Key');
-        if (!ok) return;
-        const r = await sentinelFetch('/api/ai/gemini/config', { method: 'POST', body: { clear_api_key: true } });
-        if (r.ok && r.data?.ok) {
-          hubState.geminiConfig = r.data.config;
-          hubState.testBanner = null;
-          notifyToast('Gemini API key removed.');
-          refreshHubInPlace();
-        }
-      };
-    }
   }
 
   window.AI_SENTINEL = {
@@ -1354,6 +1543,8 @@
     scan: runScan,
     openPanel,
     closePanel,
+    openGeminiModal,
+    closeGeminiModal,
     loadHubData,
     renderHubView,
     wireHubView,

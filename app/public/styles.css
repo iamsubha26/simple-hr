@@ -5747,3 +5747,203 @@ nav button.nav-btn.active .nav-ic {
   border: 1px solid rgba(220, 38, 38, 0.35);
   color: var(--risk-ink);
 }
+
+/* ============================================================================
+   Gemini Manager Modal (API Keys Vault, Auto-Failover & API Logs Manager)
+   ============================================================================ */
+.badge-err {
+  background: var(--risk-bg);
+  color: var(--risk-ink);
+}
+.gem-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 12500;
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.gem-modal-backdrop.open {
+  display: flex;
+  animation: fadeIn 180ms var(--ease);
+}
+.gem-modal-dialog {
+  width: min(860px, 96vw);
+  max-height: 90vh;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  box-shadow: var(--elev-3);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: m3PageIn 220ms var(--ease);
+}
+.gem-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, var(--surface) 0%, var(--surface-2) 100%);
+}
+.gem-modal-head h3 {
+  margin: 0 0 3px;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.gem-modal-close {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 150ms var(--ease), color 150ms var(--ease);
+}
+.gem-modal-close:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+.gem-modal-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 22px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  overflow-x: auto;
+}
+.gem-modal-body {
+  padding: 18px 22px 22px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.gem-modal-section {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.gem-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gem-sec-head strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.gem-add-key-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.9fr) minmax(220px, 1.6fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.gem-keys-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gem-key-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+.gem-key-card.gem-key-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-tint);
+  background: var(--accent-soft);
+}
+.gem-key-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.gem-key-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.gem-key-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.gem-settings-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.gem-checks-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 6px;
+}
+.gem-log-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.gem-log-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gem-empty-box {
+  padding: 18px 16px;
+  border-radius: 11px;
+  border: 1px dashed var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+@media (max-width: 720px) {
+  .gem-add-key-row,
+  .gem-settings-row {
+    grid-template-columns: 1fr;
+  }
+  .gem-log-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
