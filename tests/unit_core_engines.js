@@ -282,4 +282,60 @@ test('Company Department CRUD, rename cascade across employees, delete guards & 
   assert.ok(!hasPolicyDept('Accounts'));
 });
 
+
+// 18. Frontend Boot Regression Check (prevents blank-page boot crashes)
+test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and expose core handlers', () => {
+  const vm = require('node:vm');
+  const htmlSrc = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
+  const idSet = new Set();
+  for (const m of htmlSrc.matchAll(/\bid="([^"]+)"/g)) idSet.add(m[1]);
+  function makeEl(id, tag = 'div') {
+    const classes = new Set();
+    return {
+      id, tagName: tag.toUpperCase(),
+      style: { display: (id === 'auth-gate' || id === 'app-shell' || id === 'company-onboarding-gate') ? 'none' : '' },
+      dataset: {}, className: '', textContent: '', innerHTML: '', value: '', checked: false, disabled: false, children: [],
+      classList: {
+        add: (...c) => c.forEach((x) => classes.add(x)),
+        remove: (...c) => c.forEach((x) => classes.delete(x)),
+        toggle: (c, f) => (f === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (f ? classes.add(c) : classes.delete(c))),
+        contains: (c) => classes.has(c),
+      },
+      addEventListener: () => {}, removeEventListener: () => {}, setAttribute: () => {}, getAttribute: () => null,
+      appendChild: (c) => c, remove: () => {}, focus: () => {},
+      querySelector: () => null, querySelectorAll: () => [], closest: () => null, parentNode: { insertBefore: () => {} },
+    };
+  }
+  const els = new Map();
+  for (const id of idSet) els.set(id, makeEl(id));
+  const doc = {
+    documentElement: makeEl('html', 'html'), body: makeEl('body', 'body'), activeElement: null,
+    getElementById: (id) => els.get(id) || null, querySelector: () => null, querySelectorAll: () => [],
+    createElement: (tag) => makeEl('dyn', tag), addEventListener: () => {}, removeEventListener: () => {},
+  };
+  const storage = new Map();
+  const sandbox = {
+    console: { log: () => {}, warn: () => {}, error: () => {} },
+    setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+    URL, Blob, Intl, Date, Math, JSON, Number, String, Boolean, Array, Object, Map, Set, RegExp, Error, Promise,
+    requestAnimationFrame: () => 0, cancelAnimationFrame: () => {}, scrollTo: () => {},
+    performance: { now: () => Date.now() }, document: doc,
+    localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) },
+    history: { pushState: () => {}, replaceState: () => {} },
+    location: { hash: '', pathname: '/', search: '', href: '/' },
+    matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+    addEventListener: () => {}, removeEventListener: () => {},
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, authenticated: false }) }),
+  };
+  sandbox.window = sandbox; sandbox.self = sandbox;
+  const ctx = vm.createContext(sandbox);
+  for (const rel of ['app/lib/payroll_math.js', 'app/public/modules_extra.js', 'app/public/ai_sentinel_ui.js', 'app/public/cloud_sync_ui.js', 'app/public/app.js']) {
+    vm.runInContext(fs.readFileSync(path.join(PAYROLL_ROOT, rel), 'utf8'), ctx, { filename: rel });
+  }
+  assert.equal(typeof sandbox.openEmployeeDrawer, 'function', 'openEmployeeDrawer must be defined');
+  assert.equal(typeof sandbox.openPayslip, 'function', 'openPayslip must be defined');
+  assert.equal(typeof sandbox.downloadPayslipPDF, 'function', 'downloadPayslipPDF must be defined');
+  assert.equal(typeof sandbox.render, 'function', 'render must be defined');
+});
+
 console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);

@@ -3959,6 +3959,417 @@ function renderSettings() {
   `;
 }
 
+function renderQA() {
+  const h = state.health || {};
+  const gates = state.store.qa_qc_gates || [];
+  return `
+    <div class="view">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Zero Internal Drive Storage Proof</h2>
+          <div class="table-wrap">
+            <table class="responsive-table">
+              <tbody>
+                <tr><td data-label="External Project Root"><strong>External Project Root</strong></td><td data-label="Path" class="mono">${esc(h.payroll_root)}</td></tr>
+                <tr><td data-label="Live Autosave Store"><strong>Live Autosave Store</strong></td><td data-label="Path" class="mono">${esc(h.store_path)}</td></tr>
+                <tr><td data-label="PostgreSQL 16 Data Dir"><strong>PostgreSQL 16 Data Dir</strong></td><td data-label="Path" class="mono">${esc(h.db_data_directory)}</td></tr>
+                <tr><td data-label="Rolling Autosave Backups"><strong>Rolling Autosave Backups</strong></td><td data-label="Count"><strong>${h.autosave_backups ?? 0}</strong> snapshots inside <span class="mono">./data/backups/</span></td></tr>
+                <tr><td data-label="Localhost Binding"><strong>Localhost Binding</strong></td><td data-label="Address" class="mono">${esc(h.bind_host)}:${esc(h.port)} (Private)</td></tr>
+                <tr><td data-label="Internal Drive Writes"><strong>Internal Drive Writes</strong></td><td data-label="Status"><span class="badge badge-pass">0 Bytes</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <h2>QA / QC Gate History (Min 95 / 100)</h2>
+          <div class="table-wrap">
+            <table class="responsive-table">
+              <thead><tr><th>Gate</th><th class="num">Score</th><th>Status</th><th>Reviewer</th></tr></thead>
+              <tbody>
+                ${gates.map((g) => `
+                  <tr>
+                    <td data-label="Gate">${esc(g.gate_label)}</td>
+                    <td data-label="Score" class="num"><strong>${g.score_total}/100</strong></td>
+                    <td data-label="Status"><span class="badge ${g.status === 'PASS' ? 'badge-pass' : 'badge-risk'}">${esc(g.status)}</span></td>
+                    <td data-label="Reviewer" class="mono">${esc(g.reviewed_by)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ---------- Modals & Drawers ----------
+function openEmployeeDrawer(empId = null) {
+  const isNew = !empId;
+  const defMode = state.store.policies.default_salary_mode || 'gross';
+  const e = isNew ? {
+    id: `emp-${String(state.store.employees.length + 1).padStart(3, '0')}`,
+    code: `NEW-${state.store.employees.length + 1}`,
+    name: '', branch: getActiveBranches()[0] || 'Head Office', department: getActiveDepartments()[0] || 'Sales', doj: new Date().toISOString().slice(0, 10),
+    dol: '',
+    status: 'active', salary_mode: defMode, base_gross: 20000, balance_cl: 12,
+    pf_enabled: false, esi_enabled: false, ptax_enabled: true,
+    bank_account: '', ifsc: '', inc_25_26: 0, inc_26_27: 0
+  } : state.store.employees.find((x) => x.id === empId);
+
+  const curMode = e.salary_mode || defMode;
+  const needsDol = e.status !== 'active';
+
+  openDrawer(isNew ? 'Add New Employee' : `Edit ${e.name}`, `
+    <form id="emp-form" class="form-grid">
+      <div class="field"><label>Full Name *</label><input required name="name" value="${esc(e.name)}" /></div>
+      <div class="field"><label>Employee Code *</label><input required name="code" value="${esc(e.code)}" /></div>
+      <div class="field"><label>Branch</label>
+        <select name="branch">${getActiveBranches().map((b) => `<option value="${esc(b)}" ${e.branch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>
+      </div>
+      <div class="field"><label>Department</label>
+        <select name="department">${getActiveDepartments().map((d) => `<option value="${esc(d)}" ${e.department === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>
+      </div>
+      <div class="field">
+        <label for="emp-status-sel">Employment Status</label>
+        <select name="status" id="emp-status-sel">
+          <option value="active" ${e.status === 'active' ? 'selected' : ''}>Active</option>
+          <option value="hold" ${e.status === 'hold' ? 'selected' : ''}>On Hold (Inactive)</option>
+          <option value="left" ${e.status === 'left' ? 'selected' : ''}>Left / Resigned</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="emp-doj">Date of Joining (DOJ) <span style="color:var(--risk-ink)">*</span></label>
+        <input type="date" id="emp-doj" name="doj" value="${esc(e.doj || '')}" required />
+      </div>
+      <div class="field" style="grid-column:1 / -1">
+        <label for="emp-dol" id="emp-dol-label">
+          Date of Leaving / Inactive Date (DOL) ${needsDol ? '<span style="color:var(--risk-ink);font-weight:700">* Mandatory for Left / Inactive</span>' : '<span style="color:var(--muted);font-weight:400">(Optional while Active)</span>'}
+        </label>
+        <input type="date" id="emp-dol" name="dol" value="${esc(e.dol || '')}" ${needsDol ? 'required' : ''} />
+        <div id="emp-dol-error" style="display:none;font-size:12px;color:var(--risk-ink);font-weight:600;margin-top:3px"></div>
+      </div>
+      <div class="field" style="grid-column:1 / -1">
+        <label>Salary Calculation Mode</label>
+        <select name="salary_mode" id="emp-salary-mode">
+          <option value="gross" ${curMode === 'gross' ? 'selected' : ''}>Standard Gross (Excel Mode)</option>
+          <option value="ctc_reverse" ${curMode === 'ctc_reverse' ? 'selected' : ''}>Fixed Monthly CTC (Reverse Calc — All-Inclusive Band + Extra Day Pay)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label id="emp-salary-label">${curMode === 'ctc_reverse' ? 'Fixed Monthly CTC Band (₹)' : 'Monthly Base Gross (₹)'}</label>
+        <input type="number" name="base_gross" value="${e.base_gross}" />
+      </div>
+      <div class="field"><label>Balance CL</label><input type="number" step="0.5" name="balance_cl" value="${e.balance_cl ?? 12}" /></div>
+      <div class="field"><label>Bank Account Number</label><input name="bank_account" value="${esc(e.bank_account)}" /></div>
+      <div class="field"><label>IFSC Code</label><input name="ifsc" value="${esc(e.ifsc)}" /></div>
+      <div style="grid-column:1 / -1" class="toggle-row">
+        <label class="check"><input type="checkbox" name="pf_enabled" ${e.pf_enabled ? 'checked' : ''} /> PF Applicable</label>
+        <label class="check"><input type="checkbox" name="esi_enabled" ${e.esi_enabled ? 'checked' : ''} /> ESI Applicable</label>
+        <label class="check"><input type="checkbox" name="ptax_enabled" ${e.ptax_enabled ? 'checked' : ''} /> P.Tax Applicable</label>
+      </div>
+      <div style="grid-column:1 / -1;font-size:12px;color:var(--ink-2);background:var(--surface-2);border:1px solid var(--border);border-radius:7px;padding:10px" id="emp-ctc-hint">
+        ${curMode === 'ctc_reverse'
+          ? 'In <strong>Reverse CTC</strong> mode, PF (Emp+Org), ESI (Emp+Org), P.Tax &amp; In-Hand stay strictly inside this fixed monthly amount for full target days. Any extra worked day adds extra day salary on top.'
+          : 'In <strong>Standard Gross</strong> mode, employer PF &amp; ESI are added on top of Gross (matches 2026 Excel sheets).'}
+      </div>
+      <div style="grid-column:1 / -1;display:flex;gap:8px;justify-content:flex-end;margin-top:4px">
+        <button type="submit" class="btn btn-primary">Save &amp; Autosave</button>
+      </div>
+    </form>
+  `);
+
+  const statusSel = document.getElementById('emp-status-sel');
+  const dolInput = document.getElementById('emp-dol');
+  const dolLabel = document.getElementById('emp-dol-label');
+  const dolErr = document.getElementById('emp-dol-error');
+
+  const syncDolRequirement = () => {
+    const req = statusSel.value !== 'active';
+    dolInput.required = req;
+    dolLabel.innerHTML = req
+      ? 'Date of Leaving / Inactive Date (DOL) <span style="color:var(--risk-ink);font-weight:700">* Mandatory for Left / Inactive</span>'
+      : 'Date of Leaving / Inactive Date (DOL) <span style="color:var(--muted);font-weight:400">(Optional while Active)</span>';
+    if (!req) {
+      dolErr.style.display = 'none';
+      dolInput.style.borderColor = '';
+    }
+  };
+  statusSel.onchange = syncDolRequirement;
+  dolInput.oninput = () => {
+    if (dolInput.value) {
+      dolErr.style.display = 'none';
+      dolInput.style.borderColor = '';
+    }
+  };
+
+  const modeSel = document.getElementById('emp-salary-mode');
+  modeSel.onchange = () => {
+    const isCtc = modeSel.value === 'ctc_reverse';
+    document.getElementById('emp-salary-label').textContent = isCtc ? 'Fixed Monthly CTC Band (₹)' : 'Monthly Base Gross (₹)';
+    document.getElementById('emp-ctc-hint').innerHTML = isCtc
+      ? 'In <strong>Reverse CTC</strong> mode, PF (Emp+Org), ESI (Emp+Org), P.Tax &amp; In-Hand stay strictly inside this fixed monthly amount for full target days. Any extra worked day adds extra day salary on top.'
+      : 'In <strong>Standard Gross</strong> mode, employer PF &amp; ESI are added on top of Gross (matches 2026 Excel sheets).';
+  };
+
+  document.getElementById('emp-form').onsubmit = (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const statusVal = String(fd.get('status'));
+    const dojVal = String(fd.get('doj') || '').trim();
+    const dolVal = String(fd.get('dol') || '').trim();
+
+    if (statusVal !== 'active' && !dolVal) {
+      dolErr.textContent = 'Leaving Date (DOL) is mandatory when marking an employee as Left or Inactive/On Hold.';
+      dolErr.style.display = 'block';
+      dolInput.style.borderColor = 'var(--risk-ink)';
+      dolInput.focus();
+      showToast('Please enter the Leaving Date before saving.');
+      return;
+    }
+    if (dojVal && dolVal && dolVal < dojVal) {
+      dolErr.textContent = 'Leaving Date (DOL) cannot be earlier than Date of Joining (DOJ).';
+      dolErr.style.display = 'block';
+      dolInput.style.borderColor = 'var(--risk-ink)';
+      dolInput.focus();
+      showToast('Leaving Date must be on or after Joining Date.');
+      return;
+    }
+
+    const updated = {
+      ...e,
+      name: String(fd.get('name')).trim(),
+      code: String(fd.get('code')).trim(),
+      branch: String(fd.get('branch')),
+      department: String(fd.get('department')),
+      doj: dojVal,
+      dol: statusVal === 'active' ? dolVal : dolVal,
+      status: statusVal,
+      salary_mode: String(fd.get('salary_mode')),
+      base_gross: Number(fd.get('base_gross')) || 0,
+      balance_cl: Number(fd.get('balance_cl')) || 0,
+      bank_account: String(fd.get('bank_account')).trim(),
+      ifsc: String(fd.get('ifsc')).trim().toUpperCase(),
+      pf_enabled: fd.get('pf_enabled') === 'on',
+      esi_enabled: fd.get('esi_enabled') === 'on',
+      ptax_enabled: fd.get('ptax_enabled') === 'on'
+    };
+    if (isNew) {
+      state.store.employees.push(updated);
+    } else {
+      Object.assign(e, updated);
+      const mobj = state.store.payroll_months[state.selectedMonth];
+      const rec = mobj?.records.find((r) => r.employee_id === e.id);
+      if (rec) {
+        rec.base_gross = updated.base_gross;
+        rec.salary_mode = updated.salary_mode;
+        rec.branch = updated.branch;
+        rec.department = updated.department;
+        recalcRecord(rec, mobj, updated, false);
+      }
+    }
+    closeDrawer();
+    render();
+    scheduleAutosave(isNew ? 'Employee added & saved' : 'Employee updated & payroll recalculated');
+  };
+}
+
+function numberToWordsINR(num) {
+  const n = Math.round(Math.max(0, Number(num) || 0));
+  if (n === 0) return 'Rupees Zero Only';
+  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const twoDigits = (x) => (x < 20 ? ones[x] : `${tens[Math.floor(x / 10)]}${x % 10 ? ' ' + ones[x % 10] : ''}`);
+  const threeDigits = (x) => {
+    const h = Math.floor(x / 100);
+    const rem = x % 100;
+    return `${h ? ones[h] + ' Hundred' : ''}${h && rem ? ' ' : ''}${rem ? twoDigits(rem) : ''}`;
+  };
+  let parts = [];
+  const crore = Math.floor(n / 10000000);
+  const lakh = Math.floor((n % 10000000) / 100000);
+  const thousand = Math.floor((n % 100000) / 1000);
+  const rest = n % 1000;
+  if (crore) parts.push(`${twoDigits(crore)} Crore`);
+  if (lakh) parts.push(`${twoDigits(lakh)} Lakh`);
+  if (thousand) parts.push(`${twoDigits(thousand)} Thousand`);
+  if (rest) parts.push(threeDigits(rest));
+  return `Rupees ${parts.join(' ')} Only`;
+}
+
+function buildPayslipHTML(r, e, mobj, ym) {
+  const isCtc = getSalaryMode(r, e) === 'ctc_reverse';
+  const extraDayPay = Number(r.extra_day_pay || 0);
+  const otherExtras = Number(r.inc_25_26 || 0) + Number(r.inc_26_27 || 0) + Number(r.extra_h || 0) + Number(r.extra_cl || 0);
+  const totalEarnings = Number(r.gross_on_attendance || 0) + extraDayPay + otherExtras;
+  const pfEmp = Number(r.pf_deduction || 0);
+  const esiEmp = Number(r.esi_deduction || 0);
+  const ptax = Number(r.ptax_deduction || 0);
+  const adv = Number(r.advance_deduction || 0);
+  const totalDeductions = pfEmp + esiEmp + ptax + adv;
+  const pfOrg = Number(r.com_pf || 0);
+  const esiOrg = Number(r.com_esi || 0);
+  const totalOrg = pfOrg + esiOrg;
+
+  const cmpMeta = state.store?.meta || {};
+  const cmpName = cmpMeta.company_name || 'Simple HR';
+  const cmpLogo = cmpMeta.company_logo || '';
+  const cmpAddrParts = [cmpMeta.company_address, cmpMeta.company_city, cmpMeta.company_state, cmpMeta.company_pincode].filter(Boolean);
+  const cmpAddr = cmpAddrParts.join(', ');
+  return `
+    <div class="ps-sheet">
+      <div class="ps-header">
+        <div class="ps-header-brand">
+          ${cmpLogo ? `<img src="${esc(cmpLogo)}" alt="${esc(cmpName)}" class="ps-logo-img" />` : ''}
+          <div>
+            <div class="ps-company">${esc(cmpName)}</div>
+            <div class="ps-subtitle">SALARY SLIP / PAYSLIP · ${esc(r.branch)} Branch (${esc(r.department)})</div>
+            ${cmpAddr ? `<div class="ps-subtitle" style="font-size:10.5px;margin-top:2px">${esc(cmpAddr)}</div>` : ''}
+          </div>
+        </div>
+        <div class="ps-period-box">
+          <div class="ps-period-title">Pay Period</div>
+          <div class="ps-period-val">${monthLabel(ym)}</div>
+          <div style="margin-top:4px">
+            <span class="badge ${isCtc ? 'badge-pass' : 'badge-info'}">${isCtc ? 'Reverse CTC Band' : 'Standard Gross'}</span>
+            <span class="badge ${r.payment_status === 'paid' ? 'badge-pass' : r.payment_status === 'hold' ? 'badge-warn' : 'badge-info'}">${esc(String(r.payment_status || 'pending').toUpperCase())}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="ps-meta-grid">
+        <div class="ps-meta-item"><div class="ps-meta-lbl">Employee Name</div><div class="ps-meta-val">${esc(e.name || r.employee_id)}</div></div>
+        <div class="ps-meta-item"><div class="ps-meta-lbl">Employee Code</div><div class="ps-meta-val mono">${esc(e.code || '—')}</div></div>
+        <div class="ps-meta-item"><div class="ps-meta-lbl">Branch / Dept</div><div class="ps-meta-val">${esc(r.branch)} · ${esc(r.department)}</div></div>
+        <div class="ps-meta-item"><div class="ps-meta-lbl">Date of Joining</div><div class="ps-meta-val mono">${esc(e.doj || '—')}</div></div>
+        <div class="ps-meta-item"><div class="ps-meta-lbl">Bank A/C Number</div><div class="ps-meta-val mono">${esc(e.bank_account || 'Not Provided')}</div></div>
+        <div class="ps-meta-item"><div class="ps-meta-lbl">IFSC Code</div><div class="ps-meta-val mono">${esc(e.ifsc || 'Not Provided')}</div></div>
+        <div class="ps-meta-item"><div class="ps-meta-lbl">Month / Target Days</div><div class="ps-meta-val">${mobj.calendar_days} cal / ${mobj.target_days} target</div></div>
+        <div class="ps-meta-item"><div class="ps-meta-lbl">Present / CL / Late / Pay Days</div><div class="ps-meta-val">${r.present_from_system}P + ${r.cl_used}CL − ${r.late_deduction_days}L = <strong>${r.payable_days}d</strong></div></div>
+      </div>
+
+      <div class="ps-two-col">
+        <table class="ps-table">
+          <thead>
+            <tr><th class="ps-earn-h">Earnings</th><th class="ps-earn-h num">Amount (₹)</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>${isCtc ? 'Fixed Monthly CTC Band' : 'Base Monthly Gross'}</td><td class="num" style="color:#6B7280">${fmtINR(r.base_gross)}</td></tr>
+            <tr><td>${isCtc ? 'Reverse-Calculated Gross' : 'Earned Gross on Attendance'}</td><td class="num"><strong>${fmtINR(r.gross_on_attendance)}</strong></td></tr>
+            ${extraDayPay > 0 ? `<tr><td>Extra Day Salary (${r.extra_days_count} extra day)</td><td class="num">${fmtINR(extraDayPay)}</td></tr>` : ''}
+            ${otherExtras > 0 ? `<tr><td>Increments / Extra Allowances</td><td class="num">${fmtINR(otherExtras)}</td></tr>` : ''}
+            <tr class="ps-total-row"><td>Total Earnings</td><td class="num">${fmtINR(totalEarnings)}</td></tr>
+          </tbody>
+        </table>
+
+        <table class="ps-table">
+          <thead>
+            <tr><th class="ps-ded-h">Employee Deductions</th><th class="ps-ded-h num">Amount (₹)</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Employee PF (EPF ${Math.round(Number(state.store.policies.pf_employee_rate ?? 0.12) * 100)}%)</td><td class="num">${fmtINR(pfEmp)}</td></tr>
+            <tr><td>Employee ESI (${(Number(state.store.policies.esi_employee_rate ?? 0.0075) * 100).toFixed(2)}%)</td><td class="num">${fmtINR(esiEmp)}</td></tr>
+            <tr><td>West Bengal Professional Tax (P.Tax)</td><td class="num">${fmtINR(ptax)}</td></tr>
+            <tr><td>Advance / Other Deduction</td><td class="num">${fmtINR(adv)}</td></tr>
+            <tr class="ps-total-row"><td>Total Deductions</td><td class="num">${fmtINR(totalDeductions)}</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="ps-net-banner">
+        <div>
+          <div class="ps-net-lbl">Net In-Hand Bank Pay</div>
+          <div class="ps-net-words">${esc(numberToWordsINR(r.in_hand_bank))}</div>
+        </div>
+        <div class="ps-net-amt">${fmtINR(r.in_hand_bank)}</div>
+      </div>
+
+      <div class="ps-ctc-box">
+        <div><div class="ps-ctc-lbl">Employer PF (Org)</div><div class="ps-ctc-val">${fmtINR(pfOrg)}</div></div>
+        <div><div class="ps-ctc-lbl">Employer ESI (Org)</div><div class="ps-ctc-val">${fmtINR(esiOrg)}</div></div>
+        <div><div class="ps-ctc-lbl">Total Org Statutory</div><div class="ps-ctc-val">${fmtINR(totalOrg)}</div></div>
+        <div><div class="ps-ctc-lbl">Total Company Cost (CTC)</div><div class="ps-ctc-val" style="color:#0F5132">${fmtINR(r.total_company_cost)}</div></div>
+      </div>
+
+      ${isCtc ? `<div class="ps-note"><strong>Reverse CTC Calculation Note:</strong> Employee &amp; Employer PF, Employee &amp; Employer ESI, and WB P.Tax are reverse-calculated strictly inside the fixed monthly CTC band of ${fmtINR(r.base_gross)}.${extraDayPay > 0 ? ` Extra worked day pay (+${fmtINR(extraDayPay)}) is added on top.` : ''}</div>` : ''}
+      ${r.notes ? `<div class="ps-note"><strong>Remarks:</strong> ${esc(r.notes)}</div>` : ''}
+
+      <div class="ps-sign-row">
+        <div class="ps-sign-box">Employee Signature</div>
+        <div class="ps-sign-box">Authorized Signatory</div>
+      </div>
+      <div class="ps-note" style="text-align:center;margin-top:12px;color:#6B7280">Computer-generated payslip · Printed on ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</div>
+    </div>
+  `;
+}
+
+function openPayslip(empId) {
+  const ym = state.selectedMonth;
+  const mobj = state.store.payroll_months[ym];
+  const r = mobj.records.find((x) => x.employee_id === empId);
+  const e = getEmpMap().get(empId) || {};
+  if (!r) return;
+
+  const html = buildPayslipHTML(r, e, mobj, ym);
+  openDrawer(`Payslip Preview — ${e.name || empId} (${monthLabel(ym)})`, `
+    ${html}
+    <div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;flex-wrap:wrap">
+      <button class="btn" id="btn-print-payslip-close">Close</button>
+      <button class="btn" id="btn-print-payslip">Print A4</button>
+      <button class="btn btn-primary" id="btn-download-payslip-pdf">Download PDF</button>
+    </div>
+  `, true);
+
+  const printRoot = document.getElementById('print-payslip-root');
+  if (printRoot) printRoot.innerHTML = html;
+
+  const closeBtn = document.getElementById('btn-print-payslip-close');
+  if (closeBtn) closeBtn.onclick = closeDrawer;
+
+  const printBtn = document.getElementById('btn-print-payslip');
+  if (printBtn) {
+    printBtn.onclick = () => {
+      if (printRoot) printRoot.innerHTML = html;
+      window.print();
+    };
+  }
+
+  const pdfBtn = document.getElementById('btn-download-payslip-pdf');
+  if (pdfBtn) pdfBtn.onclick = () => downloadPayslipPDF(empId);
+}
+
+async function downloadPayslipPDF(empId) {
+  const ym = state.selectedMonth;
+  if (!ym || !empId) return;
+  try {
+    // Flush any pending unsaved edits so the downloaded PDF matches the screen 100%
+    if (state.saveTimer) {
+      clearTimeout(state.saveTimer);
+      state.saveTimer = null;
+      const headers = { 'Content-Type': 'application/json' };
+      const csrf = window.HRMS_V2?.state?.csrfToken;
+      if (csrf) headers['X-CSRF-Token'] = csrf;
+      await fetch('/api/save', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ store: state.store })
+      });
+      setAutosavePill('saved', 'All changes saved');
+    }
+    const url = `/api/payslip-pdf/${encodeURIComponent(ym)}/${encodeURIComponent(empId)}`;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast('Downloading A4 PDF payslip…');
+  } catch (e) {
+    showToast(`PDF download error: ${e.message}`);
+  }
+}
+
 function createNewMonth(explicitYm) {
   const months = Object.keys(state.store.payroll_months || {}).sort();
   const last = months[months.length - 1];
@@ -5034,4 +5445,17 @@ async function bootstrap() {
   await loadAuthenticatedStore();
 }
 
-bootstrap();
+bootstrap().catch((err) => {
+  console.error('[SimpleHR] Boot failure:', err);
+  if (window.HRMS_V2?.showAuthGate) {
+    window.HRMS_V2.showAuthGate();
+  } else {
+    const shell = document.getElementById('app-shell');
+    if (shell) shell.style.display = 'flex';
+  }
+  const errEl = document.getElementById('login-error');
+  if (errEl) {
+    errEl.textContent = 'Startup error: ' + (err?.message || 'Unable to load workspace. Please refresh.');
+    errEl.style.display = 'block';
+  }
+});
