@@ -5417,8 +5417,22 @@ window.HRMS_ACTIVE_MONTH = () => state.selectedMonth;
     });
   }
 
-  window.uiConfirm = (message, opts = {}) => openUiModal({ ...opts, message, mode: 'confirm' });
-  window.uiPrompt = (message, opts = {}) => openUiModal({ ...opts, message, mode: 'prompt' });
+  function normalizeModalArgs(messageOrOpts, opts = {}, mode = 'confirm') {
+    const raw = (messageOrOpts && typeof messageOrOpts === 'object')
+      ? { ...messageOrOpts, ...opts }
+      : { ...opts, message: messageOrOpts };
+    return {
+      ...raw,
+      title: raw.title,
+      message: raw.message != null ? String(raw.message) : '',
+      confirmText: raw.confirmText || raw.confirmLabel || 'Confirm',
+      cancelText: raw.cancelText || raw.cancelLabel || 'Cancel',
+      mode
+    };
+  }
+
+  window.uiConfirm = (messageOrOpts, opts = {}) => openUiModal(normalizeModalArgs(messageOrOpts, opts, 'confirm'));
+  window.uiPrompt = (messageOrOpts, opts = {}) => openUiModal(normalizeModalArgs(messageOrOpts, opts, 'prompt'));
 })();
 
 async function bootstrap() {
