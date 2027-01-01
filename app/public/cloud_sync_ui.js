@@ -316,10 +316,10 @@
             </div>
 
             <div class="cs-simple-actions">
-              <button class="btn btn-primary" id="cs-google-smart-sync" ${busy ? 'disabled' : ''}>
+              <button type="button" class="btn btn-primary" id="cs-google-smart-sync" ${busy ? 'disabled' : ''}>
                 ${csState.busyAction === 'google_sync' ? 'Syncing…' : 'Sync Now'}
               </button>
-              <button class="btn btn-ghost" id="cs-google-disconnect" ${busy ? 'disabled' : ''}>Disconnect</button>
+              <button type="button" class="btn btn-ghost" id="cs-google-disconnect" ${busy ? 'disabled' : ''}>Disconnect</button>
             </div>
           ` : `
             <div class="cs-simple-hero">
@@ -331,19 +331,19 @@
 
               <div class="cs-simple-cta">
                 ${g.is_ready ? `
-                  <button class="btn btn-primary cs-google-btn cs-google-btn-lg" id="cs-google-signin" ${busy ? 'disabled' : ''}>
+                  <button type="button" class="btn btn-primary cs-google-btn cs-google-btn-lg" id="cs-google-signin" ${busy ? 'disabled' : ''}>
                     ${googleIconSvg()}
                     <span>${csState.busyAction === 'google_auth' ? 'Opening Google…' : 'Sign in with Google'}</span>
                   </button>
                 ` : `
-                  <button class="btn btn-primary cs-google-btn cs-google-btn-lg" id="cs-google-signin-setup" ${busy ? 'disabled' : ''}>
+                  <button type="button" class="btn btn-primary cs-google-btn cs-google-btn-lg" id="cs-google-signin-setup" ${busy ? 'disabled' : ''}>
                     ${googleIconSvg()}
                     <span>Sign in with Google</span>
                   </button>
                 `}
 
                 ${firstDetected && !f.enabled ? `
-                  <button class="btn btn-ghost" id="cs-quick-folder-connect" data-path="${esc(firstDetected.path)}" data-label="${esc(firstDetected.label)}" ${busy ? 'disabled' : ''}>
+                  <button type="button" class="btn btn-ghost" id="cs-quick-folder-connect" data-path="${esc(firstDetected.path)}" data-label="${esc(firstDetected.label)}" ${busy ? 'disabled' : ''}>
                     ${csState.busyAction === 'folder_connect' ? 'Connecting…' : `Or 1-Click Connect ${esc(firstDetected.label)}`}
                   </button>
                 ` : ''}
@@ -353,7 +353,7 @@
                 <div class="cs-folder-active-pill">
                   <span class="badge badge-pass">Sync Folder Active</span>
                   <span class="mono" style="font-size:12px">${esc(f.folder_path)}</span>
-                  <button class="btn btn-sm" id="cs-folder-push-quick" ${busy ? 'disabled' : ''}>Sync Now</button>
+                  <button type="button" class="btn btn-sm" id="cs-folder-push-quick" ${busy ? 'disabled' : ''}>Sync Now</button>
                 </div>
               ` : ''}
 

@@ -1,7 +1,6 @@
 'use strict';
 
 // Phase 4 Operational Automation Engine:
-// - ZKTeco / eSSL Biometric Importer (attlog.dat + CSV mapper, dedup, 3-min double-tap debounce, missed-punch queue)
 // - Pre-Run Payroll Anomaly & Compliance Checklist
 // - Bank Payout UTR Reconciliation Matcher (Bidirectional Claimed-ID Set)
 // - Statutory Compliance Deadline Alerts
@@ -347,7 +346,6 @@ function getStatutoryAlerts(store, todayIso = new Date().toISOString().slice(0, 
 }
 
 module.exports = {
-  parseBiometricUpload,
   runPrePayrollChecklist,
   reconcileBankConfirmationCsv,
   getStatutoryAlerts

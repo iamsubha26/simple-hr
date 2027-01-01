@@ -240,22 +240,8 @@ function invokeServer({ method = 'GET', path: reqPath = '/', headers = {}, body 
     assert.equal(fnfBuf.slice(0, 5).toString('ascii'), '%PDF-');
   });
 
-  // ---------- PHASE 4: BIOMETRIC, ANOMALIES, BANK UTR & ALERTS ----------
-  console.log('\n[Phase 4] Biometric Debounce, Pre-Run Checklist & Bank UTR Reconciliation');
-  await test('ZKTeco attlog.dat dedup, 3-min debounce & missed-punch anomaly queue', () => {
-    const raw = [
-      'CNT-001\t2026-11-02 09:50:10\tZK-01\t0',
-      'CNT-001\t2026-11-02 09:50:10\tZK-01\t0',
-      'CNT-001\t2026-11-02 09:51:30\tZK-01\t0',
-      'CNT-001\t2026-11-02 18:40:00\tZK-01\t1',
-      'CNT-001\t2026-11-03 10:15:00\tZK-01\t0'
-    ].join('\n');
-    const res = operations.parseBiometricUpload({ rawText: raw, format: 'auto', debounceMinutes: 3 });
-    assert.equal(res.stats.exact_duplicates_removed, 1);
-    assert.equal(res.stats.double_taps_debounced, 1);
-    assert.equal(res.stats.clean_punches, 3);
-    assert.equal(res.stats.missed_punch_anomalies, 1);
-  });
+  // ---------- PHASE 4: PRE-RUN CHECKLIST, BANK UTR & ALERTS ----------
+  console.log('\n[Phase 4] Pre-Run Checklist & Bank UTR Reconciliation');
 
   await test('Pre-Run Checklist, Bank UTR Bidirectional Matcher & Statutory Alerts', () => {
     const store = db.readRawStore();
@@ -365,11 +351,10 @@ function invokeServer({ method = 'GET', path: reqPath = '/', headers = {}, body 
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'data', 'backups', bRes.json.json_file)));
   });
 
-  // ---------- R&D PHASE: BIOMETRIC EXCEL AUTO-ARRANGE, LIVE PUSH & EMPLOYEE BULK AI ENGINE ----------
-  console.log('\n[R&D Phase] Native XLSX Engine, On-Device AI Fixer, Biometric Auto-Arrange & Employee Bulk Suite');
+  // ---------- R&D PHASE: NATIVE XLSX ENGINE & EMPLOYEE BULK AI SUITE ----------
+  console.log('\n[R&D Phase] Native XLSX Engine, On-Device AI Fixer & Employee Bulk Suite');
   const xlsxEngine = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'xlsx_engine'));
   const localAi = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'local_ai_fixer'));
-  const bioEngine = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'biometric_engine'));
 
   await test('Native OOXML XLSX write & round-trip parse (zero npm deps)', () => {
     const buf = xlsxEngine.writeXlsxBuffer([
@@ -414,20 +399,7 @@ function invokeServer({ method = 'GET', path: reqPath = '/', headers = {}, body 
     assert.equal(Number(row.base_gross), 24500);
   });
 
-  await test('Biometric Sample XLSX & Auto-Detect / Auto-Arrange Importer', () => {
-    const store = db.readRawStore();
-    const sampleBuf = bioEngine.generateSampleBiometricXlsx(store, '2026-11');
-    assert.equal(sampleBuf.slice(0, 4).toString('hex'), '504b0304');
-    const parsed = bioEngine.parseBiometricExcelAuto({
-      buffer: sampleBuf,
-      filename: 'sample_biometric_2026-11.xlsx',
-      store,
-      month: '2026-11'
-    });
-    assert.equal(parsed.ok, true);
-    assert.ok(parsed.stats.matched_employees >= 1);
-    assert.ok(parsed.employee_summary.length >= 1);
-  });
+
 
   await test('HTTP Employee Bulk Sample/Export XLSX, Parse+AI Fix & Local AI Status endpoints', async () => {
     const aiRes = await invokeServer({ path: '/api/ai/local/status', headers: { Cookie: adminCookie } });
@@ -457,188 +429,7 @@ function invokeServer({ method = 'GET', path: reqPath = '/', headers = {}, body 
     assert.ok(parseRes.json.total_rows >= 1);
   });
 
-  await test('HTTP Biometric Sample XLSX & Device Listing endpoints', async () => {
-    const bioSampleRes = await invokeServer({ path: '/api/biometric/sample-xlsx?month=2026-11', headers: { Cookie: adminCookie } });
-    assert.equal(bioSampleRes.status, 200);
-    assert.equal(bioSampleRes.body.slice(0, 4).toString('hex'), '504b0304');
 
-    const devRes = await invokeServer({ path: '/api/biometric/devices', headers: { Cookie: adminCookie } });
-    assert.equal(devRes.status, 200);
-    assert.equal(devRes.json.ok, true);
-    assert.ok(Array.isArray(devRes.json.devices));
-    assert.ok(Array.isArray(devRes.json.pending_devices));
-    assert.ok(devRes.json.network && typeof devRes.json.network.primary_subnet === 'string');
-  });
-
-  // ---------- SECUREYE / EBKN M61 PROTOCOL, LAN DISCOVERY & TOTAL DEVICE MANAGEMENT ----------
-  console.log('\n[Secureye / EBKN M61] LAN Discovery, Multi-Protocol Adapter & Total Device CRUD');
-  const lanDisc = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'lan_discovery'));
-  const ebkn = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'ebkn_protocol'));
-
-  await test('LAN Discovery interface info & port classification (EBKN M61 vs ZKTeco)', () => {
-    const info = lanDisc.getLocalNetworkInfo();
-    assert.ok(typeof info.primary_ip === 'string' && typeof info.primary_subnet === 'string');
-    const ebknClass = lanDisc.classifyDeviceFromPorts([5005, 8089]);
-    assert.equal(ebknClass.suggested_protocol, 'ebkn_ws');
-    assert.ok(ebknClass.family.includes('Secureye'));
-    const zkClass = lanDisc.classifyDeviceFromPorts([4370]);
-    assert.equal(zkClass.suggested_protocol, 'zkteco_adms');
-  });
-
-  await test('EBKN M61 Protocol: FkWeb JSON, XML TimeLog/Login, RFC 6455 WS frame round-trip & LockControl', () => {
-    const fk = ebkn.parseFkWebPayload({
-      DeviceSN: 'M61BH-UNIT-01',
-      UserID: '101',
-      VerifyMode: 'FACE',
-      DateTime: '2026-11-10 09:38:00',
-      InOut: 0
-    });
-    assert.equal(fk.device_sn, 'M61BH-UNIT-01');
-    assert.equal(fk.punches.length, 1);
-    assert.equal(fk.punches[0].pin, '101');
-
-    const xml = '<Message><Request>TimeLog</Request><DeviceSN>M61BH-UNIT-02</DeviceSN><UserID>202</UserID><DateTime>20261110094200</DateTime><VerifyMode>FP</VerifyMode></Message>';
-    const xp = ebkn.parseEbknXmlMessage(xml);
-    assert.equal(xp.device_sn, 'M61BH-UNIT-02');
-    assert.equal(xp.punches.length, 1);
-    assert.equal(xp.punches[0].pin, '202');
-
-    const accept = ebkn.computeWsAcceptKey('dGhlIHNhbXBsZSBub25jZQ==');
-    assert.equal(accept, 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=');
-    const frame = ebkn.encodeWsTextFrame(xml);
-    const decoded = ebkn.decodeWsFrame(frame);
-    assert.equal(decoded.text, xml);
-
-    const lockXml = ebkn.buildLockControlXml('M61BH-UNIT-01', 1, 5);
-    assert.ok(lockXml.includes('<Cmd>LockControl</Cmd>') && lockXml.includes('M61BH-UNIT-01'));
-  });
-
-  await test('HTTP Secureye / EBKN Passive Quarantine -> Approve -> Edit -> Rotate Key -> Live Punch -> PIN Map -> Revoke', async () => {
-    const testSn = `M61TEST${Date.now().toString().slice(-5)}`;
-    const firstEmp = db.readRawStore().employees[0];
-
-    // 1. Unregistered terminal contacts /ebkn -> quarantined into biometric_pending_devices
-    const qRes = await invokeServer({
-      method: 'POST',
-      path: '/ebkn',
-      headers: { 'Content-Type': 'application/json' },
-      body: { DeviceSN: testSn, cmd: 'Login', Firmware: 'M61BH v3.16.1118' }
-    });
-    assert.equal(qRes.status, 200);
-    assert.equal(qRes.json.quarantined, true);
-
-    const pendRes = await invokeServer({ path: '/api/biometric/pending', headers: { Cookie: adminCookie } });
-    assert.equal(pendRes.status, 200);
-    assert.ok(pendRes.json.pending_devices.some((p) => p.serial_number === testSn));
-
-    // 2. Approve pending device into permanent registry
-    const appRes = await invokeServer({
-      method: 'POST',
-      path: `/api/biometric/pending/${encodeURIComponent(testSn)}/approve`,
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie, 'X-CSRF-Token': adminCsrf },
-      body: { name: 'QA Test Secureye Gate', branch: 'Tamluk', ip: '192.168.1.222', port: 8080 }
-    });
-    assert.equal(appRes.status, 200);
-    assert.equal(appRes.json.ok, true);
-    assert.ok(appRes.json.plain_token && appRes.json.plain_token.length >= 32);
-    const devId = appRes.json.device.id;
-
-    // 3. Edit / Update device (Name, Serial Number, IP, Pause -> Resume)
-    const updatedSn = `${testSn}X`;
-    const editRes = await invokeServer({
-      method: 'PUT',
-      path: `/api/biometric/devices/${encodeURIComponent(devId)}`,
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie, 'X-CSRF-Token': adminCsrf },
-      body: { name: 'QA Test Secureye Updated', serial_number: updatedSn, ip: '192.168.1.223', active: true }
-    });
-    assert.equal(editRes.status, 200);
-    assert.equal(editRes.json.device.serial_number, updatedSn);
-    assert.equal(editRes.json.device.ip, '192.168.1.223');
-
-    // 4. Rotate device secret key
-    const rotRes = await invokeServer({
-      method: 'POST',
-      path: `/api/biometric/devices/${encodeURIComponent(devId)}/rotate-token`,
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie, 'X-CSRF-Token': adminCsrf },
-      body: {}
-    });
-    assert.equal(rotRes.status, 200);
-    assert.ok(rotRes.json.plain_token !== appRes.json.plain_token);
-
-    // 5. Registered terminal pushes live punch to /ebkn
-    const punchRes = await invokeServer({
-      method: 'POST',
-      path: '/ebkn',
-      headers: { 'Content-Type': 'application/json' },
-      body: { DeviceSN: updatedSn, UserID: firstEmp.code, DateTime: `${new Date().toISOString().slice(0, 10)} 09:35:00`, VerifyMode: 'FACE' }
-    });
-    assert.equal(punchRes.status, 200);
-    assert.equal(punchRes.json.quarantined, false);
-    assert.equal(punchRes.json.processed, 1);
-
-    // 6. Employee PIN map endpoint
-    const pinRes = await invokeServer({
-      method: 'PUT',
-      path: '/api/biometric/pin-map',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie, 'X-CSRF-Token': adminCsrf },
-      body: { mappings: [{ employee_id: firstEmp.id, biometric_pin: firstEmp.biometric_pin || '' }] }
-    });
-    assert.equal(pinRes.status, 200);
-    assert.equal(pinRes.json.ok, true);
-
-    // 7. Cleanup: Revoke test device so store stays pristine
-    const delRes = await invokeServer({
-      method: 'DELETE',
-      path: `/api/biometric/devices/${encodeURIComponent(devId)}`,
-      headers: { Cookie: adminCookie, 'X-CSRF-Token': adminCsrf }
-    });
-    assert.equal(delRes.status, 200);
-    assert.equal(delRes.json.ok, true);
-  });
-
-  await test('Biometric PIN Mapping: Duplicate PIN Guard (409), Invalid Format (400), Atomic Rollback & Unmapped Live PINs', async () => {
-    const storeNow = db.readRawStore();
-    const empA = storeNow.employees[0];
-    const empB = storeNow.employees[1];
-    const origA = empA.biometric_pin || '';
-    const origB = empB.biometric_pin || '';
-
-    // 1. Invalid format (spaces/symbols) -> 400
-    const badFmt = await invokeServer({
-      method: 'PUT',
-      path: '/api/biometric/pin-map',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie, 'X-CSRF-Token': adminCsrf },
-      body: { mappings: [{ employee_id: empA.id, biometric_pin: '101 bad!' }] }
-    });
-    assert.equal(badFmt.status, 400);
-    assert.equal(badFmt.json.code, 'INVALID_PIN_FORMAT');
-
-    // 2. Duplicate PIN across two employees -> 409 Conflict (atomic rollback)
-    const dupRes = await invokeServer({
-      method: 'PUT',
-      path: '/api/biometric/pin-map',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie, 'X-CSRF-Token': adminCsrf },
-      body: {
-        mappings: [
-          { employee_id: empA.id, biometric_pin: 'DUP999' },
-          { employee_id: empB.id, biometric_pin: 'dup999' }
-        ]
-      }
-    });
-    assert.equal(dupRes.status, 409);
-    assert.equal(dupRes.json.code, 'DUPLICATE_PIN');
-    assert.ok(Array.isArray(dupRes.json.conflicts) && dupRes.json.conflicts.length === 1);
-
-    // Confirm atomic rollback: neither employee was mutated
-    const afterRollback = db.readRawStore();
-    assert.equal(afterRollback.employees.find((e) => e.id === empA.id).biometric_pin || '', origA);
-    assert.equal(afterRollback.employees.find((e) => e.id === empB.id).biometric_pin || '', origB);
-
-    // 3. Unmapped live PIN detection in GET /api/biometric/devices
-    const devRes = await invokeServer({ path: '/api/biometric/devices', headers: { Cookie: adminCookie } });
-    assert.equal(devRes.status, 200);
-    assert.ok(Array.isArray(devRes.json.unmapped_pins));
-  });
 
   await test('Employee 360° Inspector Backend Endpoints (PII Reveal w/ Aadhaar, Employee Audit, Form 130, FnF & Payslip PDF)', async () => {
     const storeNow = db.readRawStore();

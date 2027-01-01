@@ -356,7 +356,7 @@
   }
 
   // ============================================================================
-  // Dedicated Full-Page AI Intelligence Hub (data-view="ai")
+  // Dedicated Full-Page Smart Assistant (data-view="ai")
   // ============================================================================
   const hubState = {
     tab: 'findings', // findings | ask | brain | local
@@ -444,7 +444,7 @@
       ];
       tabHtml = `
         <div class="card ai-ask-box">
-          <h3 style="margin:0 0 6px">Ask On-Device AI About Your Live Database</h3>
+          <h3 style="margin:0 0 6px">Ask Assistant About Your Live Database</h3>
           <p style="margin:0 0 12px;font-size:12.5px;color:var(--muted)">100% private &amp; instant — queries your live store, payroll ledger, statutory totals, and backups locally without sending any data to the cloud.</p>
           <form id="ai-hub-ask-form" class="ai-ask-form">
             <input type="text" id="ai-hub-ask-input" placeholder="Ask e.g. 'Who is missing bank details?' or 'Show payroll cost breakdown'…" autocomplete="off" />
@@ -499,7 +499,7 @@
           ` : `<div style="color:var(--muted);font-size:13px">Run your first scan to start building daily history.</div>`}
         </div>
         <div class="card">
-          <h3 style="margin:0 0 10px">Adaptive Rule Precision Weights</h3>
+          <h3 style="margin:0 0 10px">Assistant Accuracy Rules</h3>
           <div class="table-wrap">
             <table>
               <thead><tr><th>Rule Code</th><th>Triggered</th><th>Fixed</th><th>Helpful</th><th>Dismissed</th><th>Adaptive Weight</th></tr></thead>
@@ -525,7 +525,7 @@
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
             <div>
-              <h3 style="margin:0">Optional Local LLM Engines (127.0.0.1 Loopback Only)</h3>
+              <h3 style="margin:0">Optional Local AI Engines</h3>
               <p style="margin:4px 0 0;font-size:12.5px;color:var(--muted)">Built-in AI Sentinel works 100% natively without any LLM installed. Local Ollama / oMLX / LM Studio is optional for bulk spreadsheet auto-fixing.</p>
             </div>
             <button type="button" class="btn btn-sm" id="btn-hub-check-llm">Re-check Local Engines</button>
@@ -547,7 +547,7 @@
       <section class="mod-hero mod-hero-indigo">
         <div class="mod-hero-main">
           <div class="mod-hero-eyebrow">100% On-Device · Zero Cloud · Self-Learning Sentinel</div>
-          <h2 class="mod-hero-title">AI Intelligence Hub</h2>
+          <h2 class="mod-hero-title">Smart Assistant</h2>
           <p class="mod-hero-sub">Real-time payroll math verification, statistical anomaly detection, statutory compliance radar, and adaptive learning over your live database (${esc(res.scan_ms)}ms scan).</p>
         </div>
         <div class="mod-hero-actions">
@@ -566,10 +566,10 @@
       </div>
 
       <div class="ai-hub-tabs" role="tablist">
-        <button type="button" class="ai-tab ${hubState.tab === 'findings' ? 'active' : ''}" data-hub-tab="findings">Live Findings &amp; Fixes (${allItems.length})</button>
-        <button type="button" class="ai-tab ${hubState.tab === 'ask' ? 'active' : ''}" data-hub-tab="ask">Ask On-Device AI</button>
-        <button type="button" class="ai-tab ${hubState.tab === 'brain' ? 'active' : ''}" data-hub-tab="brain">Self-Learning Brain &amp; Trends</button>
-        <button type="button" class="ai-tab ${hubState.tab === 'local' ? 'active' : ''}" data-hub-tab="local">Local LLM Engines (127.0.0.1)</button>
+        <button type="button" class="ai-tab ${hubState.tab === 'findings' ? 'active' : ''}" data-hub-tab="findings">Alerts &amp; Fixes (${allItems.length})</button>
+        <button type="button" class="ai-tab ${hubState.tab === 'ask' ? 'active' : ''}" data-hub-tab="ask">Ask Assistant</button>
+        <button type="button" class="ai-tab ${hubState.tab === 'brain' ? 'active' : ''}" data-hub-tab="brain">Health Trends</button>
+        <button type="button" class="ai-tab ${hubState.tab === 'local' ? 'active' : ''}" data-hub-tab="local">Local AI Engines</button>
       </div>
 
       <div class="ai-hub-body">${tabHtml}</div>

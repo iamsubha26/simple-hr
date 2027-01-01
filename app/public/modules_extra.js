@@ -9,7 +9,7 @@
 // - Employee Bulk Operations Suite (Bulk Upload/Import Excel, Bulk Export .xlsx, Sample Excel, In-App Multi-Select Bulk Edit, On-Device AI Data Fixer)
 // - 4-Step Guided Monthly Payroll Wizard + State Machine Controls
 // - Employee 360° Quick-Inspector Drawer (Audited 30s PII Reveal + Change-Log)
-// - Security, Immutable Audit Log & Point-in-Time Backups Governance View
+// - Security, Activity History & Point-in-Time Backups Governance View
 
 window.HRMS_V2 = (() => {
   const v2State = {
@@ -17,7 +17,7 @@ window.HRMS_V2 = (() => {
     csrfToken: null,
     alerts: [],
     compTab: 'exports', // exports | tds | fnf | gl
-    opsTab: 'biometric', // biometric | biometric_live | arrears | reconcile
+    opsTab: 'arrears', // arrears | reconcile
     govTab: 'audit', // audit | backups | cloud_sync | users | isolation
     cmpTab: 'org', // org | profile | transfer
     selectedOrgCompanyId: null,
@@ -219,14 +219,10 @@ window.HRMS_V2 = (() => {
       { label: 'Employees Directory', sub: 'Filters, Bulk Edit, Bulk Upload & Employee 360°', act: () => jumpView('employees') },
       { label: 'Employee Bulk Upload, Export & On-Device AI Fixer', sub: 'Sample Excel .xlsx, bulk import/update & local 127.0.0.1 AI data protection', act: () => openEmployeeBulkHub() },
       { label: 'Reports Studio & Custom Export Center', sub: '8 enterprise reports, custom columns, Excel / PDF / CSV / JSON', act: () => jumpView('reports') },
-      { label: 'Biometric Excel Auto-Arrange Importer', sub: 'Auto-detect .xlsx/.xls/.csv/.dat & arrange attendance', act: () => { v2State.opsTab = 'biometric'; jumpView('operations'); } },
-      { label: 'Live On-Time Attendance & Biometric Devices', sub: 'Secure token/HMAC push setup & real-time punctuality board', act: () => { v2State.opsTab = 'biometric_live'; jumpView('operations'); } },
-      { label: 'Employee Biometric PIN Mapper', sub: 'Search, filter, sort & bulk-map terminal UserIDs with duplicate protection', act: () => openPinMapperDrawer() },
       { label: 'FY Increments & YoY Report', sub: 'Apr–Mar appraisals & Reverse CTC sync', act: () => jumpView('increments') },
       { label: 'Attendance & Leaves', sub: 'Monthly sheet, Leave register & shifts', act: () => jumpView('attendance') },
-      { label: 'Biometric Devices, Punch Manager & Daily Remarks', sub: 'Download punches, manual punch, daily cell remarks, AI check & Attendance sync', act: () => jumpView('biometric') },
       { label: '2026 Compliance & Exports', sub: 'EPFO ECR, ESIC MC, WB P.Tax, Bank, GL, ZIP, TDS, FnF', act: () => jumpView('compliance') },
-      { label: 'Biometric & Operations Hub', sub: 'Excel Auto-Arrange, Live Biometric, Arrears/Loans, Bank UTR Matcher', act: () => jumpView('operations') },
+      { label: 'Loans, Arrears & Bank Matching', sub: 'Staff loans, arrears EMI schedule & bank payout matching', act: () => switchView('operations') },
       { label: 'Company, Branches & Unified Data Transfer', sub: 'Company profile, logo, branches & 1-file full data Export/Import', act: () => jumpView('company') },
       { label: 'Security, Audit & Backups', sub: 'Append-only Audit Log, RBAC Users & pg_dump Backups', act: () => jumpView('qa') },
       { label: 'Cloud Sync (Google Drive & Sync Folder)', sub: 'Direct Google Drive OAuth sync or zero-config encrypted sync folder', act: () => { v2State.govTab = 'cloud_sync'; jumpView('qa'); } },
@@ -262,7 +258,7 @@ window.HRMS_V2 = (() => {
     list.innerHTML = items.length === 0
       ? '<div style="padding:18px;text-align:center;color:var(--muted)">No matching commands or employees.</div>'
       : items.map((it, i) => `
-          <button class="cmdk-item ${i === 0 ? 'active' : ''}" data-cmdk-idx="${i}">
+          <button type="button" class="cmdk-item ${i === 0 ? 'active' : ''}" data-cmdk-idx="${i}">
             <div><strong>${esc(it.label)}</strong><div class="cmdk-item-sub">${esc(it.sub)}</div></div>
             <span class="badge badge-info">Run</span>
           </button>
@@ -279,8 +275,6 @@ window.HRMS_V2 = (() => {
     window.state.view = v;
     if (v === 'operations' || v === 'compliance' || v === 'qa' || v === 'reports') {
       loadViewData(v).then(() => window.render());
-    } else if (v === 'biometric' && window.BIOMETRIC_HUB) {
-      window.BIOMETRIC_HUB.loadData(true).then(() => window.render());
     } else if (v === 'ai' && window.AI_SENTINEL) {
       window.AI_SENTINEL.loadHubData().then(() => window.render());
     } else {
@@ -381,7 +375,7 @@ window.HRMS_V2 = (() => {
             <input type="checkbox" id="bulk-auto-ai" checked />
             Auto-Fix messy data with On-Device AI
           </label>
-          <button class="btn btn-primary btn-sm" id="btn-bulk-parse">Parse &amp; Preview</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-bulk-parse">Parse &amp; Preview</button>
         </div>
       </div>
 
@@ -393,8 +387,8 @@ window.HRMS_V2 = (() => {
               <div style="font-size:12px;color:var(--muted)">Format: <strong>${esc(prev.file_format)}</strong> · Sheet: <strong>${esc(prev.sheet_name || 'Sheet1')}</strong></div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="btn btn-sm" id="btn-bulk-run-ai" style="background:#0f766e;color:#fff;border-color:#0f766e">Run On-Device AI Fixer</button>
-              <button class="btn btn-primary btn-sm" id="btn-bulk-apply" ${prev.valid_count === 0 ? 'disabled' : ''}>Apply ${prev.valid_count} Valid Row(s) Atomically</button>
+              <button type="button" class="btn btn-sm" id="btn-bulk-run-ai" style="background:#0f766e;color:#fff;border-color:#0f766e">Run On-Device AI Fixer</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-bulk-apply" ${prev.valid_count === 0 ? 'disabled' : ''}>Apply ${prev.valid_count} Valid Row(s) Atomically</button>
             </div>
           </div>
 
@@ -761,8 +755,8 @@ window.HRMS_V2 = (() => {
           <div class="yoy-cell-sub">ESI ${fmtINR(comp.esi_emp)}+${fmtINR(comp.esi_com)} · P.Tax ${fmtINR(comp.ptax)}</div>
         </div>
         <div class="inc-preview-card">
-          <div class="inc-preview-label">Biometric PIN &amp; Leave</div>
-          <div class="inc-preview-val mono">${e.biometric_pin ? `PIN ${esc(e.biometric_pin)}` : 'Unmapped'}</div>
+          <div class="inc-preview-label">Employment Status</div>
+        <div class="inc-preview-val">${e.status === 'left' ? 'Exited' : 'Active'}</div>
           <div class="yoy-cell-sub">CL Balance: <strong>${Number(e.balance_cl ?? 0)}</strong> day(s)</div>
         </div>
         <div class="inc-preview-card">
@@ -793,7 +787,7 @@ window.HRMS_V2 = (() => {
 
       <div class="card" style="padding:13px">
         <div class="toolbar" style="margin-bottom:8px">
-          <h3 style="margin:0">Encrypted PII Vault (AES-256-GCM)</h3>
+          <h3 style="margin:0">Private ID &amp; Bank Vault</h3>
           <div style="display:flex;gap:6px;align-items:center">
             <span id="pii-360-countdown" class="badge badge-warn" style="display:none"></span>
             <button type="button" class="btn btn-sm" id="btn-reveal-pii-360">Reveal for 30s (Audited)</button>
@@ -807,7 +801,6 @@ window.HRMS_V2 = (() => {
         <button type="button" class="btn btn-primary btn-sm" id="btn-360-edit">Edit Employee</button>
         ${snapRec ? `<button type="button" class="btn btn-sm" id="btn-360-payslip">View Payslip</button>` : ''}
         ${snapRec ? `<button type="button" class="btn btn-sm" id="btn-360-payslip-pdf">Payslip PDF</button>` : ''}
-        <button type="button" class="btn btn-sm" id="btn-360-pinmap">Map Biometric PIN</button>
         <a class="btn btn-sm" href="/api/tds/form130-pdf/${encodeURIComponent(e.id)}" download>Form 130 (Form 16) PDF</a>
         ${statusStr === 'left' ? `<a class="btn btn-sm" href="/api/fnf/pdf/${encodeURIComponent(e.id)}" download>FnF Settlement PDF</a>` : ''}
       </div>
@@ -968,8 +961,8 @@ window.HRMS_V2 = (() => {
         <h3>Step 3 — Workflow State Transition &amp; Lock</h3>
         <p class="sub" style="margin-bottom:10px">Current status: <strong>${st.toUpperCase()}</strong>. Locking automatically creates a pre-lock backup snapshot and blocks silent edits.</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          ${nextAction ? `<button class="btn btn-primary" id="btn-wiz-advance" data-next="${nextAction}">Advance to ${nextAction.toUpperCase()} →</button>` : '<span class="badge badge-pass">Month Completed &amp; PAID</span>'}
-          ${(st === 'locked' || st === 'paid') && v2State.user?.role === 'super_admin' ? `<button class="btn btn-danger btn-sm" id="btn-wiz-reopen">Super Admin Reopen</button>` : ''}
+          ${nextAction ? `<button type="button" class="btn btn-primary" id="btn-wiz-advance" data-next="${nextAction}">Advance to ${nextAction.toUpperCase()} →</button>` : '<span class="badge badge-pass">Month Completed &amp; PAID</span>'}
+          ${(st === 'locked' || st === 'paid') && v2State.user?.role === 'super_admin' ? `<button type="button" class="btn btn-danger btn-sm" id="btn-wiz-reopen">Super Admin Reopen</button>` : ''}
         </div>
       </div>
 
@@ -1052,10 +1045,10 @@ window.HRMS_V2 = (() => {
         <div class="card">
           <div class="toolbar">
             <div class="tab-bar">
-              <button class="tab-btn ${v2State.compTab === 'exports' ? 'active' : ''}" data-comp-tab="exports">Statutory &amp; Bank Exports</button>
-              <button class="tab-btn ${v2State.compTab === 'tds' ? 'active' : ''}" data-comp-tab="tds">Income-tax Act 2025 (TDS / Form 130)</button>
-              <button class="tab-btn ${v2State.compTab === 'fnf' ? 'active' : ''}" data-comp-tab="fnf">2-Day FnF &amp; Gratuity</button>
-              <button class="tab-btn ${v2State.compTab === 'gl' ? 'active' : ''}" data-comp-tab="gl">Accounting GL Journal</button>
+              <button type="button" class="tab-btn ${v2State.compTab === 'exports' ? 'active' : ''}" data-comp-tab="exports">Statutory &amp; Bank Exports</button>
+              <button type="button" class="tab-btn ${v2State.compTab === 'tds' ? 'active' : ''}" data-comp-tab="tds">Income Tax (TDS)</button>
+              <button type="button" class="tab-btn ${v2State.compTab === 'fnf' ? 'active' : ''}" data-comp-tab="fnf">Final Settlement &amp; Gratuity</button>
+              <button type="button" class="tab-btn ${v2State.compTab === 'gl' ? 'active' : ''}" data-comp-tab="gl">Accounting Journal</button>
             </div>
             <div class="toolbar-group">
               <select id="comp-month">
@@ -1126,7 +1119,7 @@ window.HRMS_V2 = (() => {
 
             <div class="export-card">
               <div>
-                <h3 style="margin:0">Accounting GL Journal</h3>
+                <h3 style="margin:0">Accounting Journal</h3>
                 <p class="sub" style="margin:6px 0 8px">Balanced Double-Entry Debit/Credit journal voucher ready for Tally or Zoho Books.</p>
                 <div class="export-stat">${fmtINR(sum?.gl?.total_debit || 0)}</div>
                 <div class="yoy-cell-sub">Dr = Cr Balanced (${(sum?.gl?.entries || []).length} ledger lines)</div>
@@ -1157,7 +1150,7 @@ window.HRMS_V2 = (() => {
                   <option value="new">New Regime (2025 Act Default)</option>
                   <option value="old">Old Regime (80C / 80D / HRA)</option>
                 </select>
-                <button class="btn btn-primary btn-sm" id="btn-calc-tds">Compute TDS</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-calc-tds">Compute TDS</button>
               </div>
               <a class="btn btn-sm" id="btn-dl-form130" href="/api/tds/form130-pdf/${encodeURIComponent(activeTdsId)}" download>Download Form 130 PDF</a>
             </div>
@@ -1187,7 +1180,7 @@ window.HRMS_V2 = (() => {
               <div class="field"><label>Pending Advances / Recoveries (₹)</label><input type="number" id="fnf-rec" value="0" /></div>
             </div>
             <div style="display:flex;gap:8px;margin-bottom:14px">
-              <button class="btn btn-primary btn-sm" id="btn-calc-fnf">Calculate &amp; Save FnF</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-calc-fnf">Calculate &amp; Save FnF</button>
             </div>
             ${v2State.fnfPreview ? `
               <div class="summary-strip">
@@ -1205,7 +1198,7 @@ window.HRMS_V2 = (() => {
         ` : `
           <div class="card" style="margin-top:14px">
             <div class="toolbar" style="margin-bottom:10px">
-              <div><h2 style="margin:0">Double-Entry Accounting GL Journal (${monthLabel(ym)})</h2><p class="sub" style="margin:2px 0 0">Balanced Debit/Credit summary ready for Tally / CA filing.</p></div>
+              <div><h2 style="margin:0">Double-Entry Accounting Journal (${monthLabel(ym)})</h2><p class="sub" style="margin:2px 0 0">Balanced Debit/Credit summary ready for Tally / CA filing.</p></div>
               <a class="btn btn-primary btn-sm" href="/api/exports/gl/${ym}" download>Export GL CSV</a>
             </div>
             <div class="table-wrap">
@@ -1261,16 +1254,15 @@ window.HRMS_V2 = (() => {
           <div class="mod-hero-top">
             <div>
               <div class="mod-hero-eyebrow">
-                <span class="mod-hero-pill">Biometric &amp; Ops Hub · v3.7 Final</span>
+                <span class="mod-hero-pill">Payroll Operations</span>
                 <span class="mod-hero-pill">${esc(opsCompanyName)}</span>
                 <span class="mod-hero-pill">${esc(monthLabel(ym))}</span>
               </div>
-              <h2 class="mod-hero-title">Biometric, Loans &amp; Bank UTR Ops</h2>
-              <p class="mod-hero-sub">Import biometric attendance sheets, monitor live check-ins, manage staff loans &amp; arrears, and match bank UTR payment receipts.</p>
+              <h2 class="mod-hero-title">Loans, Arrears &amp; Bank Matching</h2>
+              <p class="mod-hero-sub">Manage employee loans, salary arrears, and match bank payout reference numbers in one place.</p>
             </div>
           </div>
           <div class="mod-hero-kpis">
-            <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Biometric Devices</div><div class="mod-hero-kpi-val">${devices.length}</div></div>
             <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Checked In Today</div><div class="mod-hero-kpi-val">${board.staff_checked_in || 0}</div></div>
             <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Arrears &amp; Loans</div><div class="mod-hero-kpi-val">${arrears.length}</div></div>
             <div class="mod-hero-kpi"><div class="mod-hero-kpi-lbl">Active Period</div><div class="mod-hero-kpi-val">${esc(monthLabel(ym))}</div></div>
@@ -1279,13 +1271,11 @@ window.HRMS_V2 = (() => {
         <div class="card">
           <div class="toolbar">
             <div class="tab-bar">
-              <button class="tab-btn ${v2State.opsTab === 'biometric' ? 'active' : ''}" data-ops-tab="biometric">Biometric Excel Auto-Arrange</button>
-              <button class="tab-btn ${v2State.opsTab === 'biometric_live' ? 'active' : ''}" data-ops-tab="biometric_live">Live On-Time Attendance &amp; Secure Setup (${devices.length})</button>
-              <button class="tab-btn ${v2State.opsTab === 'arrears' ? 'active' : ''}" data-ops-tab="arrears">Arrears &amp; Loans Ledger (${arrears.length})</button>
-              <button class="tab-btn ${v2State.opsTab === 'reconcile' ? 'active' : ''}" data-ops-tab="reconcile">Bank UTR Reconciliation</button>
+              <button type="button" class="tab-btn ${v2State.opsTab === 'arrears' ? 'active' : ''}" data-ops-tab="arrears">Loans &amp; Arrears (${arrears.length})</button>
+              <button type="button" class="tab-btn ${v2State.opsTab === 'reconcile' ? 'active' : ''}" data-ops-tab="reconcile">Bank Payout Matching</button>
             </div>
             <div class="toolbar-group">
-              <button class="btn btn-sm" id="btn-ops-bulk-hub" style="background:#1d4ed8;color:#fff;border-color:#1d4ed8">Employee Bulk &amp; AI Fixer</button>
+              <button type="button" class="btn btn-sm" id="btn-ops-bulk-hub" style="background:#1d4ed8;color:#fff;border-color:#1d4ed8">Employee Bulk &amp; AI Fixer</button>
               <select id="ops-month">
                 ${months.map((m) => `<option value="${m}" ${m === ym ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}
               </select>
@@ -1293,349 +1283,11 @@ window.HRMS_V2 = (() => {
           </div>
         </div>
 
-        ${v2State.opsTab === 'biometric' ? `
-          <div class="card" style="margin-top:14px">
-            <div class="toolbar" style="margin-bottom:10px">
-              <div>
-                <h2 style="margin:0">Auto-Detect &amp; Auto-Arrange Biometric Excel Importer</h2>
-                <p class="sub" style="margin:2px 0 0">Upload any biometric machine export (<code>.xlsx</code>, <code>.xls</code>, <code>.csv</code>, <code>.tsv</code>, or ZKTeco <code>attlog.dat</code>). Automatically skips banner rows, detects layout (Punch Log, Daily In/Out, or Monthly Matrix), fuzzy-matches staff, arranges Branch → Employee → Date, and classifies On-Time / Grace / Late.</p>
-              </div>
-              <a class="btn btn-sm" href="/api/biometric/sample-xlsx?month=${encodeURIComponent(ym)}" download>Download Sample Biometric Excel (.xlsx)</a>
-            </div>
-
-            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
-              <input type="file" id="bio-excel-file" accept=".xlsx,.xls,.csv,.tsv,.dat,.txt" />
-              <button class="btn btn-sm" id="btn-bio-excel-preview">Auto-Detect &amp; Arrange Preview</button>
-              <button class="btn btn-primary btn-sm" id="btn-bio-excel-apply">Apply Arranged Attendance to ${monthLabel(ym)}</button>
-            </div>
-
-            <details style="margin-bottom:10px">
-              <summary style="cursor:pointer;font-size:12.5px;color:var(--muted)">Or paste raw ZKTeco / eSSL <code>attlog.dat</code> / CSV text directly</summary>
-              <textarea id="bio-raw-text" rows="4" style="width:100%;font-family:monospace;font-size:12px;margin-top:6px" placeholder="CNT-001\t${ym}-02 09:52:10\tZK-01\t0\nCNT-001\t${ym}-02 18:45:00\tZK-01\t1"></textarea>
-              <div style="margin-top:6px"><button class="btn btn-sm" id="btn-bio-sample">Load Sample ZKTeco Text</button></div>
-            </details>
-
-            ${bioEx ? `
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">
-                <span class="badge badge-pass">Detected Layout: ${esc(bioEx.detected_layout)}</span>
-                <span class="badge badge-info">Format: ${esc(bioEx.file_format)} · Sheet: ${esc(bioEx.sheet_name || 'Default')}</span>
-                <span class="badge badge-info">Header Row: #${(bioEx.header_row_index || 0) + 1}</span>
-              </div>
-              <div class="summary-strip" style="margin-bottom:14px">
-                <div><div class="summary-item-label">Raw Records</div><div class="summary-item-val">${bioEx.stats.raw_records}</div></div>
-                <div><div class="summary-item-label">Dupes / Debounced</div><div class="summary-item-val">${bioEx.stats.exact_duplicates_removed} / ${bioEx.stats.double_taps_debounced}</div></div>
-                <div><div class="summary-item-label">Matched / Unmatched</div><div class="summary-item-val accent">${bioEx.stats.matched_employees} / ${bioEx.stats.unmatched_employees}</div></div>
-                <div><div class="summary-item-label">On-Time / Grace / Late</div><div class="summary-item-val">${bioEx.stats.on_time_punches} / ${bioEx.stats.grace_punches} / <span style="color:var(--risk-ink)">${bioEx.stats.late_punches}</span></div></div>
-                <div><div class="summary-item-label">Missed Punches</div><div class="summary-item-val" style="color:var(--warn-ink)">${bioEx.stats.missed_punch_anomalies}</div></div>
-              </div>
-
-              <h3 style="margin:0 0 8px">Auto-Arranged Employee Attendance Summary (${(bioEx.employee_summary || []).length} staff)</h3>
-              <div class="table-wrap" style="max-height:280px;overflow-y:auto;margin-bottom:12px">
-                <table>
-                  <thead><tr><th>Branch</th><th>Code</th><th>Name</th><th class="num">Present</th><th class="num">On-Time</th><th class="num">Grace</th><th class="num">Late</th><th class="num">Late Ded</th><th class="num">Missed</th></tr></thead>
-                  <tbody>
-                    ${(bioEx.employee_summary || []).map((s) => `
-                      <tr>
-                        <td>${esc(s.branch || '—')}</td>
-                        <td class="mono">${esc(s.code || '—')}</td>
-                        <td><strong>${esc(s.name || '—')}</strong> ${!s.matched ? '<span class="badge badge-warn">Unmatched</span>' : ''}</td>
-                        <td class="num"><strong>${s.present_days}</strong></td>
-                        <td class="num" style="color:#0f766e">${s.on_time_days}</td>
-                        <td class="num">${s.grace_days}</td>
-                        <td class="num" style="color:${s.late_days > 0 ? 'var(--risk-ink)' : 'inherit'}">${s.late_days}</td>
-                        <td class="num">${s.late_deduction_days}</td>
-                        <td class="num">${s.missed_punches}</td>
-                      </tr>
-                    `).join('')}
-                  </tbody>
-                </table>
-              </div>
-
-              ${(bioEx.daily_summary || []).length > 0 ? `
-                <details>
-                  <summary style="cursor:pointer;font-weight:600;font-size:12.5px">Inspect Arranged Daily Records (first 60 of ${bioEx.daily_summary.length})</summary>
-                  <div class="table-wrap" style="max-height:220px;overflow-y:auto;margin-top:6px">
-                    <table>
-                      <thead><tr><th>Date</th><th>Branch</th><th>Code</th><th>Name</th><th>First In</th><th>Last Out</th><th>Punctuality</th><th class="num">Late (m)</th></tr></thead>
-                      <tbody>
-                        ${bioEx.daily_summary.slice(0, 60).map((d) => `
-                          <tr>
-                            <td class="mono">${esc(d.date)}</td>
-                            <td>${esc(d.branch || '—')}</td>
-                            <td class="mono">${esc(d.code || '—')}</td>
-                            <td>${esc(d.name || '—')}</td>
-                            <td class="mono">${esc(d.first_in || '—')}</td>
-                            <td class="mono">${esc(d.last_out || '—')}</td>
-                            <td><span class="badge ${d.punctuality === 'on_time' ? 'badge-pass' : d.punctuality === 'grace' ? 'badge-info' : 'badge-risk'}">${esc(d.punctuality)}</span></td>
-                            <td class="num">${d.late_minutes || 0}</td>
-                          </tr>
-                        `).join('')}
-                      </tbody>
-                    </table>
-                  </div>
-                </details>
-              ` : ''}
-            ` : ''}
-          </div>
-        ` : v2State.opsTab === 'biometric_live' ? `
-          ${v2State.newDeviceToken ? `
-            <div class="card" style="margin-top:14px;border:2px solid #0f766e;background:var(--bg-soft)">
-              <div class="toolbar">
-                <div>
-                  <h3 style="margin:0;color:#0f766e">Device Secret Token — Copy Once Now</h3>
-                  <p class="sub" style="margin:2px 0 0">Stored hashed with SHA-256 on external SSD. Plaintext is never stored.</p>
-                </div>
-                <button class="btn btn-sm" id="btn-dismiss-dev-token">Dismiss</button>
-              </div>
-              <div style="margin-top:8px;padding:10px;background:var(--card);border:1px solid var(--border);border-radius:8px;font-family:monospace;font-size:12.5px;word-break:break-all">
-                Device ID: <strong>${esc(v2State.newDeviceToken.device_id)}</strong><br/>
-                Secret Token: <strong>${esc(v2State.newDeviceToken.plain_token)}</strong>
-              </div>
-            </div>
-          ` : ''}
-
-          ${pending.length > 0 ? `
-            <div class="card" style="margin-top:14px;border:2px solid #d97706;background:var(--bg-soft)">
-              <h3 style="margin:0 0 6px;color:#b45309">Pending Auto-Detected Secureye / EBKN Terminals (${pending.length})</h3>
-              <p class="sub" style="margin:0 0 10px">These unregistered terminals contacted your server. Approve to save permanently or dismiss.</p>
-              <div class="table-wrap">
-                <table>
-                  <thead><tr><th>Serial Number (DeviceSN)</th><th>LAN IP</th><th>Protocol</th><th>Firmware</th><th>First Seen</th><th>Action</th></tr></thead>
-                  <tbody>
-                    ${pending.map((p) => `
-                      <tr>
-                        <td class="mono"><strong>${esc(p.serial_number)}</strong></td>
-                        <td class="mono">${esc(p.ip || p.remote_ip || '—')}</td>
-                        <td class="mono">${esc(p.protocol || 'ebkn_fkweb')}</td>
-                        <td class="mono">${esc(p.firmware || 'M61BH')}</td>
-                        <td class="mono">${p.last_seen_at ? new Date(p.last_seen_at).toLocaleString('en-IN') : 'Just now'}</td>
-                        <td style="display:flex;gap:6px">
-                          <button class="btn btn-primary btn-sm" data-approve-pending="${esc(p.serial_number)}">Approve &amp; Save</button>
-                          <button class="btn btn-danger btn-sm" data-dismiss-pending="${esc(p.serial_number)}">Dismiss</button>
-                        </td>
-                      </tr>
-                    `).join('')}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ` : ''}
-
-          <div class="card" style="margin-top:14px;border-left:4px solid #1d4ed8">
-            <div class="toolbar">
-              <div>
-                <h2 style="margin:0">1-Click Local Network (LAN) Auto-Discovery</h2>
-                <p class="sub" style="margin:2px 0 0">Scans your office Wi-Fi/LAN for Secureye / EBKN M61 (ports <code>5005, 8089, 8080, 80</code>) and ZKTeco/eSSL (<code>4370</code>). Your PC LAN IP: <strong class="mono">${esc(lanIp)}</strong></p>
-              </div>
-              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                <input id="lan-scan-subnet" value="${esc(netInfo.primary_subnet || '192.168.1')}" placeholder="192.168.1" style="width:120px;font-family:monospace" title="Subnet prefix (first 3 octets)" />
-                <button class="btn btn-primary btn-sm" id="btn-scan-lan" ${v2State.bioScanning ? 'disabled' : ''}>${v2State.bioScanning ? 'Scanning LAN...' : 'Scan Local Network'}</button>
-                <button class="btn btn-sm" id="btn-open-pin-mapper">Employee PIN Mapper</button>
-              </div>
-            </div>
-            ${scanRes ? `
-              <div style="margin-top:10px">
-                <div style="font-size:12px;color:var(--muted);margin-bottom:6px">Scanned <strong>${esc(scanRes.subnet)}</strong> in <strong>${scanRes.duration_ms || 0} ms</strong> — Found <strong>${(scanRes.devices || []).length}</strong> active biometric-port device(s).</div>
-                ${(scanRes.devices || []).length === 0
-                  ? '<div style="font-size:12.5px;color:var(--muted);padding:8px 0">No biometric terminals answered on this subnet. You can also register directly by Serial Number below or point your Secureye terminal Cloud Server Setting to this PC IP.</div>'
-                  : `<div class="table-wrap"><table>
-                      <thead><tr><th>LAN IP</th><th>Open Ports</th><th>Detected Type</th><th>Suggested Protocol</th><th class="num">Latency</th><th>Action</th></tr></thead>
-                      <tbody>
-                        ${scanRes.devices.map((f, idx) => `
-                          <tr>
-                            <td class="mono"><strong>${esc(f.ip)}</strong></td>
-                            <td class="mono">${esc((f.open_ports || []).join(', '))}</td>
-                            <td>${esc(f.detected_family || 'Biometric Terminal')}</td>
-                            <td class="mono">${esc(f.suggested_protocol)}</td>
-                            <td class="num">${f.latency_ms} ms</td>
-                            <td><button class="btn btn-primary btn-sm" data-prefill-lan="${idx}">Add Permanently</button></td>
-                          </tr>
-                        `).join('')}
-                      </tbody>
-                    </table></div>`}
-              </div>
-            ` : ''}
-          </div>
-
-          <div class="grid-2" style="margin-top:14px">
-            <div class="card">
-              <h2 style="margin-top:0">Add Permanent Biometric Device</h2>
-              <p class="sub">Enter your Secureye / EBKN M61 Serial Number (<code>DeviceSN</code>) and LAN IP to save permanently, or register now and edit the Serial Number tomorrow.</p>
-              <form id="bio-dev-form" class="form-grid">
-                <div class="field"><label>Device Name</label><input name="name" value="${esc(prefill.name || '')}" placeholder="Office Main Gate Secureye" required /></div>
-                <div class="field">
-                  <label>Branch</label>
-                  <select name="branch">${branches.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('')}</select>
-                </div>
-                <div class="field"><label>Serial Number (DeviceSN)</label><input name="serial_number" value="${esc(prefill.serial_number || '')}" placeholder="e.g. M61BH20260001 (or edit tomorrow)" /></div>
-                <div class="field"><label>Model</label><input name="model" value="${esc(prefill.model || 'Secureye S-FB3K / M61BH')}" placeholder="Secureye S-FB3K / S-FB4K" /></div>
-                <div class="field"><label>LAN IP Address</label><input name="ip" value="${esc(prefill.ip || '')}" placeholder="192.168.1.201" /></div>
-                <div class="field"><label>Port</label><input type="number" name="port" value="${esc(prefill.port || 8080)}" placeholder="8080 / 8089 / 5005" /></div>
-                <div class="field" style="grid-column:1 / -1">
-                  <label>Protocol</label>
-                  <select name="protocol">
-                    <option value="ebkn_fkweb" ${prefill.protocol === 'ebkn_fkweb' ? 'selected' : ''}>Secureye / EBKN M61 — FkWeb HTTP JSON (/ebkn)</option>
-                    <option value="ebkn_ws" ${prefill.protocol === 'ebkn_ws' ? 'selected' : ''}>Secureye / EBKN M61 — WebSocket F500 (Port 8089)</option>
-                    <option value="ebkn_logclient" ${prefill.protocol === 'ebkn_logclient' ? 'selected' : ''}>Secureye / EBKN M61 — LogClient TCP XML (Port 5005)</option>
-                    <option value="zkteco_adms" ${prefill.protocol === 'zkteco_adms' ? 'selected' : ''}>ZKTeco ADMS Push (/iclock/cdata)</option>
-                    <option value="essl_adms" ${prefill.protocol === 'essl_adms' ? 'selected' : ''}>eSSL eTimeTrack / ADMS</option>
-                    <option value="generic_hmac" ${prefill.protocol === 'generic_hmac' ? 'selected' : ''}>Secure HMAC-SHA256 JSON (/api/biometric/push)</option>
-                  </select>
-                </div>
-                <div style="grid-column:1 / -1"><button type="submit" class="btn btn-primary btn-sm">+ Save Device Permanently</button></div>
-              </form>
-            </div>
-
-            <div class="card">
-              <h2 style="margin-top:0">Secureye Terminal Setup &amp; Live Punch Tester</h2>
-              <div style="font-size:12px;line-height:1.6;margin-bottom:10px;padding:9px;background:var(--bg-soft);border-radius:8px">
-                <div><strong>On Secureye Device:</strong> <code>Menu → Comm → Cloud Server Setting</code></div>
-                <div><strong>LAN Receiver:</strong> <span class="badge ${netInfo.bio_lan_enabled ? 'badge-pass' : 'badge-warn'}">${netInfo.bio_lan_enabled ? 'LIVE &amp; LISTENING' : 'OFFLINE'}</span></div>
-                <div><strong>FkWeb / ADMS Push:</strong> Server IP <code>${esc(lanIp)}</code> · Port <code>${netInfo.ebkn_http_port || 8080}</code> · Path <code>/ebkn</code> or <code>/iclock/cdata</code></div>
-                <div><strong>WebSocket (F500):</strong> <code>${esc(lanIp)}:${netInfo.ebkn_ws_port || 8089}</code> · <strong>LogClient TCP:</strong> <code>${esc(lanIp)}:${netInfo.ebkn_tcp_port || 5005}</code></div>
-                <div><strong>ADMS / HMAC Push:</strong> <code>${esc(origin)}/iclock/cdata</code> · <code>${esc(origin)}/api/biometric/push</code></div>
-              </div>
-              <form id="bio-sim-form" class="form-grid">
-                <div class="field">
-                  <label>Device</label>
-                  <select name="device_id">
-                    ${devices.length === 0 ? '<option value="">Register a device first</option>' : devices.map((d) => `<option value="${esc(d.id)}">${esc(d.name)} (${esc(d.branch)})</option>`).join('')}
-                  </select>
-                </div>
-                <div class="field">
-                  <label>Employee</label>
-                  <select name="pin">${emps.slice(0, 60).map((e) => `<option value="${esc(e.biometric_pin || e.code)}">${esc(e.code)} — ${esc(e.name)}${e.biometric_pin ? ` [PIN:${esc(e.biometric_pin)}]` : ''}</option>`).join('')}</select>
-                </div>
-                <div class="field">
-                  <label>Punch Mode</label>
-                  <select name="in_out_mode"><option value="0">Check-In (0)</option><option value="1">Check-Out (1)</option></select>
-                </div>
-                <div class="field">
-                  <label>Timestamp (YYYY-MM-DD HH:MM:SS)</label>
-                  <input name="timestamp" value="${new Date().toISOString().slice(0, 10)} 09:55:00" />
-                </div>
-                <div style="grid-column:1 / -1">
-                  <button type="submit" class="btn btn-sm" style="background:#0f766e;color:#fff;border-color:#0f766e" ${devices.length === 0 ? 'disabled' : ''}>Test Secure Live Punch</button>
-                </div>
-              </form>
-            </div>
-          </div>
-
-          <div class="card" style="margin-top:14px">
-            <div class="toolbar" style="margin-bottom:8px">
-              <h2 style="margin:0">Total Biometric Device Management (${devices.length})</h2>
-              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer">
-                  <input type="checkbox" id="bio-auto-refresh-chk" ${v2State.bioAutoRefresh ? 'checked' : ''} />
-                  <span>Auto-Refresh Live (5s)</span>
-                </label>
-                <button class="btn btn-sm" id="btn-bio-refresh-now">Refresh Live Feed</button>
-              </div>
-            </div>
-            ${v2State.bioPullStatus ? `
-              <div style="margin-bottom:10px;padding:10px 12px;border-radius:8px;font-size:12.5px;background:var(--bg-soft);border-left:4px solid ${v2State.bioPullStatus.imported > 0 ? '#0f766e' : '#2563eb'}">
-                <strong>${esc(v2State.bioPullStatus.title || 'Device Sync Status')}:</strong> ${esc(v2State.bioPullStatus.message || '')}
-              </div>
-            ` : ''}
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Name &amp; Model</th><th>Serial Number</th><th>Branch</th><th>LAN IP:Port</th><th>Protocol</th><th>Status</th><th class="num">Punches</th><th>Actions</th></tr></thead>
-                <tbody>
-                  ${devices.length === 0
-                    ? '<tr><td colspan="8" style="text-align:center;padding:16px;color:var(--muted)">No biometric terminals registered yet. Scan your LAN above or add a device permanently.</td></tr>'
-                    : devices.map((d) => `
-                      <tr>
-                        <td><strong>${esc(d.name)}</strong><div class="emp-sub">${esc(d.model || d.id)}</div></td>
-                        <td class="mono"><strong>${esc(d.serial_number || d.id)}</strong></td>
-                        <td>${esc(d.branch)}</td>
-                        <td class="mono">${d.ip ? `${esc(d.ip)}:${d.port || 8080}` : '—'}</td>
-                        <td class="mono">${esc(d.protocol)}</td>
-                        <td>
-                          <span class="badge ${d.active ? 'badge-pass' : 'badge-warn'}">${d.active ? 'ACTIVE' : 'PAUSED'}</span>
-                          ${d.last_ping_ok === true ? `<span class="badge badge-info">${d.last_ping_ms}ms</span>` : d.last_ping_ok === false ? '<span class="badge badge-risk">OFFLINE</span>' : ''}
-                        </td>
-                        <td class="num">${d.total_punches || 0}</td>
-                        <td style="display:flex;gap:4px;flex-wrap:wrap">
-                          <button class="btn btn-primary btn-sm" data-pull-biodev="${esc(d.id)}">Download Punches</button>
-                          ${d.ip ? `<button class="btn btn-sm" data-ping-biodev="${esc(d.id)}">Ping</button>` : ''}
-                          <button class="btn btn-sm" data-edit-biodev="${esc(d.id)}">Edit</button>
-                          <button class="btn btn-sm" data-toggle-biodev="${esc(d.id)}" data-active="${d.active ? '1' : '0'}">${d.active ? 'Pause' : 'Resume'}</button>
-                          <button class="btn btn-sm" data-rotate-biodev="${esc(d.id)}">Rotate Key</button>
-                          <button class="btn btn-danger btn-sm" data-del-biodev="${esc(d.id)}">Revoke</button>
-                        </td>
-                      </tr>
-                    `).join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="card" style="margin-top:14px">
-            <div class="toolbar" style="margin-bottom:8px">
-              <div>
-                <h2 style="margin:0">Live Biometric Punch Stream (Last ${(v2State.bioRecentPunches || []).length} Punches)</h2>
-                <p class="sub" style="margin:2px 0 0">Shows every raw punch received from your Secureye/ZKTeco machine — including unmapped PINs so nothing is ever hidden.</p>
-              </div>
-              ${(v2State.bioUnmappedPins || []).length > 0 ? `<button class="btn btn-primary btn-sm" id="btn-map-unmapped-pins">Map ${v2State.bioUnmappedPins.length} Unmapped PIN(s)</button>` : ''}
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Timestamp</th><th>Device</th><th>Machine PIN</th><th>Employee</th><th>Mode</th><th>Status</th></tr></thead>
-                <tbody>
-                  ${(v2State.bioRecentPunches || []).length === 0
-                    ? '<tr><td colspan="6" style="text-align:center;padding:14px;color:var(--muted)">Waiting for punches… Click <strong>Download Punches</strong> above or punch on your biometric terminal.</td></tr>'
-                    : (v2State.bioRecentPunches || []).slice(0, 25).map((p) => `
-                      <tr>
-                        <td class="mono">${esc(p.timestamp || p.received_at || '—')}</td>
-                        <td>${esc(p.device_name || p.device_id || '—')}</td>
-                        <td class="mono"><strong>${esc(p.pin || '—')}</strong></td>
-                        <td>${p.employee_name ? `<strong>${esc(p.employee_name)}</strong> <span class="mono" style="color:var(--muted)">(${esc(p.employee_code || '')})</span>` : '<span class="badge badge-warn">Unmapped PIN</span>'}</td>
-                        <td>${Number(p.in_out_mode) === 1 ? 'Check-Out' : 'Check-In'}</td>
-                        <td><span class="badge ${p.mapped ? 'badge-pass' : 'badge-warn'}">${p.mapped ? 'SYNCED' : 'NEEDS PIN MAP'}</span></td>
-                      </tr>
-                    `).join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="card" style="margin-top:14px">
-            <h2 style="margin-top:0">Today's Live On-Time Attendance Board (${esc(board.date)})</h2>
-            <div class="summary-strip" style="margin-bottom:12px">
-              <div><div class="summary-item-label">Punches Today</div><div class="summary-item-val">${board.total_punches_today}</div></div>
-              <div><div class="summary-item-label">Checked In</div><div class="summary-item-val accent">${board.staff_checked_in}</div></div>
-              <div><div class="summary-item-label">On-Time</div><div class="summary-item-val" style="color:#0f766e">${board.on_time_count}</div></div>
-              <div><div class="summary-item-label">Grace</div><div class="summary-item-val">${board.grace_count}</div></div>
-              <div><div class="summary-item-label">Late</div><div class="summary-item-val" style="color:var(--risk-ink)">${board.late_count}</div></div>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Code</th><th>Employee</th><th>Branch</th><th>Shift</th><th>First In</th><th>Last Out</th><th class="num">Punches</th><th>Status</th><th class="num">Late (m)</th></tr></thead>
-                <tbody>
-                  ${(board.board || []).length === 0
-                    ? '<tr><td colspan="9" style="text-align:center;padding:18px;color:var(--muted)">No live biometric punches recorded today yet. Use the Test Secure Live Punch simulator above or punch on your Secureye terminal.</td></tr>'
-                    : board.board.map((r) => `
-                      <tr>
-                        <td class="mono">${esc(r.code)}</td>
-                        <td><strong>${esc(r.name)}</strong></td>
-                        <td>${esc(r.branch)}</td>
-                        <td class="mono">${esc(r.shift_start)}</td>
-                        <td class="mono">${esc(r.first_in || '—')}</td>
-                        <td class="mono">${esc(r.last_out || '—')}</td>
-                        <td class="num">${r.punch_count}</td>
-                        <td><span class="badge ${r.punctuality === 'on_time' ? 'badge-pass' : r.punctuality === 'grace' ? 'badge-info' : 'badge-risk'}">${esc(r.punctuality)}</span></td>
-                        <td class="num">${r.late_minutes || 0}</td>
-                      </tr>
-                    `).join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        ` : v2State.opsTab === 'arrears' ? `
+        ${v2State.opsTab !== 'reconcile' ? `
           <div class="card" style="margin-top:14px">
             <div class="toolbar" style="margin-bottom:10px">
               <div><h2 style="margin:0">Arrears, Loans &amp; Advances EMI Ledger</h2><p class="sub" style="margin:2px 0 0">Track retro-pay arrears or staff loans (<code>Draft → Confirmed → Applied</code>).</p></div>
-              <button class="btn btn-primary btn-sm" id="btn-add-arrear">+ Add Arrear / Loan</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-add-arrear">+ Add Arrear / Loan</button>
             </div>
             <div class="table-wrap">
               <table>
@@ -1651,7 +1303,7 @@ window.HRMS_V2 = (() => {
                         <td class="num">${fmtINR(a.emi_amount || a.amount)}</td>
                         <td class="mono">${esc(a.target_month || ym)}</td>
                         <td><span class="badge ${a.status === 'applied' ? 'badge-pass' : 'badge-warn'}">${esc(a.status)}</span></td>
-                        <td><button class="btn btn-danger btn-sm" data-del-arrear="${i}">Remove</button></td>
+                        <td><button type="button" class="btn btn-danger btn-sm" data-del-arrear="${i}">Remove</button></td>
                       </tr>
                     `;
                   }).join('')}
@@ -1665,8 +1317,8 @@ window.HRMS_V2 = (() => {
             <p class="sub">Paste your bank disbursement confirmation CSV (columns: <code>Code,Account,Amount,UTR</code>) to auto-match against ${monthLabel(ym)} payroll and stamp UTR numbers onto payslips.</p>
             <textarea id="rec-csv-text" rows="5" style="width:100%;font-family:monospace;font-size:12px" placeholder="Code,Account,Amount,UTR\nCNT-001,45238490160,10500,UTR20261130001"></textarea>
             <div style="display:flex;gap:8px;margin-top:10px">
-              <button class="btn btn-sm" id="btn-rec-preview">Preview Match</button>
-              <button class="btn btn-primary btn-sm" id="btn-rec-apply">Stamp Matched UTRs &amp; Mark Paid</button>
+              <button type="button" class="btn btn-sm" id="btn-rec-preview">Preview Match</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-rec-apply">Stamp Matched UTRs &amp; Mark Paid</button>
             </div>
             ${v2State.reconcilePreview ? `
               <div class="summary-strip" style="margin-top:14px">
@@ -1681,7 +1333,7 @@ window.HRMS_V2 = (() => {
     `;
   }
 
-  // ---------- Security, Immutable Audit Log & Backups Governance View ----------
+  // ---------- Security, Activity History & Backups Governance View ----------
   function renderGovernanceView() {
     const h = window.state.health || {};
     const gates = window.state.store.qa_qc_gates || [];
@@ -1690,19 +1342,19 @@ window.HRMS_V2 = (() => {
         <div class="card">
           <div class="toolbar">
             <div class="tab-bar">
-              <button class="tab-btn ${v2State.govTab === 'audit' ? 'active' : ''}" data-gov-tab="audit">Immutable Audit Log (${v2State.auditLogs.length})</button>
-              <button class="tab-btn ${v2State.govTab === 'backups' ? 'active' : ''}" data-gov-tab="backups">Backups &amp; Restore (${v2State.backups.length})</button>
-              <button class="tab-btn ${v2State.govTab === 'cloud_sync' ? 'active' : ''}" data-gov-tab="cloud_sync">Cloud Sync (Google Drive)</button>
-              <button class="tab-btn ${v2State.govTab === 'users' ? 'active' : ''}" data-gov-tab="users">5-Role RBAC Users</button>
-              <button class="tab-btn ${v2State.govTab === 'isolation' ? 'active' : ''}" data-gov-tab="isolation">Zero Internal Drive Proof</button>
+              <button type="button" class="tab-btn ${v2State.govTab === 'audit' ? 'active' : ''}" data-gov-tab="audit">Activity History (${v2State.auditLogs.length})</button>
+              <button type="button" class="tab-btn ${v2State.govTab === 'backups' ? 'active' : ''}" data-gov-tab="backups">Backups &amp; Restore (${v2State.backups.length})</button>
+              <button type="button" class="tab-btn ${v2State.govTab === 'cloud_sync' ? 'active' : ''}" data-gov-tab="cloud_sync">Cloud Sync (Google Drive)</button>
+              <button type="button" class="tab-btn ${v2State.govTab === 'users' ? 'active' : ''}" data-gov-tab="users">User Roles &amp; Access</button>
+              <button type="button" class="tab-btn ${v2State.govTab === 'isolation' ? 'active' : ''}" data-gov-tab="isolation">Storage Info</button>
             </div>
-            <button class="btn btn-primary btn-sm" id="btn-create-backup">+ Create Backup Snapshot Now</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-create-backup">+ Create Backup Snapshot Now</button>
           </div>
         </div>
 
         ${v2State.govTab === 'audit' ? `
           <div class="card" style="margin-top:14px">
-            <h2>Append-Only Security &amp; Payroll Audit Trail</h2>
+            <h2>Activity &amp; Change History</h2>
             <p class="sub">Protected by PostgreSQL <code>BEFORE UPDATE OR DELETE</code> trigger and append-only SSD log (<code>data/audit_log.jsonl</code>).</p>
             <div class="table-wrap">
               <table>
@@ -1741,7 +1393,7 @@ window.HRMS_V2 = (() => {
                       <td><span class="badge badge-info">${esc(b.type)}</span></td>
                       <td class="num">${(b.size_bytes / 1024).toFixed(1)} KB</td>
                       <td class="mono">${new Date(b.modified_at).toLocaleString('en-IN')}</td>
-                      <td>${b.filename.endsWith('.json') ? `<button class="btn btn-sm" data-restore-snap="${esc(b.filename)}">Restore</button>` : '<span class="muted">SQL Dump</span>'}</td>
+                      <td>${b.filename.endsWith('.json') ? `<button type="button" class="btn btn-sm" data-restore-snap="${esc(b.filename)}">Restore</button>` : '<span class="muted">SQL Dump</span>'}</td>
                     </tr>
                   `).join('')}
                 </tbody>
@@ -1752,7 +1404,7 @@ window.HRMS_V2 = (() => {
           window.HRMS_CLOUD_SYNC?.renderTab() || '<div class="card" style="margin-top:14px">Loading Cloud Sync…</div>'
         ) : v2State.govTab === 'users' ? `
           <div class="card" style="margin-top:14px">
-            <h2>Local 5-Role RBAC Accounts (scrypt Hashed)</h2>
+            <h2>User Accounts &amp; Roles</h2>
             <p class="sub">Passwords are stored with salted <code>scrypt</code> hashes in <code>data/users_auth.json</code> (mode 0600).</p>
             <div class="table-wrap">
               <table>
@@ -1764,7 +1416,7 @@ window.HRMS_V2 = (() => {
                       <td>${esc(u.display_name)}</td>
                       <td><span class="badge badge-info">${esc(u.role)}</span></td>
                       <td><span class="badge badge-pass">Active</span></td>
-                      <td><button class="btn btn-sm" data-chg-pass="${esc(u.username)}">Change Password</button></td>
+                      <td><button type="button" class="btn btn-sm" data-chg-pass="${esc(u.username)}">Change Password</button></td>
                     </tr>
                   `).join('')}
                 </tbody>
@@ -1855,7 +1507,7 @@ window.HRMS_V2 = (() => {
     document.querySelectorAll('[data-ops-tab]').forEach((b) => {
       b.onclick = async () => {
         v2State.opsTab = b.dataset.opsTab;
-        if (v2State.opsTab === 'biometric_live') await loadViewData('operations');
+        
         window.render();
       };
     });
@@ -2297,7 +1949,7 @@ window.HRMS_V2 = (() => {
       };
     });
 
-    // Bank UTR Reconciliation
+    // Bank Payout Matching
     const runRec = async (apply) => {
       const csv = document.getElementById('rec-csv-text')?.value || '';
       const r = await apiFetch(`/api/reconcile/bank/${window.state.selectedMonth}`, {
@@ -2897,7 +2549,6 @@ window.HRMS_V2 = (() => {
             <div><div class="summary-item-label">Employees</div><div class="summary-item-val accent">${p.employees_count}</div></div>
             <div><div class="summary-item-label">Payroll Months</div><div class="summary-item-val">${p.payroll_months_count}</div></div>
             <div><div class="summary-item-label">Increments</div><div class="summary-item-val">${p.increments_count}</div></div>
-            <div><div class="summary-item-label">Biometric Dev</div><div class="summary-item-val">${p.biometric_devices_count}</div></div>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
             <span style="font-size:11.5px;color:var(--muted)">Importing replaces current data on this device (an automatic safety backup is saved in <code>data/backups/</code> first).</span>
@@ -3355,7 +3006,7 @@ window.HRMS_V2 = (() => {
             <h3>No Company Created Yet</h3>
             <p>Create your first company profile, upload your logo, and add branches to start managing payroll.</p>
             <div class="empty-state-actions">
-              <button class="btn btn-primary" id="btn-cmp-create-new">+ Create First Company</button>
+              <button type="button" class="btn btn-primary" id="btn-cmp-create-new">+ Create First Company</button>
             </div>
           </div>
         </div>
@@ -3397,15 +3048,15 @@ window.HRMS_V2 = (() => {
             </div>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <button class="btn btn-primary btn-sm" id="btn-cmp-create-new">+ New Company</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-cmp-create-new">+ New Company</button>
           </div>
         </div>
 
         <div class="card" style="padding:10px 14px;margin-bottom:14px">
           <div class="tab-bar" role="tablist">
-            <button class="tab-btn ${tab === 'org' ? 'active' : ''}" data-cmp-tab="org">Companies &amp; Branches (${companies.length})</button>
-            <button class="tab-btn ${tab === 'profile' ? 'active' : ''}" data-cmp-tab="profile">Company Profile &amp; Logo</button>
-            <button class="tab-btn ${tab === 'transfer' ? 'active' : ''}" data-cmp-tab="transfer">Data Export &amp; Import</button>
+            <button type="button" class="tab-btn ${tab === 'org' ? 'active' : ''}" data-cmp-tab="org">Companies &amp; Branches (${companies.length})</button>
+            <button type="button" class="tab-btn ${tab === 'profile' ? 'active' : ''}" data-cmp-tab="profile">Company Profile &amp; Logo</button>
+            <button type="button" class="tab-btn ${tab === 'transfer' ? 'active' : ''}" data-cmp-tab="transfer">Data Export &amp; Import</button>
           </div>
         </div>
 
@@ -3440,8 +3091,8 @@ window.HRMS_V2 = (() => {
                         </div>
                       </div>
                       <div style="display:flex;gap:5px;flex-shrink:0">
-                        ${!isAct ? `<button class="btn btn-primary btn-sm" data-cmp-activate="${esc(c.id)}" title="Switch entire software to this company">Switch</button>` : ''}
-                        ${companies.length > 1 ? `<button class="btn btn-sm" data-cmp-delete="${esc(c.id)}" data-cmp-name="${esc(c.name)}" style="color:var(--risk-ink)" title="Delete company">×</button>` : ''}
+                        ${!isAct ? `<button type="button" class="btn btn-primary btn-sm" data-cmp-activate="${esc(c.id)}" title="Switch entire software to this company">Switch</button>` : ''}
+                        ${companies.length > 1 ? `<button type="button" class="btn btn-sm" data-cmp-delete="${esc(c.id)}" data-cmp-name="${esc(c.name)}" style="color:var(--risk-ink)" title="Delete company">×</button>` : ''}
                       </div>
                     </div>
                   `;
@@ -3466,8 +3117,8 @@ window.HRMS_V2 = (() => {
                   </div>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  ${!isSelectedActive ? `<button class="btn btn-sm" data-cmp-activate="${esc(selected.id)}">Switch to This Company</button>` : ''}
-                  <button class="btn btn-primary btn-sm" id="btn-br-add-selected">+ Add Branch</button>
+                  ${!isSelectedActive ? `<button type="button" class="btn btn-sm" data-cmp-activate="${esc(selected.id)}">Switch to This Company</button>` : ''}
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-br-add-selected">+ Add Branch</button>
                 </div>
               </div>
 
@@ -3498,8 +3149,8 @@ window.HRMS_V2 = (() => {
                         <td data-label="Staff" class="num">${isSelectedActive ? `<strong>${empCountByBranch[b.name] || 0}</strong>` : '<span class="muted">—</span>'}</td>
                         <td data-label="Actions">
                           <div style="display:flex;gap:6px">
-                            <button class="btn btn-sm" data-br-edit="${esc(b.id)}">Edit</button>
-                            ${selectedBranches.length > 1 ? `<button class="btn btn-sm" data-br-del="${esc(b.id)}" data-br-name="${esc(b.name)}" style="color:var(--risk-ink)">Delete</button>` : ''}
+                            <button type="button" class="btn btn-sm" data-br-edit="${esc(b.id)}">Edit</button>
+                            ${selectedBranches.length > 1 ? `<button type="button" class="btn btn-sm" data-br-del="${esc(b.id)}" data-br-name="${esc(b.name)}" style="color:var(--risk-ink)">Delete</button>` : ''}
                           </div>
                         </td>
                       </tr>
@@ -3512,9 +3163,9 @@ window.HRMS_V2 = (() => {
                 <div class="toolbar" style="margin-bottom:10px">
                   <div>
                     <h4 style="margin:0;font-size:14.5px">Departments (${selectedDepts.length})</h4>
-                    <p class="sub" style="margin:2px 0 0;font-size:11.5px">Linked automatically across Employees, Attendance, Payroll, Increments, Biometric PIN Mapper &amp; Reports.</p>
+                    <p class="sub" style="margin:2px 0 0;font-size:11.5px">Linked automatically across Employees, Attendance, Payroll, Increments PIN Mapper &amp; Reports.</p>
                   </div>
-                  <button class="btn btn-primary btn-sm" id="btn-dept-add-selected">+ Add Department</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-dept-add-selected">+ Add Department</button>
                 </div>
                 <div class="table-wrap">
                   <table class="responsive-table">
@@ -3534,8 +3185,8 @@ window.HRMS_V2 = (() => {
                           <td data-label="Staff" class="num">${isSelectedActive ? `<strong>${empCountByDept[d.name] || 0}</strong>` : '<span class="muted">—</span>'}</td>
                           <td data-label="Actions">
                             <div style="display:flex;gap:6px">
-                              <button class="btn btn-sm" data-dept-edit="${esc(d.id)}">Edit</button>
-                              ${selectedDepts.length > 1 ? `<button class="btn btn-sm" data-dept-del="${esc(d.id)}" data-dept-name="${esc(d.name)}" style="color:var(--risk-ink)">Delete</button>` : ''}
+                              <button type="button" class="btn btn-sm" data-dept-edit="${esc(d.id)}">Edit</button>
+                              ${selectedDepts.length > 1 ? `<button type="button" class="btn btn-sm" data-dept-del="${esc(d.id)}" data-dept-name="${esc(d.name)}" style="color:var(--risk-ink)">Delete</button>` : ''}
                             </div>
                           </td>
                         </tr>
@@ -3553,7 +3204,7 @@ window.HRMS_V2 = (() => {
                 <h3 style="margin:0">Profile, Logo &amp; Statutory Details — ${esc(active.name)}</h3>
                 <p class="sub" style="margin:2px 0 0">Applied automatically to the sidebar, login gate, and A4 printable payslips for this workspace.</p>
               </div>
-              <button class="btn btn-primary btn-sm" id="btn-cmp-save-profile">Save Company Profile</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-cmp-save-profile">Save Company Profile</button>
             </div>
 
             <div class="logo-upload-row" style="margin-bottom:16px">
@@ -3597,7 +3248,7 @@ window.HRMS_V2 = (() => {
             <div class="toolbar" style="margin-bottom:12px">
               <div>
                 <h3 style="margin:0">Unified Full Data Export &amp; Import (Device-to-Device Migration)</h3>
-                <p class="sub" style="margin:2px 0 0">Packages all companies, isolated workspaces, logos, branches, employees, payroll months, biometric devices, encrypted PII key &amp; accounts into one SHA-256 verified <code>.zip</code> file.</p>
+                <p class="sub" style="margin:2px 0 0">Packages all companies, isolated workspaces, logos, branches, employees, payroll months, encrypted PII key &amp; accounts into one SHA-256 verified <code>.zip</code> file.</p>
               </div>
               <span class="badge badge-pass">SHA-256 Verified · Cross-OS</span>
             </div>
@@ -4210,10 +3861,10 @@ window.HRMS_V2 = (() => {
               <p class="rep-hero-sub">Pick any report below, toggle &amp; reorder the exact columns you want, preview live numbers, and download in Excel, PDF, CSV, or JSON.</p>
             </div>
             <div class="rep-hero-exports">
-              <button class="rep-exp-btn rep-exp-xlsx" data-rep-export="xlsx" ${expBusy ? 'disabled' : ''}>${expBusy === 'xlsx' ? 'Exporting…' : '⬇ Excel (.xlsx)'}</button>
-              <button class="rep-exp-btn rep-exp-pdf" data-rep-export="pdf" ${expBusy ? 'disabled' : ''}>${expBusy === 'pdf' ? 'Building PDF…' : '⬇ PDF Report'}</button>
-              <button class="rep-exp-btn rep-exp-csv" data-rep-export="csv" ${expBusy ? 'disabled' : ''}>${expBusy === 'csv' ? 'Exporting…' : '⬇ CSV'}</button>
-              <button class="rep-exp-btn rep-exp-json" data-rep-export="json" ${expBusy ? 'disabled' : ''}>${expBusy === 'json' ? 'Exporting…' : '⬇ JSON'}</button>
+              <button type="button" class="rep-exp-btn rep-exp-xlsx" data-rep-export="xlsx" ${expBusy ? 'disabled' : ''}>${expBusy === 'xlsx' ? 'Exporting…' : '⬇ Excel (.xlsx)'}</button>
+              <button type="button" class="rep-exp-btn rep-exp-pdf" data-rep-export="pdf" ${expBusy ? 'disabled' : ''}>${expBusy === 'pdf' ? 'Building PDF…' : '⬇ PDF Report'}</button>
+              <button type="button" class="rep-exp-btn rep-exp-csv" data-rep-export="csv" ${expBusy ? 'disabled' : ''}>${expBusy === 'csv' ? 'Exporting…' : '⬇ CSV'}</button>
+              <button type="button" class="rep-exp-btn rep-exp-json" data-rep-export="json" ${expBusy ? 'disabled' : ''}>${expBusy === 'json' ? 'Exporting…' : '⬇ JSON'}</button>
             </div>
           </div>
           <div class="rep-steps-strip">
@@ -4638,7 +4289,6 @@ window.HRMS_V2 = (() => {
     clear360Timers,
     openEmployeeBulkHub,
     openEmployeeBulkEditDrawer,
-    openPinMapperDrawer,
     openPayrollWizard,
     renderComplianceView,
     renderOperationsView,

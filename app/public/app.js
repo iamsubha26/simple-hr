@@ -259,7 +259,7 @@ function openDrawer(title, bodyHtml, wide = false) {
   dc.innerHTML = `
     <div class="toolbar no-print">
       <h2 id="drawer-title" style="margin:0">${esc(title)}</h2>
-      <button class="btn btn-sm" id="drawer-close" aria-label="Close drawer">Close</button>
+      <button type="button" class="btn btn-sm" id="drawer-close" aria-label="Close drawer">Close</button>
     </div>
     ${bodyHtml}
   `;
@@ -529,9 +529,9 @@ function renderUninitializedPeriodCard(ym, sectionTitle) {
         <h3>${esc(monthLabel(ym))} is not initialized yet</h3>
         <p>${esc(sectionTitle)} for <strong>${esc(compName)}</strong> has no payroll run for <strong>${esc(monthLabel(ym))}</strong> yet (${activeStaff} active employee${activeStaff === 1 ? '' : 's'} ready). Initialize it in 1 click or switch to an existing month.</p>
         <div class="empty-state-actions">
-          <button class="btn btn-primary" data-init-ym="${esc(ym)}">+ Initialize ${esc(monthLabel(ym))}</button>
-          ${latestExisting ? `<button class="btn" data-jump-ym="${esc(latestExisting)}">Jump to ${esc(monthLabel(latestExisting))}</button>` : ''}
-          <button class="btn" id="btn-empty-add-emp">+ Add Employee</button>
+          <button type="button" class="btn btn-primary" data-init-ym="${esc(ym)}">+ Initialize ${esc(monthLabel(ym))}</button>
+          ${latestExisting ? `<button type="button" class="btn" data-jump-ym="${esc(latestExisting)}">Jump to ${esc(monthLabel(latestExisting))}</button>` : ''}
+          <button type="button" class="btn" id="btn-empty-add-emp">+ Add Employee</button>
         </div>
       </div>
     </div>
@@ -553,9 +553,9 @@ function renderDashboard() {
           <h3>Welcome to ${esc(state.store?.meta?.company_name || 'Your New Workspace')}</h3>
           <p>This company workspace is clean and isolated (${(state.store.employees || []).length} employee(s) · ${getActiveBranches().length} branch(es) · 0 payroll months). Add staff or start your first monthly payroll run.</p>
           <div class="empty-state-actions">
-            <button class="btn btn-primary" id="btn-empty-add-emp">+ Add First Employee</button>
-            <button class="btn" data-init-ym="${esc(activeYm || getCurrentRealYm())}">+ Initialize ${esc(monthLabel(activeYm || getCurrentRealYm()))}</button>
-            <button class="btn" id="btn-empty-go-company">Manage Branches &amp; Profile</button>
+            <button type="button" class="btn btn-primary" id="btn-empty-add-emp">+ Add First Employee</button>
+            <button type="button" class="btn" data-init-ym="${esc(activeYm || getCurrentRealYm())}">+ Initialize ${esc(monthLabel(activeYm || getCurrentRealYm()))}</button>
+            <button type="button" class="btn" id="btn-empty-go-company">Manage Branches &amp; Profile</button>
           </div>
         </div>
       </div>
@@ -617,9 +617,9 @@ function renderDashboard() {
           ${momDelta !== null ? `<span class="badge ${momDelta >= 0 ? 'badge-info' : 'badge-pass'}">MoM Variance vs ${monthLabel(prevYm)}: ${momDelta >= 0 ? '+' : ''}${fmtINR(momDelta)}</span>` : ''}
         </div>
         <div class="toolbar-group">
-          <button class="btn" id="btn-open-wizard">4-Step Payroll Wizard</button>
-          <button class="btn" id="btn-go-payroll">Open Monthly Calculator</button>
-          <button class="btn btn-primary" id="btn-new-month">+ Start New Month</button>
+          <button type="button" class="btn" id="btn-open-wizard">4-Step Payroll Wizard</button>
+          <button type="button" class="btn" id="btn-go-payroll">Open Monthly Calculator</button>
+          <button type="button" class="btn btn-primary" id="btn-new-month">+ Start New Month</button>
         </div>
       </div>
 
@@ -707,8 +707,8 @@ function renderPayroll() {
           <h3>No Payroll Months Yet</h3>
           <p>Start your first monthly payroll run for <strong>${esc(compName)}</strong> (${(state.store.employees || []).length} staff ready).</p>
           <div class="empty-state-actions">
-            <button class="btn btn-primary" data-init-ym="${esc(ym || getCurrentRealYm())}">+ Initialize ${esc(monthLabel(ym || getCurrentRealYm()))}</button>
-            <button class="btn" id="btn-empty-add-emp">+ Add Employee</button>
+            <button type="button" class="btn btn-primary" data-init-ym="${esc(ym || getCurrentRealYm())}">+ Initialize ${esc(monthLabel(ym || getCurrentRealYm()))}</button>
+            <button type="button" class="btn" id="btn-empty-add-emp">+ Add Employee</button>
           </div>
         </div>
       </div>
@@ -1450,28 +1450,28 @@ function renderEmployees() {
         <!-- Quick Status Pills + Add Employee -->
         <div class="toolbar" style="margin-bottom:10px">
           <div class="status-pills" role="group" aria-label="Filter by employee status">
-            <button class="pill-btn ${f.status === 'ALL' ? 'active' : ''}" data-emp-status="ALL">All Staff <span class="pill-cnt">${counts.all}</span></button>
-            <button class="pill-btn ${f.status === 'active' ? 'active' : ''}" data-emp-status="active">Active <span class="pill-cnt">${counts.active}</span></button>
-            <button class="pill-btn ${f.status === 'inactive' ? 'active' : ''}" data-emp-status="inactive">Inactive <span class="pill-cnt">${counts.inactive}</span></button>
-            <button class="pill-btn ${f.status === 'hold' ? 'active' : ''}" data-emp-status="hold">On Hold <span class="pill-cnt">${counts.hold}</span></button>
-            <button class="pill-btn ${f.status === 'left' ? 'active' : ''}" data-emp-status="left">Left <span class="pill-cnt">${counts.left}</span></button>
+            <button type="button" class="pill-btn ${f.status === 'ALL' ? 'active' : ''}" data-emp-status="ALL">All Staff <span class="pill-cnt">${counts.all}</span></button>
+            <button type="button" class="pill-btn ${f.status === 'active' ? 'active' : ''}" data-emp-status="active">Active <span class="pill-cnt">${counts.active}</span></button>
+            <button type="button" class="pill-btn ${f.status === 'inactive' ? 'active' : ''}" data-emp-status="inactive">Inactive <span class="pill-cnt">${counts.inactive}</span></button>
+            <button type="button" class="pill-btn ${f.status === 'hold' ? 'active' : ''}" data-emp-status="hold">On Hold <span class="pill-cnt">${counts.hold}</span></button>
+            <button type="button" class="pill-btn ${f.status === 'left' ? 'active' : ''}" data-emp-status="left">Left <span class="pill-cnt">${counts.left}</span></button>
           </div>
           <div class="toolbar-group">
-            ${activeFilterCount > 0 ? `<button class="btn btn-sm" id="btn-emp-reset">Reset Filters (${activeFilterCount})</button>` : ''}
-            ${(state.selectedEmpIds || []).length > 0 ? `<button class="btn btn-sm" id="btn-emp-bulk-edit" style="background:#0f766e;color:#fff;border-color:#0f766e">Bulk Edit Selected (${state.selectedEmpIds.length})</button>` : ''}
-            <button class="btn btn-sm" id="btn-emp-bulk-hub" style="background:#1d4ed8;color:#fff;border-color:#1d4ed8">Bulk Upload &amp; AI Fixer</button>
+            ${activeFilterCount > 0 ? `<button type="button" class="btn btn-sm" id="btn-emp-reset">Reset Filters (${activeFilterCount})</button>` : ''}
+            ${(state.selectedEmpIds || []).length > 0 ? `<button type="button" class="btn btn-sm" id="btn-emp-bulk-edit" style="background:#0f766e;color:#fff;border-color:#0f766e">Bulk Edit Selected (${state.selectedEmpIds.length})</button>` : ''}
+            <button type="button" class="btn btn-sm" id="btn-emp-bulk-hub" style="background:#1d4ed8;color:#fff;border-color:#1d4ed8">Bulk Upload &amp; AI Fixer</button>
             <a class="btn btn-sm" href="/api/employees/bulk/export-xlsx" download>Bulk Export .xlsx</a>
             <a class="btn btn-sm" href="/api/employees/bulk/sample-xlsx" download>Sample Excel</a>
-            <button class="btn btn-primary btn-sm" id="btn-add-emp">+ Add Employee</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-add-emp">+ Add Employee</button>
           </div>
         </div>
         <div class="saved-views-bar">
           <span style="font-size:11.5px;font-weight:600;color:var(--muted);align-self:center">Saved Views:</span>
-          <button class="saved-view-chip" data-saved-view="missing_bank">Missing Bank / IFSC</button>
-          <button class="saved-view-chip" data-saved-view="reverse_ctc">Reverse CTC Band</button>
-          <button class="saved-view-chip" data-saved-view="pf_covered">EPFO PF Covered</button>
-          <button class="saved-view-chip" data-saved-view="esi_covered">ESIC Covered</button>
-          <button class="saved-view-chip" data-saved-view="high_ctc">Top Earners (₹25k+)</button>
+          <button type="button" class="saved-view-chip" data-saved-view="missing_bank">Missing Bank / IFSC</button>
+          <button type="button" class="saved-view-chip" data-saved-view="reverse_ctc">Reverse CTC Band</button>
+          <button type="button" class="saved-view-chip" data-saved-view="pf_covered">EPFO PF Covered</button>
+          <button type="button" class="saved-view-chip" data-saved-view="esi_covered">ESIC Covered</button>
+          <button type="button" class="saved-view-chip" data-saved-view="high_ctc">Top Earners (₹25k+)</button>
         </div>
 
         <!-- Advanced Search & Multi-Facet Filter Grid -->
@@ -1546,7 +1546,7 @@ function renderEmployees() {
                 <option value="bank" ${f.sortBy === 'bank' ? 'selected' : ''}>Bank Readiness</option>
                 <option value="status" ${f.sortBy === 'status' ? 'selected' : ''}>Status</option>
               </select>
-              <button class="btn btn-sm" id="btn-emp-sort-dir" title="Toggle ascending or descending">${f.sortDir === 'asc' ? '▲ Asc' : '▼ Desc'}</button>
+              <button type="button" class="btn btn-sm" id="btn-emp-sort-dir" title="Toggle ascending or descending">${f.sortDir === 'asc' ? '▲ Asc' : '▼ Desc'}</button>
             </div>
           </div>
         </div>
@@ -1600,7 +1600,7 @@ function renderEmployees() {
               <tr>
                 <td colspan="12" style="text-align:center;padding:28px 16px;color:var(--muted)">
                   No employees match your current filters.
-                  <div style="margin-top:10px"><button class="btn btn-sm" id="btn-emp-reset-empty">Reset All Filters</button></div>
+                  <div style="margin-top:10px"><button type="button" class="btn btn-sm" id="btn-emp-reset-empty">Reset All Filters</button></div>
                 </td>
               </tr>
             ` : filtered.map(({ e, comp }) => {
@@ -1640,7 +1640,7 @@ function renderEmployees() {
                       : `<span class="badge badge-warn">Missing</span>`}
                   </td>
                   <td data-label="Status"><span class="badge ${e.status === 'active' ? 'badge-pass' : e.status === 'hold' ? 'badge-warn' : 'badge-risk'}">${esc(e.status)}</span></td>
-                  <td data-label="Action" style="white-space:nowrap"><button class="btn btn-sm" data-emp-360="${e.id}" title="Employee 360° Inspector & PII Vault">360°</button> <button class="btn btn-sm" data-edit-emp="${e.id}">Edit</button></td>
+                  <td data-label="Action" style="white-space:nowrap"><button type="button" class="btn btn-sm" data-emp-360="${e.id}" title="Employee 360° Inspector & PII Vault">360°</button> <button type="button" class="btn btn-sm" data-edit-emp="${e.id}">Edit</button></td>
                 </tr>
               `;
             }).join('')}
@@ -2060,7 +2060,7 @@ function renderIncrements() {
               <span class="mod-hero-pill">${esc(incCompanyName)}</span>
               <span class="mod-hero-pill">${esc(s.fy)}</span>
             </div>
-            <h2 class="mod-hero-title">Increments &amp; Year-on-Year Growth</h2>
+            <h2 class="mod-hero-title">Salary Raises &amp; Growth</h2>
             <p class="mod-hero-sub">Plan annual Apr–Mar appraisals and compare year-on-year CTC growth with automatic Reverse CTC sync.</p>
           </div>
         </div>
@@ -2076,19 +2076,19 @@ function renderIncrements() {
           <div class="status-pills" role="group" aria-label="Select Financial Year (Apr–Mar)">
             ${fys.map((fy) => {
               const cnt = state.store.increments.filter((r) => r.fy === fy).length;
-              return `<button class="pill-btn ${s.fy === fy ? 'active' : ''}" data-inc-fy="${esc(fy)}">${esc(fy)} <span class="pill-cnt">${cnt}</span></button>`;
+              return `<button type="button" class="pill-btn ${s.fy === fy ? 'active' : ''}" data-inc-fy="${esc(fy)}">${esc(fy)} <span class="pill-cnt">${cnt}</span></button>`;
             }).join('')}
-            <button class="btn btn-sm" id="btn-add-next-fy" title="Add next Apr–Mar Financial Year">+ Next FY</button>
+            <button type="button" class="btn btn-sm" id="btn-add-next-fy" title="Add next Apr–Mar Financial Year">+ Next FY</button>
           </div>
           <div class="toolbar-group">
             <div class="tab-bar" role="tablist">
-              <button class="tab-btn ${s.tab === 'register' ? 'active' : ''}" data-inc-tab="register">FY Increment Register</button>
-              <button class="tab-btn ${s.tab === 'yoy' ? 'active' : ''}" data-inc-tab="yoy">Year-on-Year (YoY) Report</button>
+              <button type="button" class="tab-btn ${s.tab === 'register' ? 'active' : ''}" data-inc-tab="register">Salary Raise History</button>
+              <button type="button" class="tab-btn ${s.tab === 'yoy' ? 'active' : ''}" data-inc-tab="yoy">Yearly Growth Comparison</button>
             </div>
-            ${incActiveFilters > 0 ? `<button class="btn btn-sm" id="btn-inc-reset">Reset Filters (${incActiveFilters})</button>` : ''}
-            <button class="btn btn-sm" id="btn-bulk-inc">Bulk FY Increment</button>
-            <button class="btn btn-sm" id="btn-export-inc">Export CSV</button>
-            <button class="btn btn-primary btn-sm" id="btn-new-inc">+ Add Increment</button>
+            ${incActiveFilters > 0 ? `<button type="button" class="btn btn-sm" id="btn-inc-reset">Reset Filters (${incActiveFilters})</button>` : ''}
+            <button type="button" class="btn btn-sm" id="btn-bulk-inc">Bulk FY Increment</button>
+            <button type="button" class="btn btn-sm" id="btn-export-inc">Export CSV</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-new-inc">+ Add Increment</button>
           </div>
         </div>
 
@@ -2134,7 +2134,7 @@ function renderIncrements() {
                     <option value="new_gross" ${s.sortBy === 'new_gross' ? 'selected' : ''}>Reverse Gross</option>
                     <option value="new_in_hand" ${s.sortBy === 'new_in_hand' ? 'selected' : ''}>Est. In-Hand</option>
                   </select>
-                  <button class="btn btn-sm" id="btn-inc-sort-dir">${s.sortDir === 'asc' ? '▲ Asc' : '▼ Desc'}</button>
+                  <button type="button" class="btn btn-sm" id="btn-inc-sort-dir">${s.sortDir === 'asc' ? '▲ Asc' : '▼ Desc'}</button>
                 </div>
               </div>
             ` : `
@@ -2156,7 +2156,7 @@ function renderIncrements() {
                     <option value="name" ${s.yoySortBy === 'name' ? 'selected' : ''}>Employee Name</option>
                     <option value="branch" ${s.yoySortBy === 'branch' ? 'selected' : ''}>Branch</option>
                   </select>
-                  <button class="btn btn-sm" id="btn-yoy-sort-dir">${s.yoySortDir === 'asc' ? '▲ Asc' : '▼ Desc'}</button>
+                  <button type="button" class="btn btn-sm" id="btn-yoy-sort-dir">${s.yoySortDir === 'asc' ? '▲ Asc' : '▼ Desc'}</button>
                 </div>
               </div>
             `}
@@ -2233,7 +2233,7 @@ function renderIncrements() {
                     <td data-label="Est. In-Hand" class="num"><strong>${fmtINR(r.newInHand)}</strong></td>
                     <td data-label="Effective" class="mono">${r.inc ? monthLabel(r.inc.effective_month) : '—'}</td>
                     <td data-label="Action">
-                      <button class="btn btn-sm ${r.inc ? '' : 'btn-primary'}" data-open-inc="${r.e.id}">${r.inc ? 'Edit' : '+ Increment'}</button>
+                      <button type="button" class="btn btn-sm ${r.inc ? '' : 'btn-primary'}" data-open-inc="${r.e.id}">${r.inc ? 'Edit' : '+ Increment'}</button>
                     </td>
                   </tr>
                 `;
@@ -3337,7 +3337,7 @@ function renderAttendance() {
           </div>
         </div>
       ` : `
-        <!-- TAB 3: SHIFT RULES & BIOMETRIC DUTY CODES -->
+        <!-- TAB 3: SHIFT RULES & ATTENDANCE CODES -->
         <div class="grid-2">
           <div class="rule-card att-card-teal">
             <div class="rule-card-head">
@@ -3387,8 +3387,8 @@ function renderAttendance() {
           <div class="rule-card att-card-violet">
             <div class="rule-card-head">
               <div>
-                <h3>Biometric Duty Codes</h3>
-                <p class="rule-help">Define which punch codes from your biometric device count toward Present days.</p>
+                <h3>Attendance Status Codes</h3>
+                <p class="rule-help">Define which attendance codes count toward Present days.</p>
               </div>
               <span class="badge badge-info">${dutyCodes.length} Codes</span>
             </div>
@@ -3959,417 +3959,6 @@ function renderSettings() {
   `;
 }
 
-function renderQA() {
-  const h = state.health || {};
-  const gates = state.store.qa_qc_gates || [];
-  return `
-    <div class="view">
-      <div class="grid-2">
-        <div class="card">
-          <h2>Zero Internal Drive Storage Proof</h2>
-          <div class="table-wrap">
-            <table class="responsive-table">
-              <tbody>
-                <tr><td data-label="External Project Root"><strong>External Project Root</strong></td><td data-label="Path" class="mono">${esc(h.payroll_root)}</td></tr>
-                <tr><td data-label="Live Autosave Store"><strong>Live Autosave Store</strong></td><td data-label="Path" class="mono">${esc(h.store_path)}</td></tr>
-                <tr><td data-label="PostgreSQL 16 Data Dir"><strong>PostgreSQL 16 Data Dir</strong></td><td data-label="Path" class="mono">${esc(h.db_data_directory)}</td></tr>
-                <tr><td data-label="Rolling Autosave Backups"><strong>Rolling Autosave Backups</strong></td><td data-label="Count"><strong>${h.autosave_backups ?? 0}</strong> snapshots inside <span class="mono">./data/backups/</span></td></tr>
-                <tr><td data-label="Localhost Binding"><strong>Localhost Binding</strong></td><td data-label="Address" class="mono">${esc(h.bind_host)}:${esc(h.port)} (Private)</td></tr>
-                <tr><td data-label="Internal Drive Writes"><strong>Internal Drive Writes</strong></td><td data-label="Status"><span class="badge badge-pass">0 Bytes</span></td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-        <div class="card">
-          <h2>QA / QC Gate History (Min 95 / 100)</h2>
-          <div class="table-wrap">
-            <table class="responsive-table">
-              <thead><tr><th>Gate</th><th class="num">Score</th><th>Status</th><th>Reviewer</th></tr></thead>
-              <tbody>
-                ${gates.map((g) => `
-                  <tr>
-                    <td data-label="Gate">${esc(g.gate_label)}</td>
-                    <td data-label="Score" class="num"><strong>${g.score_total}/100</strong></td>
-                    <td data-label="Status"><span class="badge ${g.status === 'PASS' ? 'badge-pass' : 'badge-risk'}">${esc(g.status)}</span></td>
-                    <td data-label="Reviewer" class="mono">${esc(g.reviewed_by)}</td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-// ---------- Modals & Drawers ----------
-function openEmployeeDrawer(empId = null) {
-  const isNew = !empId;
-  const defMode = state.store.policies.default_salary_mode || 'gross';
-  const e = isNew ? {
-    id: `emp-${String(state.store.employees.length + 1).padStart(3, '0')}`,
-    code: `NEW-${state.store.employees.length + 1}`,
-    name: '', branch: getActiveBranches()[0] || 'Head Office', department: getActiveDepartments()[0] || 'Sales', doj: new Date().toISOString().slice(0, 10),
-    dol: '',
-    status: 'active', salary_mode: defMode, base_gross: 20000, balance_cl: 12,
-    pf_enabled: false, esi_enabled: false, ptax_enabled: true,
-    bank_account: '', ifsc: '', inc_25_26: 0, inc_26_27: 0
-  } : state.store.employees.find((x) => x.id === empId);
-
-  const curMode = e.salary_mode || defMode;
-  const needsDol = e.status !== 'active';
-
-  openDrawer(isNew ? 'Add New Employee' : `Edit ${e.name}`, `
-    <form id="emp-form" class="form-grid">
-      <div class="field"><label>Full Name *</label><input required name="name" value="${esc(e.name)}" /></div>
-      <div class="field"><label>Employee Code *</label><input required name="code" value="${esc(e.code)}" /></div>
-      <div class="field"><label>Branch</label>
-        <select name="branch">${getActiveBranches().map((b) => `<option value="${esc(b)}" ${e.branch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>
-      </div>
-      <div class="field"><label>Department</label>
-        <select name="department">${getActiveDepartments().map((d) => `<option value="${esc(d)}" ${e.department === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>
-      </div>
-      <div class="field">
-        <label for="emp-status-sel">Employment Status</label>
-        <select name="status" id="emp-status-sel">
-          <option value="active" ${e.status === 'active' ? 'selected' : ''}>Active</option>
-          <option value="hold" ${e.status === 'hold' ? 'selected' : ''}>On Hold (Inactive)</option>
-          <option value="left" ${e.status === 'left' ? 'selected' : ''}>Left / Resigned</option>
-        </select>
-      </div>
-      <div class="field">
-        <label for="emp-doj">Date of Joining (DOJ) <span style="color:var(--risk-ink)">*</span></label>
-        <input type="date" id="emp-doj" name="doj" value="${esc(e.doj || '')}" required />
-      </div>
-      <div class="field" style="grid-column:1 / -1">
-        <label for="emp-dol" id="emp-dol-label">
-          Date of Leaving / Inactive Date (DOL) ${needsDol ? '<span style="color:var(--risk-ink);font-weight:700">* Mandatory for Left / Inactive</span>' : '<span style="color:var(--muted);font-weight:400">(Optional while Active)</span>'}
-        </label>
-        <input type="date" id="emp-dol" name="dol" value="${esc(e.dol || '')}" ${needsDol ? 'required' : ''} />
-        <div id="emp-dol-error" style="display:none;font-size:12px;color:var(--risk-ink);font-weight:600;margin-top:3px"></div>
-      </div>
-      <div class="field" style="grid-column:1 / -1">
-        <label>Salary Calculation Mode</label>
-        <select name="salary_mode" id="emp-salary-mode">
-          <option value="gross" ${curMode === 'gross' ? 'selected' : ''}>Standard Gross (Excel Mode)</option>
-          <option value="ctc_reverse" ${curMode === 'ctc_reverse' ? 'selected' : ''}>Fixed Monthly CTC (Reverse Calc — All-Inclusive Band + Extra Day Pay)</option>
-        </select>
-      </div>
-      <div class="field">
-        <label id="emp-salary-label">${curMode === 'ctc_reverse' ? 'Fixed Monthly CTC Band (₹)' : 'Monthly Base Gross (₹)'}</label>
-        <input type="number" name="base_gross" value="${e.base_gross}" />
-      </div>
-      <div class="field"><label>Balance CL</label><input type="number" step="0.5" name="balance_cl" value="${e.balance_cl ?? 12}" /></div>
-      <div class="field"><label>Bank Account Number</label><input name="bank_account" value="${esc(e.bank_account)}" /></div>
-      <div class="field"><label>IFSC Code</label><input name="ifsc" value="${esc(e.ifsc)}" /></div>
-      <div style="grid-column:1 / -1" class="toggle-row">
-        <label class="check"><input type="checkbox" name="pf_enabled" ${e.pf_enabled ? 'checked' : ''} /> PF Applicable</label>
-        <label class="check"><input type="checkbox" name="esi_enabled" ${e.esi_enabled ? 'checked' : ''} /> ESI Applicable</label>
-        <label class="check"><input type="checkbox" name="ptax_enabled" ${e.ptax_enabled ? 'checked' : ''} /> P.Tax Applicable</label>
-      </div>
-      <div style="grid-column:1 / -1;font-size:12px;color:var(--ink-2);background:var(--surface-2);border:1px solid var(--border);border-radius:7px;padding:10px" id="emp-ctc-hint">
-        ${curMode === 'ctc_reverse'
-          ? 'In <strong>Reverse CTC</strong> mode, PF (Emp+Org), ESI (Emp+Org), P.Tax &amp; In-Hand stay strictly inside this fixed monthly amount for full target days. Any extra worked day adds extra day salary on top.'
-          : 'In <strong>Standard Gross</strong> mode, employer PF &amp; ESI are added on top of Gross (matches 2026 Excel sheets).'}
-      </div>
-      <div style="grid-column:1 / -1;display:flex;gap:8px;justify-content:flex-end;margin-top:4px">
-        <button type="submit" class="btn btn-primary">Save &amp; Autosave</button>
-      </div>
-    </form>
-  `);
-
-  const statusSel = document.getElementById('emp-status-sel');
-  const dolInput = document.getElementById('emp-dol');
-  const dolLabel = document.getElementById('emp-dol-label');
-  const dolErr = document.getElementById('emp-dol-error');
-
-  const syncDolRequirement = () => {
-    const req = statusSel.value !== 'active';
-    dolInput.required = req;
-    dolLabel.innerHTML = req
-      ? 'Date of Leaving / Inactive Date (DOL) <span style="color:var(--risk-ink);font-weight:700">* Mandatory for Left / Inactive</span>'
-      : 'Date of Leaving / Inactive Date (DOL) <span style="color:var(--muted);font-weight:400">(Optional while Active)</span>';
-    if (!req) {
-      dolErr.style.display = 'none';
-      dolInput.style.borderColor = '';
-    }
-  };
-  statusSel.onchange = syncDolRequirement;
-  dolInput.oninput = () => {
-    if (dolInput.value) {
-      dolErr.style.display = 'none';
-      dolInput.style.borderColor = '';
-    }
-  };
-
-  const modeSel = document.getElementById('emp-salary-mode');
-  modeSel.onchange = () => {
-    const isCtc = modeSel.value === 'ctc_reverse';
-    document.getElementById('emp-salary-label').textContent = isCtc ? 'Fixed Monthly CTC Band (₹)' : 'Monthly Base Gross (₹)';
-    document.getElementById('emp-ctc-hint').innerHTML = isCtc
-      ? 'In <strong>Reverse CTC</strong> mode, PF (Emp+Org), ESI (Emp+Org), P.Tax &amp; In-Hand stay strictly inside this fixed monthly amount for full target days. Any extra worked day adds extra day salary on top.'
-      : 'In <strong>Standard Gross</strong> mode, employer PF &amp; ESI are added on top of Gross (matches 2026 Excel sheets).';
-  };
-
-  document.getElementById('emp-form').onsubmit = (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(ev.target);
-    const statusVal = String(fd.get('status'));
-    const dojVal = String(fd.get('doj') || '').trim();
-    const dolVal = String(fd.get('dol') || '').trim();
-
-    if (statusVal !== 'active' && !dolVal) {
-      dolErr.textContent = 'Leaving Date (DOL) is mandatory when marking an employee as Left or Inactive/On Hold.';
-      dolErr.style.display = 'block';
-      dolInput.style.borderColor = 'var(--risk-ink)';
-      dolInput.focus();
-      showToast('Please enter the Leaving Date before saving.');
-      return;
-    }
-    if (dojVal && dolVal && dolVal < dojVal) {
-      dolErr.textContent = 'Leaving Date (DOL) cannot be earlier than Date of Joining (DOJ).';
-      dolErr.style.display = 'block';
-      dolInput.style.borderColor = 'var(--risk-ink)';
-      dolInput.focus();
-      showToast('Leaving Date must be on or after Joining Date.');
-      return;
-    }
-
-    const updated = {
-      ...e,
-      name: String(fd.get('name')).trim(),
-      code: String(fd.get('code')).trim(),
-      branch: String(fd.get('branch')),
-      department: String(fd.get('department')),
-      doj: dojVal,
-      dol: statusVal === 'active' ? dolVal : dolVal,
-      status: statusVal,
-      salary_mode: String(fd.get('salary_mode')),
-      base_gross: Number(fd.get('base_gross')) || 0,
-      balance_cl: Number(fd.get('balance_cl')) || 0,
-      bank_account: String(fd.get('bank_account')).trim(),
-      ifsc: String(fd.get('ifsc')).trim().toUpperCase(),
-      pf_enabled: fd.get('pf_enabled') === 'on',
-      esi_enabled: fd.get('esi_enabled') === 'on',
-      ptax_enabled: fd.get('ptax_enabled') === 'on'
-    };
-    if (isNew) {
-      state.store.employees.push(updated);
-    } else {
-      Object.assign(e, updated);
-      const mobj = state.store.payroll_months[state.selectedMonth];
-      const rec = mobj?.records.find((r) => r.employee_id === e.id);
-      if (rec) {
-        rec.base_gross = updated.base_gross;
-        rec.salary_mode = updated.salary_mode;
-        rec.branch = updated.branch;
-        rec.department = updated.department;
-        recalcRecord(rec, mobj, updated, false);
-      }
-    }
-    closeDrawer();
-    render();
-    scheduleAutosave(isNew ? 'Employee added & saved' : 'Employee updated & payroll recalculated');
-  };
-}
-
-function numberToWordsINR(num) {
-  const n = Math.round(Math.max(0, Number(num) || 0));
-  if (n === 0) return 'Rupees Zero Only';
-  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
-    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
-  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-  const twoDigits = (x) => (x < 20 ? ones[x] : `${tens[Math.floor(x / 10)]}${x % 10 ? ' ' + ones[x % 10] : ''}`);
-  const threeDigits = (x) => {
-    const h = Math.floor(x / 100);
-    const rem = x % 100;
-    return `${h ? ones[h] + ' Hundred' : ''}${h && rem ? ' ' : ''}${rem ? twoDigits(rem) : ''}`;
-  };
-  let parts = [];
-  const crore = Math.floor(n / 10000000);
-  const lakh = Math.floor((n % 10000000) / 100000);
-  const thousand = Math.floor((n % 100000) / 1000);
-  const rest = n % 1000;
-  if (crore) parts.push(`${twoDigits(crore)} Crore`);
-  if (lakh) parts.push(`${twoDigits(lakh)} Lakh`);
-  if (thousand) parts.push(`${twoDigits(thousand)} Thousand`);
-  if (rest) parts.push(threeDigits(rest));
-  return `Rupees ${parts.join(' ')} Only`;
-}
-
-function buildPayslipHTML(r, e, mobj, ym) {
-  const isCtc = getSalaryMode(r, e) === 'ctc_reverse';
-  const extraDayPay = Number(r.extra_day_pay || 0);
-  const otherExtras = Number(r.inc_25_26 || 0) + Number(r.inc_26_27 || 0) + Number(r.extra_h || 0) + Number(r.extra_cl || 0);
-  const totalEarnings = Number(r.gross_on_attendance || 0) + extraDayPay + otherExtras;
-  const pfEmp = Number(r.pf_deduction || 0);
-  const esiEmp = Number(r.esi_deduction || 0);
-  const ptax = Number(r.ptax_deduction || 0);
-  const adv = Number(r.advance_deduction || 0);
-  const totalDeductions = pfEmp + esiEmp + ptax + adv;
-  const pfOrg = Number(r.com_pf || 0);
-  const esiOrg = Number(r.com_esi || 0);
-  const totalOrg = pfOrg + esiOrg;
-
-  const cmpMeta = state.store?.meta || {};
-  const cmpName = cmpMeta.company_name || 'Simple HR';
-  const cmpLogo = cmpMeta.company_logo || '';
-  const cmpAddrParts = [cmpMeta.company_address, cmpMeta.company_city, cmpMeta.company_state, cmpMeta.company_pincode].filter(Boolean);
-  const cmpAddr = cmpAddrParts.join(', ');
-  return `
-    <div class="ps-sheet">
-      <div class="ps-header">
-        <div class="ps-header-brand">
-          ${cmpLogo ? `<img src="${esc(cmpLogo)}" alt="${esc(cmpName)}" class="ps-logo-img" />` : ''}
-          <div>
-            <div class="ps-company">${esc(cmpName)}</div>
-            <div class="ps-subtitle">SALARY SLIP / PAYSLIP · ${esc(r.branch)} Branch (${esc(r.department)})</div>
-            ${cmpAddr ? `<div class="ps-subtitle" style="font-size:10.5px;margin-top:2px">${esc(cmpAddr)}</div>` : ''}
-          </div>
-        </div>
-        <div class="ps-period-box">
-          <div class="ps-period-title">Pay Period</div>
-          <div class="ps-period-val">${monthLabel(ym)}</div>
-          <div style="margin-top:4px">
-            <span class="badge ${isCtc ? 'badge-pass' : 'badge-info'}">${isCtc ? 'Reverse CTC Band' : 'Standard Gross'}</span>
-            <span class="badge ${r.payment_status === 'paid' ? 'badge-pass' : r.payment_status === 'hold' ? 'badge-warn' : 'badge-info'}">${esc(String(r.payment_status || 'pending').toUpperCase())}</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="ps-meta-grid">
-        <div class="ps-meta-item"><div class="ps-meta-lbl">Employee Name</div><div class="ps-meta-val">${esc(e.name || r.employee_id)}</div></div>
-        <div class="ps-meta-item"><div class="ps-meta-lbl">Employee Code</div><div class="ps-meta-val mono">${esc(e.code || '—')}</div></div>
-        <div class="ps-meta-item"><div class="ps-meta-lbl">Branch / Dept</div><div class="ps-meta-val">${esc(r.branch)} · ${esc(r.department)}</div></div>
-        <div class="ps-meta-item"><div class="ps-meta-lbl">Date of Joining</div><div class="ps-meta-val mono">${esc(e.doj || '—')}</div></div>
-        <div class="ps-meta-item"><div class="ps-meta-lbl">Bank A/C Number</div><div class="ps-meta-val mono">${esc(e.bank_account || 'Not Provided')}</div></div>
-        <div class="ps-meta-item"><div class="ps-meta-lbl">IFSC Code</div><div class="ps-meta-val mono">${esc(e.ifsc || 'Not Provided')}</div></div>
-        <div class="ps-meta-item"><div class="ps-meta-lbl">Month / Target Days</div><div class="ps-meta-val">${mobj.calendar_days} cal / ${mobj.target_days} target</div></div>
-        <div class="ps-meta-item"><div class="ps-meta-lbl">Present / CL / Late / Pay Days</div><div class="ps-meta-val">${r.present_from_system}P + ${r.cl_used}CL − ${r.late_deduction_days}L = <strong>${r.payable_days}d</strong></div></div>
-      </div>
-
-      <div class="ps-two-col">
-        <table class="ps-table">
-          <thead>
-            <tr><th class="ps-earn-h">Earnings</th><th class="ps-earn-h num">Amount (₹)</th></tr>
-          </thead>
-          <tbody>
-            <tr><td>${isCtc ? 'Fixed Monthly CTC Band' : 'Base Monthly Gross'}</td><td class="num" style="color:#6B7280">${fmtINR(r.base_gross)}</td></tr>
-            <tr><td>${isCtc ? 'Reverse-Calculated Gross' : 'Earned Gross on Attendance'}</td><td class="num"><strong>${fmtINR(r.gross_on_attendance)}</strong></td></tr>
-            ${extraDayPay > 0 ? `<tr><td>Extra Day Salary (${r.extra_days_count} extra day)</td><td class="num">${fmtINR(extraDayPay)}</td></tr>` : ''}
-            ${otherExtras > 0 ? `<tr><td>Increments / Extra Allowances</td><td class="num">${fmtINR(otherExtras)}</td></tr>` : ''}
-            <tr class="ps-total-row"><td>Total Earnings</td><td class="num">${fmtINR(totalEarnings)}</td></tr>
-          </tbody>
-        </table>
-
-        <table class="ps-table">
-          <thead>
-            <tr><th class="ps-ded-h">Employee Deductions</th><th class="ps-ded-h num">Amount (₹)</th></tr>
-          </thead>
-          <tbody>
-            <tr><td>Employee PF (EPF ${Math.round(Number(state.store.policies.pf_employee_rate ?? 0.12) * 100)}%)</td><td class="num">${fmtINR(pfEmp)}</td></tr>
-            <tr><td>Employee ESI (${(Number(state.store.policies.esi_employee_rate ?? 0.0075) * 100).toFixed(2)}%)</td><td class="num">${fmtINR(esiEmp)}</td></tr>
-            <tr><td>West Bengal Professional Tax (P.Tax)</td><td class="num">${fmtINR(ptax)}</td></tr>
-            <tr><td>Advance / Other Deduction</td><td class="num">${fmtINR(adv)}</td></tr>
-            <tr class="ps-total-row"><td>Total Deductions</td><td class="num">${fmtINR(totalDeductions)}</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="ps-net-banner">
-        <div>
-          <div class="ps-net-lbl">Net In-Hand Bank Pay</div>
-          <div class="ps-net-words">${esc(numberToWordsINR(r.in_hand_bank))}</div>
-        </div>
-        <div class="ps-net-amt">${fmtINR(r.in_hand_bank)}</div>
-      </div>
-
-      <div class="ps-ctc-box">
-        <div><div class="ps-ctc-lbl">Employer PF (Org)</div><div class="ps-ctc-val">${fmtINR(pfOrg)}</div></div>
-        <div><div class="ps-ctc-lbl">Employer ESI (Org)</div><div class="ps-ctc-val">${fmtINR(esiOrg)}</div></div>
-        <div><div class="ps-ctc-lbl">Total Org Statutory</div><div class="ps-ctc-val">${fmtINR(totalOrg)}</div></div>
-        <div><div class="ps-ctc-lbl">Total Company Cost (CTC)</div><div class="ps-ctc-val" style="color:#0F5132">${fmtINR(r.total_company_cost)}</div></div>
-      </div>
-
-      ${isCtc ? `<div class="ps-note"><strong>Reverse CTC Calculation Note:</strong> Employee &amp; Employer PF, Employee &amp; Employer ESI, and WB P.Tax are reverse-calculated strictly inside the fixed monthly CTC band of ${fmtINR(r.base_gross)}.${extraDayPay > 0 ? ` Extra worked day pay (+${fmtINR(extraDayPay)}) is added on top.` : ''}</div>` : ''}
-      ${r.notes ? `<div class="ps-note"><strong>Remarks:</strong> ${esc(r.notes)}</div>` : ''}
-
-      <div class="ps-sign-row">
-        <div class="ps-sign-box">Employee Signature</div>
-        <div class="ps-sign-box">Authorized Signatory</div>
-      </div>
-      <div class="ps-note" style="text-align:center;margin-top:12px;color:#6B7280">Computer-generated payslip · Printed on ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</div>
-    </div>
-  `;
-}
-
-function openPayslip(empId) {
-  const ym = state.selectedMonth;
-  const mobj = state.store.payroll_months[ym];
-  const r = mobj.records.find((x) => x.employee_id === empId);
-  const e = getEmpMap().get(empId) || {};
-  if (!r) return;
-
-  const html = buildPayslipHTML(r, e, mobj, ym);
-  openDrawer(`Payslip Preview — ${e.name || empId} (${monthLabel(ym)})`, `
-    ${html}
-    <div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;flex-wrap:wrap">
-      <button class="btn" id="btn-print-payslip-close">Close</button>
-      <button class="btn" id="btn-print-payslip">Print A4</button>
-      <button class="btn btn-primary" id="btn-download-payslip-pdf">Download PDF</button>
-    </div>
-  `, true);
-
-  const printRoot = document.getElementById('print-payslip-root');
-  if (printRoot) printRoot.innerHTML = html;
-
-  const closeBtn = document.getElementById('btn-print-payslip-close');
-  if (closeBtn) closeBtn.onclick = closeDrawer;
-
-  const printBtn = document.getElementById('btn-print-payslip');
-  if (printBtn) {
-    printBtn.onclick = () => {
-      if (printRoot) printRoot.innerHTML = html;
-      window.print();
-    };
-  }
-
-  const pdfBtn = document.getElementById('btn-download-payslip-pdf');
-  if (pdfBtn) pdfBtn.onclick = () => downloadPayslipPDF(empId);
-}
-
-async function downloadPayslipPDF(empId) {
-  const ym = state.selectedMonth;
-  if (!ym || !empId) return;
-  try {
-    // Flush any pending unsaved edits so the downloaded PDF matches the screen 100%
-    if (state.saveTimer) {
-      clearTimeout(state.saveTimer);
-      state.saveTimer = null;
-      const headers = { 'Content-Type': 'application/json' };
-      const csrf = window.HRMS_V2?.state?.csrfToken;
-      if (csrf) headers['X-CSRF-Token'] = csrf;
-      await fetch('/api/save', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ store: state.store })
-      });
-      setAutosavePill('saved', 'All changes saved');
-    }
-    const url = `/api/payslip-pdf/${encodeURIComponent(ym)}/${encodeURIComponent(empId)}`;
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = '';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    showToast('Downloading A4 PDF payslip…');
-  } catch (e) {
-    showToast(`PDF download error: ${e.message}`);
-  }
-}
-
 function createNewMonth(explicitYm) {
   const months = Object.keys(state.store.payroll_months || {}).sort();
   const last = months[months.length - 1];
@@ -4421,27 +4010,89 @@ function createNewMonth(explicitYm) {
 window.createNewMonth = createNewMonth;
 
 // ---------- Main Render & Event Wiring ----------
-function render() {
-  const titles = {
-    dashboard: 'Overview Dashboard',
-    payroll: 'Monthly Payroll Calculator',
-    employees: 'Employees Directory',
-    increments: 'FY Increments & Year-on-Year (YoY) Report',
-    attendance: 'Attendance, Shifts & Leave Balances',
-    biometric: 'Biometric Device & Punch Management Hub',
-    reports: 'Reports Studio & Custom Export Center',
-    ai: 'AI Intelligence Hub — On-Device Sentinel & Insights',
-    compliance: '2026 Indian Compliance & Exports Hub',
-    operations: 'Biometric, Arrears/Loans & Bank UTR Ops',
-    company: 'Company Profile & Branches',
-    settings: 'Customize Every Rule & Policy',
-    qa: 'Security, Immutable Audit Log & Backups'
-  };
-  document.getElementById('page-title').textContent = titles[state.view] || 'Simple HR';
+const VIEW_TITLES = {
+  dashboard: 'Dashboard',
+  payroll: 'Monthly Payroll',
+  employees: 'Employees',
+  increments: 'Salary Raises',
+  attendance: 'Attendance & Leaves',
+  reports: 'Reports',
+  ai: 'Smart Assistant',
+  compliance: 'Tax & Compliance',
+  operations: 'Loans & Bank Matching',
+  company: 'Company & Branches',
+  settings: 'Payroll Rules',
+  qa: 'Backups & Access'
+};
+const VALID_VIEWS = new Set(Object.keys(VIEW_TITLES));
+const navHistory = [];
+
+function closeMobileRail() {
+  document.getElementById('app-rail')?.classList.remove('open');
+  document.getElementById('rail-backdrop')?.classList.remove('open');
+}
+
+function updateNavChrome() {
+  const title = VIEW_TITLES[state.view] || 'Simple HR';
+  const pageTitleEl = document.getElementById('page-title');
+  if (pageTitleEl) pageTitleEl.textContent = title;
+  const crumbCur = document.getElementById('crumb-current');
+  if (crumbCur) crumbCur.textContent = title;
+  const crumbHome = document.getElementById('crumb-home');
+  if (crumbHome) crumbHome.disabled = state.view === 'dashboard';
+
+  const backBtn = document.getElementById('btn-nav-back');
+  if (backBtn) {
+    const prev = navHistory.length ? navHistory[navHistory.length - 1] : null;
+    backBtn.disabled = !prev;
+    backBtn.title = prev ? `Back to ${VIEW_TITLES[prev] || prev}` : 'No previous page';
+  }
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === state.view));
+}
+
+async function navigateToView(view, { push = true, resetSearch = true } = {}) {
+  const target = VALID_VIEWS.has(view) ? view : 'dashboard';
+  closeMobileRail();
+  window.UI_LOADER?.start();
+  try {
+    if (push && state.view && state.view !== target) {
+      navHistory.push(state.view);
+      if (navHistory.length > 30) navHistory.shift();
+      try { window.history.pushState({ view: target }, '', `#${target}`); } catch (err) { console.warn('History push skipped:', err.message); }
+    } else if (!window.location.hash || window.location.hash.slice(1) !== target) {
+      try { window.history.replaceState({ view: target }, '', `#${target}`); } catch (err) { console.warn('History replace skipped:', err.message); }
+    }
+    state.view = target;
+    if (resetSearch) state.search = '';
+    if (target === 'ai' && window.AI_SENTINEL) {
+      await window.AI_SENTINEL.loadHubData();
+    } else if (window.HRMS_V2 && (target === 'compliance' || target === 'qa' || target === 'operations' || target === 'reports')) {
+      await window.HRMS_V2.loadViewData(target);
+    }
+    render();
+  } finally {
+    window.UI_LOADER?.done();
+  }
+}
+window.navigateToView = navigateToView;
+
+function goBackView() {
+  if (navHistory.length > 0) {
+    const prev = navHistory.pop();
+    navigateToView(prev, { push: false });
+  } else if (state.view !== 'dashboard') {
+    navigateToView('dashboard', { push: false });
+  }
+}
+window.goBackView = goBackView;
+
+function render() {
+  if (!VALID_VIEWS.has(state.view)) state.view = 'dashboard';
+  updateNavChrome();
 
   const root = document.getElementById('app-root');
   const sameView = render._lastView === state.view;
+  const savedPageScrollY = sameView ? window.scrollY : 0;
   const savedScrolls = sameView
     ? Array.from(root.querySelectorAll('.table-wrap')).map((w) => ({ l: w.scrollLeft, t: w.scrollTop }))
     : [];
@@ -4452,7 +4103,6 @@ function render() {
   else if (state.view === 'employees') root.innerHTML = renderEmployees();
   else if (state.view === 'increments') root.innerHTML = renderIncrements();
   else if (state.view === 'attendance') root.innerHTML = renderAttendance();
-  else if (state.view === 'biometric' && window.BIOMETRIC_HUB) root.innerHTML = window.BIOMETRIC_HUB.renderView();
   else if (state.view === 'reports' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderReportsView();
   else if (state.view === 'ai' && window.AI_SENTINEL) root.innerHTML = window.AI_SENTINEL.renderHubView();
   else if (state.view === 'compliance' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderComplianceView();
@@ -4460,34 +4110,42 @@ function render() {
   else if (state.view === 'company' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderCompanyView();
   else if (state.view === 'settings') root.innerHTML = renderSettings();
   else if (state.view === 'qa' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderGovernanceView();
-  else if (state.view === 'qa') root.innerHTML = renderQA();
+
+  if (!sameView) {
+    root.classList.remove('m3-view-enter');
+    void root.offsetWidth;
+    root.classList.add('m3-view-enter');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
 
   animateKPIs();
   bindEvents();
   if (state.view === 'ai' && window.AI_SENTINEL) window.AI_SENTINEL.wireHubView();
-  if (state.view === 'biometric' && window.BIOMETRIC_HUB) window.BIOMETRIC_HUB.bindEvents();
   enhanceWideTables(root);
-  if (sameView && savedScrolls.length) {
-    const newWraps = root.querySelectorAll('.table-wrap');
-    savedScrolls.forEach((pos, idx) => {
-      const w = newWraps[idx];
-      if (w) {
-        w.scrollLeft = pos.l;
-        w.scrollTop = pos.t;
-        if (w._twSync) w._twSync();
-      }
-    });
+  if (sameView) {
+    if (savedScrolls.length) {
+      const newWraps = root.querySelectorAll('.table-wrap');
+      savedScrolls.forEach((pos, idx) => {
+        const w = newWraps[idx];
+        if (w) {
+          w.scrollLeft = pos.l;
+          w.scrollTop = pos.t;
+          if (w._twSync) w._twSync();
+        }
+      });
+    }
+    if (savedPageScrollY > 0) window.scrollTo(0, savedPageScrollY);
   }
 }
 
 function bindEvents() {
   const bind = (id, ev, fn) => { const el = document.getElementById(id); if (el) el[ev] = fn; };
   bind('dash-month', 'onchange', (e) => { setGlobalActiveMonth(e.target.value); });
-  bind('btn-go-payroll', 'onclick', () => { state.view = 'payroll'; render(); });
+  bind('btn-go-payroll', 'onclick', () => navigateToView('payroll'));
   bind('btn-new-month', 'onclick', () => createNewMonth());
   bind('btn-new-month-2', 'onclick', () => createNewMonth());
   bind('btn-empty-add-emp', 'onclick', () => openEmployeeDrawer(null));
-  bind('btn-empty-go-company', 'onclick', () => { state.view = 'company'; render(); });
+  bind('btn-empty-go-company', 'onclick', () => navigateToView('company'));
   document.querySelectorAll('[data-init-ym]').forEach((btn) => {
     btn.onclick = () => createNewMonth(btn.dataset.initYm);
   });
@@ -4900,7 +4558,7 @@ function bindEvents() {
     scheduleAutosave(`Reset CL balance to ${quota} days for all active staff`);
   });
 
-  // Editable Biometric Duty Codes
+  // Editable Attendance Status Codes
   document.querySelectorAll('[data-dc-idx]').forEach((el) => {
     el.onchange = (ev) => {
       const i = Number(ev.target.dataset.dcIdx);
@@ -5152,23 +4810,33 @@ window.resetCompanyTransientState = () => {
 };
 
 document.querySelectorAll('.nav-btn').forEach((b) => {
-  b.addEventListener('click', async () => {
-    window.UI_LOADER?.start();
-    try {
-      state.view = b.dataset.view;
-      state.search = '';
-      if (state.view === 'ai' && window.AI_SENTINEL) {
-        await window.AI_SENTINEL.loadHubData();
-      } else if (state.view === 'biometric' && window.BIOMETRIC_HUB) {
-        await window.BIOMETRIC_HUB.loadData(true);
-      } else if (window.HRMS_V2 && (state.view === 'compliance' || state.view === 'qa' || state.view === 'operations' || state.view === 'reports')) {
-        await window.HRMS_V2.loadViewData(state.view);
-      }
-      render();
-    } finally {
-      window.UI_LOADER?.done();
-    }
-  });
+  b.addEventListener('click', () => navigateToView(b.dataset.view));
+});
+document.getElementById('btn-nav-back')?.addEventListener('click', () => goBackView());
+document.getElementById('crumb-home')?.addEventListener('click', () => navigateToView('dashboard'));
+document.getElementById('btn-mobile-menu')?.addEventListener('click', () => {
+  document.getElementById('app-rail')?.classList.add('open');
+  document.getElementById('rail-backdrop')?.classList.add('open');
+});
+document.getElementById('btn-close-mobile-menu')?.addEventListener('click', closeMobileRail);
+document.getElementById('rail-backdrop')?.addEventListener('click', closeMobileRail);
+
+window.addEventListener('popstate', (ev) => {
+  const hashView = (window.location.hash || '').replace(/^#/, '');
+  const target = (ev.state && ev.state.view) || hashView || 'dashboard';
+  if (VALID_VIEWS.has(target) && target !== state.view) {
+    navigateToView(target, { push: false });
+  }
+});
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Escape') return;
+  const rail = document.getElementById('app-rail');
+  if (rail && rail.classList.contains('open')) { closeMobileRail(); return; }
+  const aiPanel = document.getElementById('ai-sentinel-panel');
+  if (aiPanel && aiPanel.classList.contains('open')) { aiPanel.classList.remove('open'); return; }
+  const drawer = document.getElementById('drawer-backdrop');
+  if (drawer && drawer.classList.contains('open') && typeof closeDrawer === 'function') { closeDrawer(); }
 });
 
 async function loadAuthenticatedStore() {
@@ -5191,8 +4859,14 @@ async function loadAuthenticatedStore() {
   if (window.HRMS_V2 && aJson.ok) window.HRMS_V2.state.alerts = aJson.alerts || [];
 
   const iso = document.getElementById('isolation-pill');
-  iso.className = state.health.external_only ? 'badge badge-pass' : 'badge badge-risk';
-  iso.textContent = state.health.external_only ? 'External SSD Only' : 'Check Isolation';
+  if (iso) {
+    iso.className = state.health.external_only ? 'badge badge-pass' : 'badge badge-risk';
+    iso.textContent = state.health.external_only ? 'Portable Folder' : 'Check Storage';
+  }
+  const initialHash = (window.location.hash || '').replace(/^#/, '');
+  if (VALID_VIEWS.has(initialHash) && initialHash !== state.view) {
+    state.view = initialHash;
+  }
 
   const g = state.health.latest_gate;
   if (g) {

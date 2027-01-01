@@ -4,7 +4,7 @@
 // Simple HR — Lightweight On-Device AI Sentinel & Self-Learning Insight Engine
 // 100% On-Device · Zero External Dependencies · Zero Cloud Calls
 // Reads full live project store + database (employees, payroll, attendance,
-// statutory, biometric, backups, audit logs) and improves day-by-day using
+// statutory, backups, and audit logs) and improves day-by-day using
 // Welford online statistical baselines + user feedback precision weights.
 // ============================================================================
 
@@ -22,7 +22,7 @@ const {
 } = require('./db');
 const { decryptPII, maskPII } = require('./security');
 const math = require('./payroll_math');
-const { runBiometricAiAudit } = require('./biometric_engine');
+
 
 const BRAIN_PATH = path.join(DATA_DIR, 'ai_sentinel_brain.json');
 
@@ -467,7 +467,7 @@ function runSentinelScan(rawStore, { activeMonth = '', recordLearning = true, br
   }
 
   // --------------------------------------------------------------------------
-  // DETECTOR 3: Left Employees Without FnF Settlement & Quarantined Biometrics
+  // DETECTOR 3: Exited Employees Without Final Settlement
   // --------------------------------------------------------------------------
   const fnfSet = new Set((store.fnf_settlements || []).map((f) => f.employee_id));
   const pendingFnf = employees.filter((e) => e.status === 'left' && !fnfSet.has(e.id));
@@ -475,51 +475,14 @@ function runSentinelScan(rawStore, { activeMonth = '', recordLearning = true, br
     pushFinding({
       code: 'PENDING_FNF',
       severity: 'warning',
-      title: `${pendingFnf.length} Left Employee(s) Pending FnF Settlement`,
+      title: `${pendingFnf.length} Exited Employee(s) Pending Final Settlement`,
       message: `${pendingFnf.length} exited staff member(s) have no recorded Full & Final settlement.`,
-      suggestion: `Open Biometric & Ops Hub -> FnF Settlements to finalize dues and exit compliance.`,
-      target_view: 'operations',
+      suggestion: `Open Tax & Compliance -> Final Settlement to record exit dues.`,
+      target_view: 'compliance',
       scopeKey: cmpId,
       detailKey: `fnf:${pendingFnf.length}`,
       baseConfidence: 89
     });
-  }
-
-  const pendingBio = Array.isArray(store.biometric_pending_devices) ? store.biometric_pending_devices : [];
-  if (pendingBio.length > 0) {
-    pushFinding({
-      code: 'BIO_QUARANTINE',
-      severity: 'warning',
-      title: `${pendingBio.length} Biometric Device(s) Waiting Approval`,
-      message: `${pendingBio.length} newly discovered biometric device(s) are currently quarantined.`,
-      suggestion: `Open Biometric Devices Hub to approve trusted devices or ignore unknown LAN hardware.`,
-      target_view: 'biometric',
-      scopeKey: cmpId,
-      detailKey: `bio:${pendingBio.length}`,
-      baseConfidence: 90
-    });
-  }
-
-  // Sync Dedicated Biometric AI Audit into Sentinel Findings
-  try {
-    const bioAudit = runBiometricAiAudit(store, { month: ym });
-    for (const issue of (bioAudit.issues || [])) {
-      const sev = issue.severity === 'error' ? 'error' : (issue.severity === 'info' ? 'insight' : 'warning');
-      pushFinding({
-        code: `BIO_${String(issue.id || 'ANOMALY').replace(/^bio-/, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`,
-        severity: sev,
-        title: issue.title,
-        message: issue.detail || issue.title,
-        suggestion: issue.recommendation || 'Open Biometric Devices Hub to review and sync.',
-        target_view: 'biometric',
-        scopeKey: `${cmpId}:${ym}`,
-        detailKey: issue.id || issue.title,
-        baseConfidence: sev === 'error' ? 95 : 90,
-        metrics: bioAudit.metrics || {}
-      });
-    }
-  } catch (bioErr) {
-    console.warn('[AI Sentinel] Biometric audit sync warning:', bioErr.message);
   }
 
   // --------------------------------------------------------------------------
@@ -816,21 +779,14 @@ function answerDatabaseQuestion(rawStore, question = '', { activeMonth = '', bra
       `AI Brain Status: ${scan.brain_summary.intelligence_level} (${scan.brain_summary.patterns_learned} patterns learned, ${scan.brain_summary.accuracy_pct}% precision)`
     ];
     target_view = 'qa';
-  } else if (/\b(biometric|punch|device|secureye|zkteco|essl|ebkn|terminal)\b/.test(ql)) {
-    const bioAudit = runBiometricAiAudit(store, { month: ym });
-    title = `Biometric Device & Punch Intelligence (${ym})`;
-    summary = `Biometric Health ${bioAudit.score}/100 (${bioAudit.status}) · ${bioAudit.metrics.devices_total} device(s) (${bioAudit.metrics.devices_online} online) · ${bioAudit.metrics.punches_in_month} punch(es) in ${ym} · ${bioAudit.metrics.daily_remarks} daily remark(s) · ${bioAudit.metrics.employees_needing_sync} staff pending Attendance sync.`;
-    bullets = (bioAudit.issues || []).map((i) => `[${String(i.severity || 'info').toUpperCase()}] ${i.title} — ${i.recommendation}`);
-    if (!bullets.length) bullets = ['All biometric terminals, PIN mappings, punches, and Attendance sync are 100% healthy.'];
-    target_view = 'biometric';
   } else if (/\b(left|exit|fnf|resign|settlement|attendance|leave)\b/.test(ql)) {
-    title = 'Workforce, Attendance & Exit Operations';
+    title = 'Workforce, Attendance & Exit Summary';
     const fnfSet = new Set((store.fnf_settlements || []).map((f) => f.employee_id));
     const pendingFnf = leftEmps.filter((e) => !fnfSet.has(e.id));
-    summary = `${activeEmps.length} active staff, ${leftEmps.length} exited staff (${pendingFnf.length} pending FnF), ${(store.biometric_devices || []).length} approved biometric device(s), and ${(store.biometric_pending_devices || []).length} quarantined device(s).`;
-    bullets = pendingFnf.slice(0, 5).map((e) => `Pending FnF: ${e.name} (${e.code || e.id}) — Branch: ${e.branch || 'HQ'}`);
-    if (!bullets.length) bullets = ['All exited employees have recorded FnF settlements.'];
-    target_view = 'operations';
+    summary = `${activeEmps.length} active staff and ${leftEmps.length} exited staff (${pendingFnf.length} pending Final Settlement).`;
+    bullets = pendingFnf.slice(0, 5).map((e) => `Pending Final Settlement: ${e.name} (${e.code || e.id}) — Branch: ${e.branch || 'HQ'}`);
+    if (!bullets.length) bullets = ['All exited employees have recorded Final Settlements.'];
+    target_view = 'compliance';
   } else {
     title = `Live Executive Overview (${ym})`;
     summary = `Health Score ${scan.health_score}/100 · ${activeEmps.length} active staff · ${scan.counts.error} error(s), ${scan.counts.warning} warning(s) · AI Level: ${scan.brain_summary.intelligence_level}.`;

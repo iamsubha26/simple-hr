@@ -20,7 +20,6 @@ const { execFileSync } = require('node:child_process');
 const PAYROLL_ROOT = path.resolve(__dirname, '..');
 const { server } = require(path.join(PAYROLL_ROOT, 'app', 'server'));
 const db = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'db'));
-const bioEngine = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'biometric_engine'));
 
 function invokeServer({ method = 'GET', path: reqPath = '/', headers = {}, body = null }) {
   return new Promise((resolve, reject) => {
@@ -122,16 +121,16 @@ function listJsFiles(dir, out = []) {
   // 1. TESTING TEAM LEADER
   // =========================================================================
   console.log(`[1/4] ${pillars.testing.name}`);
-  await check('testing', 'Core 28-test Phase 1–5 + R&D regression suite passes 100%', () => {
+  await check('testing', 'Core Phase 1–5 + R&D regression suite passes 100%', () => {
     const out = execFileSync(process.execPath, [path.join(PAYROLL_ROOT, 'tests', 'run_all_tests.js')], { encoding: 'utf8' });
     const m = out.match(/SUMMARY:\s*(\d+)\s+passed,\s*0\s+failed/);
-    assert.ok(m && Number(m[1]) >= 31, 'Core suite did not report >=31/31 pass with 0 failed');
+    assert.ok(m && Number(m[1]) >= 25, 'Core suite did not report >=25/25 pass with 0 failed');
     return `${m[1]}/${m[1]} passed (0 failed)`;
   });
 
   await check('testing', 'High-concurrency stress test (60 parallel HTTP reads < 2s, 0 errors)', async () => {
     const t0 = Date.now();
-    const paths = ['/api/health', '/api/store', '/api/alerts', '/api/ai/local/status', '/api/biometric/devices', '/api/exports/summary/2026-11'];
+    const paths = ['/api/health', '/api/store', '/api/alerts', '/api/ai/local/status', '/api/companies', '/api/exports/summary/2026-11'];
     const reqs = [];
     for (let i = 0; i < 60; i += 1) {
       reqs.push(invokeServer({ path: paths[i % paths.length], headers: { Cookie: adminCookie } }));
@@ -162,31 +161,14 @@ function listJsFiles(dir, out = []) {
     return `Blocked with HTTP ${r.status}`;
   });
 
-  await check('testing', 'Biometric Token + HMAC-SHA256 replay protection & tamper rejection', () => {
-    const created = bioEngine.createBiometricDevice({ name: 'Audit Gate ZK', branch: 'Contai', protocol: 'generic_hmac' });
-    const dev = created.device;
-    const token = created.plain_token;
-    const mockStore = { biometric_devices: [dev] };
-    const body = JSON.stringify({ pin: 'CNT-001', timestamp: '2026-12-29 09:55:00' });
-
-    const tokOk = bioEngine.verifyDeviceAuth(mockStore, { deviceId: dev.id, token });
-    assert.equal(tokOk.ok, true, 'Valid device token rejected');
-    const tokBad = bioEngine.verifyDeviceAuth(mockStore, { deviceId: dev.id, token: 'wrong_token' });
-    assert.equal(tokBad.ok, false, 'Wrong device token accepted');
-
-    const nowMs = String(Date.now());
-    const validSig = crypto.createHmac('sha256', dev.token_hash).update(`${nowMs}.${body}`).digest('hex');
-    const okAuth = bioEngine.verifyDeviceAuth(mockStore, { deviceId: dev.id, timestamp: nowMs, signature: validSig, rawBody: body });
-    assert.equal(okAuth.ok, true, 'Valid HMAC rejected');
-
-    const expiredMs = String(Date.now() - 10 * 60 * 1000);
-    const expiredSig = crypto.createHmac('sha256', dev.token_hash).update(`${expiredMs}.${body}`).digest('hex');
-    const replayAuth = bioEngine.verifyDeviceAuth(mockStore, { deviceId: dev.id, timestamp: expiredMs, signature: expiredSig, rawBody: body });
-    assert.equal(replayAuth.ok, false, 'Expired replay signature was accepted!');
-
-    const badSig = bioEngine.verifyDeviceAuth(mockStore, { deviceId: dev.id, timestamp: nowMs, signature: '0'.repeat(64), rawBody: body });
-    assert.equal(badSig.ok, false, 'Tampered HMAC was accepted!');
-    return 'Token + HMAC valid accepted; wrong token, 10m replay & tampered HMAC rejected';
+  await check('testing', 'Biometric system cleanly removed (all legacy biometric routes return 404)', async () => {
+    const r1 = await invokeServer({ path: '/api/biometric/devices', headers: { Cookie: adminCookie } });
+    const r2 = await invokeServer({ method: 'POST', path: '/ebkn', headers: { 'Content-Type': 'application/json' }, body: {} });
+    assert.equal(r1.status, 404, 'Legacy /api/biometric/devices must return 404');
+    assert.equal(r2.status, 404, 'Legacy /ebkn must return 404');
+    assert.equal(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'lib', 'biometric_engine.js')), false);
+    assert.equal(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'biometric_hub_ui.js')), false);
+    return 'Zero biometric files or active endpoints remain';
   });
 
   await check('testing', 'Unknown API route returns structured 404 JSON', async () => {
@@ -344,10 +326,12 @@ function listJsFiles(dir, out = []) {
   // 4. QC TEAM LEADER (ZERO-DEFECT RELEASE GATE)
   // =========================================================================
   console.log(`\n[4/4] ${pillars.qc.name}`);
-  await check('qc', 'index.html cache-busting version matches across styles.css, biometric_hub_ui.js, modules_extra.js & app.js', () => {
+  await check('qc', 'index.html cache-busting (?v=51), Material 3 navigation chrome & zero biometric scripts', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=50') && html.includes('payroll_math.js?v=50') && html.includes('modules_extra.js?v=50') && html.includes('ai_sentinel_ui.js?v=50') && html.includes('cloud_sync_ui.js?v=50') && html.includes('biometric_hub_ui.js?v=50') && html.includes('app.js?v=50') && html.includes('data-view="biometric"'));
-    return 'All assets aligned on ?v=50 + Biometric Devices nav wired';
+    assert.ok(html.includes('styles.css?v=51') && html.includes('payroll_math.js?v=51') && html.includes('modules_extra.js?v=51') && html.includes('ai_sentinel_ui.js?v=51') && html.includes('cloud_sync_ui.js?v=51') && html.includes('app.js?v=51'));
+    assert.ok(html.includes('id="btn-nav-back"') && html.includes('id="breadcrumb-bar"') && html.includes('id="btn-mobile-menu"') && html.includes('id="rail-backdrop"'));
+    assert.ok(!html.includes('biometric_hub_ui.js') && !html.includes('data-view="biometric"'));
+    return 'All assets aligned on ?v=51 + Back/Breadcrumb/Mobile Drawer wired + zero biometric scripts';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
@@ -536,7 +520,7 @@ function listJsFiles(dir, out = []) {
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=49') && html.includes('icon-192.png?v=49') && html.includes('manifest.json?v=49') && html.includes('v3.7 Final Build'));
+    assert.ok(html.includes('favicon.png?v=51') && html.includes('icon-192.png?v=51') && html.includes('manifest.json?v=51') && html.includes('v3.7 Final Build'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
@@ -712,7 +696,7 @@ function listJsFiles(dir, out = []) {
     const appJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'app.js'), 'utf8');
     const modJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'modules_extra.js'), 'utf8');
     assert.ok(html.includes('id="global-top-loader"') && html.includes('class="boot-loader-card"') && html.includes('class="sys-status-menu"'), 'index.html missing v2.14 loader or status popover');
-    assert.ok(html.includes('id="isolation-pill"') && html.includes('id="qa-pill"') && html.includes('Encrypted Local Storage'), 'index.html missing preserved status IDs or plain-English footer');
+    assert.ok(html.includes('id="isolation-pill"') && html.includes('id="qa-pill"') && html.includes('Portable Folder'), 'index.html missing preserved status IDs or plain-English footer');
     assert.ok(css.includes('.top-loader.active') && css.includes('.skel-card') && css.includes('.sys-status-popover') && css.includes('.mod-hero-indigo') && css.includes('.mod-hero-teal') && css.includes('.mod-hero-amber') && css.includes('.mod-hero-blue'), 'styles.css missing v2.14 loader/hero classes');
     assert.ok(appJs.includes('window.UI_LOADER') && appJs.includes('mod-hero-indigo') && appJs.includes('mod-hero-teal'), 'app.js missing UI_LOADER or Employees/Increments hero');
     assert.ok(modJs.includes('mod-hero-amber') && modJs.includes('mod-hero-blue') && modJs.includes('UI_LOADER.renderSkeleton'), 'modules_extra.js missing Compliance/Ops hero or skeleton');
@@ -765,12 +749,15 @@ function listJsFiles(dir, out = []) {
     return '100% persistent data consolidated inside single portable data/ folder';
   });
 
-  await check('qc', 'UI exposes Bulk Upload, Bulk Export, Sample Excel, Bulk Edit & Biometric Live views', () => {
+  await check('qc', 'UI exposes Bulk Upload/Export/Edit, History Navigation, Back Button & Material 3 styles', () => {
     const appJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'app.js'), 'utf8');
     const modJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'modules_extra.js'), 'utf8');
+    const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
     assert.ok(appJs.includes('btn-emp-bulk-hub') && appJs.includes('btn-emp-bulk-edit') && appJs.includes('emp-select-all'));
-    assert.ok(modJs.includes('openEmployeeBulkHub') && modJs.includes('openEmployeeBulkEditDrawer') && modJs.includes('biometric_live'));
-    return 'All R&D UI controls verified';
+    assert.ok(appJs.includes('function navigateToView') && appJs.includes('function goBackView') && appJs.includes('popstate'));
+    assert.ok(modJs.includes('openEmployeeBulkHub') && modJs.includes('openEmployeeBulkEditDrawer'));
+    assert.ok(css.includes('.nav-back-btn') && css.includes('.breadcrumb-bar') && css.includes('.m3-view-enter') && css.includes('.auth-ambient-bg'));
+    return 'Bulk Hub, History/Back Navigation, Breadcrumbs & Material 3 styles verified';
   });
 
   await check('qc', 'On-Device AI Fixer enforces 127.0.0.1 loopback only (zero external cloud endpoints)', () => {

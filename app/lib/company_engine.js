@@ -20,10 +20,6 @@ const WORKSPACE_KEYS = [
   'arrears_loans',
   'fnf_settlements',
   'tax_declarations',
-  'biometric_devices',
-  'biometric_pending_devices',
-  'biometric_imports',
-  'biometric_live_punches',
   'policies'
 ];
 
@@ -178,10 +174,6 @@ function createEmptyWorkspace(company, templatePolicies = {}) {
     arrears_loans: [],
     fnf_settlements: [],
     tax_declarations: {},
-    biometric_devices: [],
-    biometric_pending_devices: [],
-    biometric_imports: [],
-    biometric_live_punches: [],
     policies: basePol
   };
 }
@@ -559,12 +551,6 @@ function cascadeBranchRename(targetWorkspace, oldName, newName) {
   if (!targetWorkspace || oldName === newName) return;
   if (Array.isArray(targetWorkspace.employees)) {
     targetWorkspace.employees.forEach((e) => { if (e.branch === oldName) e.branch = newName; });
-  }
-  if (Array.isArray(targetWorkspace.biometric_devices)) {
-    targetWorkspace.biometric_devices.forEach((d) => { if (d.branch === oldName) d.branch = newName; });
-  }
-  if (Array.isArray(targetWorkspace.biometric_live_punches)) {
-    targetWorkspace.biometric_live_punches.forEach((p) => { if (p.branch === oldName) p.branch = newName; });
   }
   if (targetWorkspace.payroll_months && typeof targetWorkspace.payroll_months === 'object') {
     for (const mobj of Object.values(targetWorkspace.payroll_months)) {
