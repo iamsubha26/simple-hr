@@ -1,6 +1,6 @@
 # HRMS & Payroll v2.0 — Full Enterprise Audit, QA, QC & Testing Report
 
-- **Generated:** 2027-01-01T16:28:39.089Z
+- **Generated:** 2027-01-01T16:39:11.523Z
 - **Platform Tested:** darwin (arm64) · Node v22.24.0
 - **Portable Root:** `/Volumes/Subha_NVME/payroll`
 - **Final QC Release Score:** **100 / 100** — **PASS (PRODUCTION READY)**
@@ -19,14 +19,14 @@
 
 ### Testing Team Leader (Functional, Concurrency, Stress & Crypto)
 - **[PASS]** Core Phase 1–5 + R&D regression suite passes 100% — 26/26 passed (0 failed)
-- **[PASS]** High-concurrency stress test (60 parallel HTTP reads < 2s, 0 errors) — 60 parallel requests in 614ms
+- **[PASS]** High-concurrency stress test (60 parallel HTTP reads < 2s, 0 errors) — 60 parallel requests in 824ms
 - **[PASS]** Malformed JSON body rejected cleanly with 400 (no server crash) — 400 Bad Request
 - **[PASS]** Path traversal attack (../../etc/passwd) blocked cleanly — Blocked with HTTP 403
 - **[PASS]** Biometric system cleanly removed (all legacy biometric routes return 404) — Zero biometric files or active endpoints remain
 - **[PASS]** Unknown API route returns structured 404 JSON — 404 JSON
 - **[PASS]** Fix #1: Unified Payroll Math (Single Source of Truth + /payroll_math.js) — Node/Browser parity verified (9 PTax oracle edges + Reverse CTC 20000 <= 20000)
 - **[PASS]** Fix #10: Dedicated Core Engine Unit Test Suite (tests/unit_core_engines.js) — 7/7 isolated core engine unit tests passed
-- **[PASS]** Superpower AI Audit: On-Device AI Intelligence Hub, Self-Learning Brain, Q&A, Zero PII Leak & ESS RBAC — 100% Superpower AI Audit PASS (4 errors in 4ms, Q&A 15ms, ESS 403, CSRF 403, 0 PII leaks, 0 cloud URLs)
+- **[PASS]** Superpower AI Audit: On-Device AI Intelligence Hub, Self-Learning Brain, Q&A, Zero PII Leak & ESS RBAC — 100% Superpower AI Audit PASS (4 errors in 23ms, Q&A 19ms, ESS 403, CSRF 403, 0 PII leaks, 0 cloud URLs)
 
 ### Audit Team Leader (Security, RBAC, PII Vault & SSD Isolation)
 - **[PASS]** ESS role strictly isolated to own employee record only — ESS sees only 1 self record, audit blocked (403)
@@ -38,7 +38,7 @@
 - **[PASS]** Fix #7: HTTP Slowloris Timeouts & Sanitized 500 Error Responses — Timeouts (15000/55000/5000ms) + sanitized 500 verified
 - **[PASS]** Fix #8: Bounded Session Store, Expiry Pruner & Password-Change Revocation — Session cap (250), pruner & password revocation verified
 - **[PASS]** Unified Cloud Sync (Google Drive OAuth + Sync Folder) RBAC, CSRF, Encryption & UI Gate — Cloud Sync PASS (AES-256-GCM + scrypt verified, ESS 403, CSRF 403, Super Admin 200, 0 local sync folders detected)
-- **[PASS]** Gemini API Smart Assistant & Constant Dept Rules RBAC, CSRF, Encrypted Key & UI Gate — Gemini Chat Studio, Persistent History, Multi-Key Vault & Logs PASS (ESS 403, CSRF 403, Admin 200, 0 raw key leaks, UI & CSS verified)
+- **[PASS]** Gemini API Smart Assistant & Constant Branch Rules RBAC, CSRF, Encrypted Key & UI Gate — Gemini Chat Studio, Persistent History, Constant Branch Rules, Multi-Key Vault & Logs PASS (ESS 403, CSRF 403, Admin 200, 0 raw key leaks, UI & CSS verified)
 
 ### QA Team Leader (Cross-OS Portability & Zero-Config Auto-Setup)
 - **[PASS]** Zero external npm dependencies across all app/ and scripts/ JS files — 24 JS files audited, 0 external deps
@@ -52,7 +52,7 @@
 - **[PASS]** Fix #9: Static Cache-Control Headers & Clean app/ Hygiene — HTML no-store, static max-age & clean app/ directory verified
 
 ### QC Team Leader (Zero-Defect Release Readiness & Data Integrity)
-- **[PASS]** index.html cache-busting (?v=56), Material 3 navigation chrome & zero biometric scripts — All assets aligned on ?v=56 + Back/Breadcrumb/Mobile Drawer wired + zero biometric scripts
+- **[PASS]** index.html cache-busting (?v=57), Material 3 navigation chrome & zero biometric scripts — All assets aligned on ?v=57 + Back/Breadcrumb/Mobile Drawer wired + zero biometric scripts
 - **[PASS]** Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified — 1-file .zip export, SHA-256 tamper rejection, full Device-A->B restore & UI controls verified
 - **[PASS]** Company Creation, Branch Manager, Logo Upload & First-Time Onboarding Gate verified end-to-end — First-time company gate, SVG XSS guard, logo upload & branch CRUD passed
 - **[PASS]** Multi-Company Global Switcher, Per-Company Workspace Isolation & Inactive-Company Branch CRUD verified — Per-company workspace isolation, instant switching, inactive-company branch CRUD & global sidebar switcher verified

@@ -467,7 +467,12 @@ function loadBehaviorRulesDoc(rulesPath = DEFAULT_RULES_PATH) {
   try {
     const parsed = JSON.parse(fs.readFileSync(rulesPath, 'utf8'));
     if (!parsed || !Array.isArray(parsed.rules)) return empty;
-    return { ...empty, ...parsed };
+    const normalizedRules = parsed.rules.map((r) => {
+      const isBranch = r.scope === 'branch' || r.scope === 'department';
+      const branch = isBranch ? String(r.branch || r.department || '').trim() : '';
+      return { ...r, scope: isBranch ? 'branch' : 'global', branch };
+    });
+    return { ...empty, ...parsed, rules: normalizedRules };
   } catch (err) {
     console.warn('[Gemini] Rules read warning:', err.message);
     return empty;
@@ -508,18 +513,18 @@ function createBehaviorRule(payload = {}, rulesPath = DEFAULT_RULES_PATH) {
   const title = String(payload.title || '').trim();
   const instruction = String(payload.instruction || '').trim();
   if (!instruction) throw new Error('Rule instruction text is required');
-  const scope = payload.scope === 'department' ? 'department' : 'global';
-  const department = scope === 'department' ? String(payload.department || '').trim() : '';
-  if (scope === 'department' && !department) {
-    throw new Error('Please choose a department for a department-wise rule');
+  const scope = (payload.scope === 'branch' || payload.scope === 'department') ? 'branch' : 'global';
+  const branch = scope === 'branch' ? String(payload.branch || payload.department || '').trim() : '';
+  if (scope === 'branch' && !branch) {
+    throw new Error('Please choose a branch for a branch-wise rule');
   }
   const category = RULE_CATEGORIES.some((c) => c.id === payload.category) ? payload.category : 'attendance';
   const now = new Date().toISOString();
   const rule = {
     id: `rule_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
-    title: title || (scope === 'department' ? `${department} Rule` : 'Global AI Rule'),
+    title: title || (scope === 'branch' ? `${branch} Branch Rule` : 'Global AI Rule'),
     scope,
-    department,
+    branch,
     category,
     instruction,
     is_active: payload.is_active !== false,
@@ -539,12 +544,14 @@ function updateBehaviorRule(ruleId, patch = {}, rulesPath = DEFAULT_RULES_PATH) 
   const idx = doc.rules.findIndex((r) => r.id === ruleId);
   if (idx < 0) throw new Error('Rule not found');
   const cur = doc.rules[idx];
-  const nextScope = patch.scope !== undefined ? (patch.scope === 'department' ? 'department' : 'global') : cur.scope;
-  const nextDept = nextScope === 'department'
-    ? String(patch.department !== undefined ? patch.department : cur.department).trim()
+  const nextScope = patch.scope !== undefined
+    ? ((patch.scope === 'branch' || patch.scope === 'department') ? 'branch' : 'global')
+    : (cur.scope === 'department' ? 'branch' : cur.scope);
+  const nextBranch = nextScope === 'branch'
+    ? String(patch.branch !== undefined ? patch.branch : (patch.department !== undefined ? patch.department : (cur.branch || cur.department || ''))).trim()
     : '';
-  if (nextScope === 'department' && !nextDept) {
-    throw new Error('Department name is required for a department-wise rule');
+  if (nextScope === 'branch' && !nextBranch) {
+    throw new Error('Branch name is required for a branch-wise rule');
   }
   const nextInstruction = patch.instruction !== undefined ? String(patch.instruction).trim() : cur.instruction;
   if (!nextInstruction) throw new Error('Rule instruction text cannot be empty');
@@ -553,7 +560,7 @@ function updateBehaviorRule(ruleId, patch = {}, rulesPath = DEFAULT_RULES_PATH) 
     ...cur,
     title: patch.title !== undefined ? (String(patch.title).trim() || cur.title) : cur.title,
     scope: nextScope,
-    department: nextDept,
+    branch: nextBranch,
     category: patch.category !== undefined && RULE_CATEGORIES.some((c) => c.id === patch.category) ? patch.category : cur.category,
     instruction: nextInstruction,
     is_active: patch.is_active !== undefined ? Boolean(patch.is_active) : cur.is_active,
@@ -975,41 +982,41 @@ function buildSafeCompanyContext(store, activeMonth = '', reportId = '') {
 }
 
 function buildGeminiPrompts({ message, context, activeRules, parsedFile }) {
-  const globalRules = activeRules.filter((r) => r.scope !== 'department');
-  const deptRules = activeRules.filter((r) => r.scope === 'department');
+  const globalRules = activeRules.filter((r) => r.scope !== 'branch');
+  const branchRules = activeRules.filter((r) => r.scope === 'branch');
 
   const rulesBlock = [
     '=== CONSTANT AI BEHAVIOR RULES (MANDATORY — FOLLOW ON EVERY REQUEST) ===',
     globalRules.length
       ? 'Global Rules:\n' + globalRules.map((r, i) => `${i + 1}. [${r.category}] ${r.title}: ${r.instruction}`).join('\n')
       : 'Global Rules: None configured.',
-    deptRules.length
-      ? 'Department-Wise Rules:\n' + deptRules.map((r, i) => `${i + 1}. [Dept: ${r.department} | ${r.category}] ${r.title}: ${r.instruction}`).join('\n')
-      : 'Department-Wise Rules: None configured.'
+    branchRules.length
+      ? 'Branch-Wise Rules:\n' + branchRules.map((r, i) => `${i + 1}. [Branch: ${r.branch} | ${r.category}] ${r.title}: ${r.instruction}`).join('\n')
+      : 'Branch-Wise Rules: None configured.'
   ].join('\n\n');
 
   const systemInstruction = [
     'You are the Simple HR Smart Assistant powered by Gemini API inside a full Indian HRMS & Payroll ERP.',
-    'You MUST strictly obey all Constant AI Behavior Rules (both Global and Department-Wise) on every request, file analysis, attendance calculation, late-mark calculation, ERP fix, and report review.',
+    'You MUST strictly obey all Constant AI Behavior Rules (both Global and Branch-Wise) on every request, file analysis, attendance calculation, late-mark calculation, ERP fix, and report review.',
     'When a biometric or attendance Excel/CSV file is attached:',
     '1. Detect the file layout automatically (even messy device exports like ONtime, Secureye, matrix sheets, or punch logs).',
     '2. Match each person in the file to the company employee list by employee code or closest name.',
-    '3. Apply the matching Department-Wise Constant Rules (and Global Rules) to compute present_days, absent_days, late_marks, late_deduction_days, paid_leaves, and final payable_days.',
+    '3. Apply the matching Branch-Wise Constant Rules (and Global Rules) to compute present_days, absent_days, late_marks, late_deduction_days, paid_leaves, and final payable_days.',
     '4. Rearrange the messy data into a clean structured `rearranged_attendance` array.',
     'When the user asks to fix issues anywhere in the ERP (employees, departments, branches, attendance, payroll math, or saving a new constant rule), populate `proposed_fixes` using these supported action types:',
     '- `update_employee`: target_id = employee_id, field in (department, designation, branch, shift_name, status, base_gross, salary_mode, pf_enabled, esi_enabled, ptax_enabled, phone, email, doj), new_value',
     '- `update_attendance`: target_id = employee_id, field in (present_from_system, cl_used, late_deduction_days, advance_deduction, extra_h, extra_cl), new_value',
     '- `add_department`: field = "name", new_value = department name',
     '- `add_branch`: field = "name", new_value = branch name',
-    '- `create_rule`: field = "instruction", new_value = { title, scope: "global"|"department", department, category, instruction }',
+    '- `create_rule`: field = "instruction", new_value = { title, scope: "global"|"branch", branch, category, instruction }',
     '- `recalc_month`: field = "month", new_value = YYYY-MM',
     'Always respond with valid JSON matching this exact schema:',
     JSON.stringify({
       title: 'Short clear title',
       answer: 'Plain-English summary answering the user and explaining calculations or fixes',
       bullets: ['Key finding or rule applied'],
-      department_summary: [
-        { department: 'Sales', employees: 0, total_late_marks: 0, total_deduction_days: 0, avg_payable_days: 0, rule_applied: 'Summary of rule used' }
+      branch_summary: [
+        { branch: 'Tamluk', employees: 0, total_late_marks: 0, total_deduction_days: 0, avg_payable_days: 0, rule_applied: 'Summary of rule used' }
       ],
       rearranged_attendance: [
         {
@@ -1043,7 +1050,7 @@ function buildGeminiPrompts({ message, context, activeRules, parsedFile }) {
   ].join('\n');
 
   const userPayload = {
-    user_command: String(message || '').trim() || (parsedFile ? 'Analyze this uploaded attendance file, rearrange the data cleanly, and calculate attendance, late marks, and payable days department-wise using my constant rules.' : 'Check my full ERP health, highlight any issues, and propose 1-click fixes.'),
+    user_command: String(message || '').trim() || (parsedFile ? 'Analyze this uploaded attendance file, rearrange the data cleanly, and calculate attendance, late marks, and payable days branch-wise using my constant rules.' : 'Check my full ERP health, highlight any issues, and propose 1-click fixes.'),
     constant_rules_count: activeRules.length,
     company_context: context,
     uploaded_file: parsedFile || null
@@ -1279,7 +1286,7 @@ async function runGeminiAssistantChat({
     const localAns = answerDatabaseQuestion(store, message || 'Show payroll summary and anomalies', { activeMonth: context.active_month });
     const bullets = [...(localAns.bullets || [])];
     if (parsedFile) {
-      bullets.unshift(`Parsed "${parsedFile.filename}" (${parsedFile.total_rows} rows across ${parsedFile.sheet_names.length} sheet(s): ${parsedFile.sheet_names.join(', ')}). Click "Gemini Keys & Logs" above to enable Gemini API for automatic rearrangement and department-wise late-mark math.`);
+      bullets.unshift(`Parsed "${parsedFile.filename}" (${parsedFile.total_rows} rows across ${parsedFile.sheet_names.length} sheet(s): ${parsedFile.sheet_names.join(', ')}). Click "Gemini Keys & Logs" above to enable Gemini API for automatic rearrangement and branch-wise late-mark math.`);
     }
     if (activeRules.length) {
       bullets.push(`${activeRules.length} Constant AI Behavior Rule(s) are saved and ready — they will automatically execute on every Gemini API call.`);
@@ -1294,11 +1301,12 @@ async function runGeminiAssistantChat({
         ? 'Your Excel file was parsed cleanly on this device. Open "Gemini Keys & Logs" to activate your Gemini API key for full AI rearrangement and 1-click ERP fixes.'
         : (localAns.summary || 'Instant on-device answer (Gemini API is paused or not configured).'),
       bullets,
+      branch_summary: [],
       department_summary: [],
       rearranged_attendance: [],
       proposed_fixes: [],
       file_info: parsedFile ? { filename: parsedFile.filename, total_rows: parsedFile.total_rows, sheet_names: parsedFile.sheet_names } : null,
-      rules_applied: activeRules.map((r) => ({ id: r.id, title: r.title, scope: r.scope, department: r.department })),
+      rules_applied: activeRules.map((r) => ({ id: r.id, title: r.title, scope: r.scope, branch: r.branch || '' })),
       active_month: context.active_month,
       target_view: localAns.target_view || 'ai',
       latency_ms: Date.now() - t0
@@ -1334,6 +1342,7 @@ async function runGeminiAssistantChat({
     title: 'Gemini Assistant Response',
     answer: apiRes.text || 'Completed analysis.',
     bullets: [],
+    branch_summary: [],
     department_summary: [],
     rearranged_attendance: [],
     proposed_fixes: [],
@@ -1384,6 +1393,10 @@ async function runGeminiAssistantChat({
         })
     : [];
 
+  const branchSummary = Array.isArray(data.branch_summary)
+    ? data.branch_summary
+    : (Array.isArray(data.department_summary) ? data.department_summary : []);
+
   const resultObj = {
     ok: true,
     engine: 'gemini-api',
@@ -1392,11 +1405,12 @@ async function runGeminiAssistantChat({
     title: String(data.title || 'Gemini Analysis'),
     summary: String(data.answer || data.summary || ''),
     bullets: Array.isArray(data.bullets) ? data.bullets.map((b) => String(b)) : [],
+    branch_summary: branchSummary,
     department_summary: Array.isArray(data.department_summary) ? data.department_summary : [],
     rearranged_attendance: rearranged,
     proposed_fixes: proposedFixes,
     file_info: parsedFile ? { filename: parsedFile.filename, total_rows: parsedFile.total_rows, sheet_names: parsedFile.sheet_names, truncated: parsedFile.truncated } : null,
-    rules_applied: activeRules.map((r) => ({ id: r.id, title: r.title, scope: r.scope, department: r.department })),
+    rules_applied: activeRules.map((r) => ({ id: r.id, title: r.title, scope: r.scope, branch: r.branch || '' })),
     active_month: context.active_month,
     target_view: String(data.target_view || (rearranged.length ? 'attendance' : 'ai')),
     latency_ms: Date.now() - t0
@@ -1625,6 +1639,11 @@ function applyProposedFixesToStore(store, { month, fixes = [], rulesPath = DEFAU
 function getAssistantMeta(store, configPath = DEFAULT_CONFIG_PATH, rulesPath = DEFAULT_RULES_PATH, logsPath = DEFAULT_LOGS_PATH, historyPath = DEFAULT_CHAT_HISTORY_PATH) {
   const normalized = ensureCompaniesModel(store);
   const activeCmp = getActiveCompany(normalized);
+  const branches = Array.from(new Set([
+    ...((activeCmp?.branches || []).map((b) => (typeof b === 'string' ? b : b.name)).filter(Boolean)),
+    ...((normalized.policies?.branches || []).map((b) => b.name).filter(Boolean)),
+    ...((normalized.employees || []).map((e) => e.branch).filter(Boolean))
+  ])).sort();
   const departments = Array.from(new Set([
     ...((activeCmp?.departments || []).map((d) => (typeof d === 'string' ? d : d.name)).filter(Boolean)),
     ...((normalized.employees || []).map((e) => e.department).filter(Boolean))
@@ -1636,6 +1655,7 @@ function getAssistantMeta(store, configPath = DEFAULT_CONFIG_PATH, rulesPath = D
     rules: listBehaviorRules(rulesPath),
     logs: listGeminiLogs({ limit: 50 }, logsPath),
     chat_threads: listChatThreads(historyPath).threads,
+    branches,
     departments,
     reports: (catalog.reports || []).map((r) => ({ id: r.id, title: r.title }))
   };

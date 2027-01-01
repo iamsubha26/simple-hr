@@ -326,12 +326,12 @@ function listJsFiles(dir, out = []) {
   // 4. QC TEAM LEADER (ZERO-DEFECT RELEASE GATE)
   // =========================================================================
   console.log(`\n[4/4] ${pillars.qc.name}`);
-  await check('qc', 'index.html cache-busting (?v=56), Material 3 navigation chrome & zero biometric scripts', () => {
+  await check('qc', 'index.html cache-busting (?v=57), Material 3 navigation chrome & zero biometric scripts', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=56') && html.includes('payroll_math.js?v=56') && html.includes('modules_extra.js?v=56') && html.includes('ai_sentinel_ui.js?v=56') && html.includes('cloud_sync_ui.js?v=56') && html.includes('app.js?v=56'));
+    assert.ok(html.includes('styles.css?v=57') && html.includes('payroll_math.js?v=57') && html.includes('modules_extra.js?v=57') && html.includes('ai_sentinel_ui.js?v=57') && html.includes('cloud_sync_ui.js?v=57') && html.includes('app.js?v=57'));
     assert.ok(html.includes('id="btn-nav-back"') && html.includes('id="breadcrumb-bar"') && html.includes('id="btn-mobile-menu"') && html.includes('id="rail-backdrop"'));
     assert.ok(!html.includes('biometric_hub_ui.js') && !html.includes('data-view="biometric"'));
-    return 'All assets aligned on ?v=56 + Back/Breadcrumb/Mobile Drawer wired + zero biometric scripts';
+    return 'All assets aligned on ?v=57 + Back/Breadcrumb/Mobile Drawer wired + zero biometric scripts';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
@@ -520,7 +520,7 @@ function listJsFiles(dir, out = []) {
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=56') && html.includes('icon-192.png?v=56') && html.includes('manifest.json?v=56') && html.includes('v3.7 Final Build'));
+    assert.ok(html.includes('favicon.png?v=57') && html.includes('icon-192.png?v=57') && html.includes('manifest.json?v=57') && html.includes('v3.7 Final Build'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
@@ -1021,7 +1021,7 @@ function listJsFiles(dir, out = []) {
     }
   });
 
-  await check('audit', 'Gemini API Smart Assistant & Constant Dept Rules RBAC, CSRF, Encrypted Key & UI Gate', async () => {
+  await check('audit', 'Gemini API Smart Assistant & Constant Branch Rules RBAC, CSRF, Encrypted Key & UI Gate', async () => {
     const sec = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'security'));
     // 1. ESS role blocked (403) from Gemini meta, config & rules
     const essSess = sec.createSession({ id: 'gem-ess', username: 'gem_ess', display_name: 'ESS', role: 'ess', employee_ref: 'e1' });
@@ -1040,7 +1040,7 @@ function listJsFiles(dir, out = []) {
     const metaRes = await invokeServer({ method: 'GET', path: '/api/ai/gemini/meta', headers: { cookie: admCookie } });
     assert.equal(metaRes.status, 200, 'Super Admin must access /api/ai/gemini/meta');
     assert.equal(metaRes.json.ok, true);
-    assert.ok(metaRes.json.gemini && metaRes.json.rules && Array.isArray(metaRes.json.departments), 'Meta must return gemini, rules & departments');
+    assert.ok(metaRes.json.gemini && metaRes.json.rules && Array.isArray(metaRes.json.branches) && Array.isArray(metaRes.json.departments), 'Meta must return gemini, rules, branches & departments');
     assert.equal(metaRes.json.gemini.api_key, undefined, 'Raw api_key must never be returned');
     assert.equal(metaRes.json.gemini.api_key_enc, undefined, 'Encrypted api_key_enc must never be returned');
 
@@ -1077,13 +1077,13 @@ function listJsFiles(dir, out = []) {
     assert.ok(Array.isArray(logsRes.json.logs) && logsRes.json.stats, 'Logs endpoint must return logs array and stats');
     sec.destroyUserSessions('gem_adm');
 
-    // 4. UI & CSS wiring verification (Chat Studio, Modal, Multi-Key Manager, Logs Manager & Constant Rules)
+    // 4. UI & CSS wiring verification (Chat Studio, Modal, Multi-Key Manager, Logs Manager & Constant Branch Rules)
     const uiJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'ai_sentinel_ui.js'), 'utf8');
     const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
-    assert.ok(uiJs.includes('openGeminiModal') && uiJs.includes('ai-chat-studio') && uiJs.includes('ai-chat-sidebar') && uiJs.includes('ai-chat-stream') && uiJs.includes('ai-excel-upload') && uiJs.includes('ai-rule-form') && uiJs.includes('ai-gemini-config-form'), 'Smart Assistant UI missing Chat Studio or Gemini modal/file/rules controls');
+    assert.ok(uiJs.includes('openGeminiModal') && uiJs.includes('ai-chat-studio') && uiJs.includes('ai-chat-sidebar') && uiJs.includes('ai-chat-stream') && uiJs.includes('ai-excel-upload') && uiJs.includes('ai-rule-form') && uiJs.includes('rule-branch') && uiJs.includes('ai-branch-datalist') && uiJs.includes('ai-gemini-config-form'), 'Smart Assistant UI missing Chat Studio or Gemini modal/file/branch-rules controls');
     assert.ok(css.includes('.ai-chat-studio') && css.includes('.ai-msg-user') && css.includes('.ai-msg-assistant') && css.includes('.gem-modal-dialog') && css.includes('.gem-key-card') && css.includes('.ai-rule-card') && css.includes('.ai-test-banner'), 'styles.css missing Chat Studio, Gemini Manager Modal & Constant Rules styles');
 
-    return 'Gemini Chat Studio, Persistent History, Multi-Key Vault & Logs PASS (ESS 403, CSRF 403, Admin 200, 0 raw key leaks, UI & CSS verified)';
+    return 'Gemini Chat Studio, Persistent History, Constant Branch Rules, Multi-Key Vault & Logs PASS (ESS 403, CSRF 403, Admin 200, 0 raw key leaks, UI & CSS verified)';
   });
 
   // Compute Weighted Release Score

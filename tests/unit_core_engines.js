@@ -338,7 +338,7 @@ test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and exp
   assert.equal(typeof sandbox.render, 'function', 'render must be defined');
 });
 
-// 19. Gemini API Assistant, Encrypted Key Storage, Constant Department Rules & Excel Applier
+// 19. Gemini API Assistant, Encrypted Key Storage, Constant Branch Rules & Excel Applier
 (async () => {
   const gemini = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'gemini_assistant_engine'));
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'simplehr-gem-'));
@@ -360,29 +360,39 @@ test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and exp
     }
     assert.equal(gemini.getDecryptedApiKey(cfgPath), fakeKey);
 
-    // 2. Constant AI Behavior Rules CRUD (Global + Department-Wise, Edit, Pause, Delete)
+    // 2. Constant AI Behavior Rules CRUD (Global + Branch-Wise, Legacy Migration, Edit, Pause, Delete)
     const r1 = gemini.createBehaviorRule({
       title: 'Global Late Rule',
       scope: 'global',
       category: 'attendance',
-      instruction: '3 late marks equal 0.5 day salary deduction across all departments.'
+      instruction: '3 late marks equal 0.5 day salary deduction across all branches.'
     }, rulesPath);
     const r2 = gemini.createBehaviorRule({
-      title: 'Sales Field Grace',
-      scope: 'department',
-      department: 'Sales',
+      title: 'Kolkata Branch Grace',
+      scope: 'branch',
+      branch: 'Kolkata',
       category: 'attendance',
-      instruction: 'Sales gets 30 minutes grace time before counting a late mark.'
+      instruction: 'Kolkata branch gets 30 minutes grace time before counting a late mark.'
     }, rulesPath);
+    assert.equal(r2.rule.scope, 'branch');
+    assert.equal(r2.rule.branch, 'Kolkata');
     assert.equal(r2.total_count, 2);
     assert.equal(r2.active_count, 2);
+    assert.throws(() => gemini.createBehaviorRule({ title: 'Missing Branch', scope: 'branch', branch: '', instruction: 'Test' }, rulesPath), /branch/i);
 
     const upd = gemini.updateBehaviorRule(r2.rule.id, { is_active: false }, rulesPath);
     assert.equal(upd.active_count, 1);
-    gemini.updateBehaviorRule(r2.rule.id, { is_active: true, instruction: 'Sales gets 20 minutes grace time.' }, rulesPath);
+    gemini.updateBehaviorRule(r2.rule.id, { is_active: true, instruction: 'Kolkata branch gets 20 minutes grace time.' }, rulesPath);
     assert.equal(gemini.getActiveBehaviorRules(rulesPath).length, 2);
 
-    // 3. Mocked Gemini Chat with CSV upload, Constant Rules injection & Zero-PII check
+    // Legacy department-scoped rule auto-migrates cleanly to branch scope on load
+    const legacyPath = path.join(tmpDir, 'legacy_rules.json');
+    fs.writeFileSync(legacyPath, JSON.stringify({ version: 1, rules: [{ id: 'leg_1', title: 'Legacy', scope: 'department', department: 'Tamluk', category: 'attendance', instruction: 'Grace 10m', is_active: true }] }));
+    const migrated = gemini.listBehaviorRules(legacyPath).rules[0];
+    assert.equal(migrated.scope, 'branch');
+    assert.equal(migrated.branch, 'Tamluk');
+
+    // 3. Mocked Gemini Chat with CSV upload, Constant Branch Rules injection & Zero-PII check
     const store = {
       meta: { active_company_id: 'cmp_1', setup_completed: true, company_name: 'Unit Co' },
       companies: [{ id: 'cmp_1', name: 'Unit Co', branches: [{ id: 'b1', name: 'Kolkata', is_hq: true }], departments: [{ id: 'd1', name: 'Sales' }] }],
@@ -398,15 +408,18 @@ test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and exp
       payroll_months: {}
     };
 
-    const csvBuf = Buffer.from('Code,Name,Department,Present,Late\nE01,Asha Sen,Sales,25,3\n', 'utf8');
+    const meta = gemini.getAssistantMeta(store, cfgPath, rulesPath, path.join(tmpDir, 'meta_logs.jsonl'), historyPath);
+    assert.ok(Array.isArray(meta.branches) && meta.branches.includes('Kolkata'), 'getAssistantMeta must expose branches');
+
+    const csvBuf = Buffer.from('Code,Name,Branch,Present,Late\nE01,Asha Sen,Kolkata,25,3\n', 'utf8');
     let capturedSystem = '';
     let capturedUser = '';
     const chatRes = await gemini.runGeminiAssistantChat({
       store,
-      message: 'Analyze attendance and calculate late marks department-wise',
+      message: 'Analyze attendance and calculate late marks branch-wise',
       month: '2026-12',
       fileBase64: csvBuf.toString('base64'),
-      filename: 'sales_dec.csv',
+      filename: 'kolkata_dec.csv',
       configPath: cfgPath,
       rulesPath,
       historyPath,
@@ -417,9 +430,9 @@ test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and exp
           text: '{}',
           json: {
             title: 'Dec 2026 Attendance Analyzed',
-            answer: 'Applied Sales department rule and global late mark rule.',
+            answer: 'Applied Kolkata branch rule and global late mark rule.',
             bullets: ['Asha Sen: 25 present, 3 late marks -> 0.5 day deduction'],
-            department_summary: [{ department: 'Sales', employees: 1, total_late_marks: 3, total_deduction_days: 0.5, avg_payable_days: 29.5, rule_applied: 'Sales grace + global late' }],
+            branch_summary: [{ branch: 'Kolkata', employees: 1, total_late_marks: 3, total_deduction_days: 0.5, avg_payable_days: 29.5, rule_applied: 'Kolkata grace + global late' }],
             rearranged_attendance: [{
               employee_code: 'E01',
               employee_name: 'Asha Sen',
@@ -450,8 +463,10 @@ test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and exp
 
     assert.equal(chatRes.ok, true);
     assert.equal(chatRes.engine, 'gemini-api');
-    assert.ok(capturedSystem.includes('Global Late Rule') && capturedSystem.includes('Sales gets 20 minutes grace time'), 'Constant rules must be injected into Gemini system prompt');
+    assert.ok(capturedSystem.includes('Branch-Wise Rules:') && capturedSystem.includes('Global Late Rule') && capturedSystem.includes('Kolkata branch gets 20 minutes grace time'), 'Constant branch rules must be injected into Gemini system prompt');
     assert.ok(!capturedUser.includes('ABCDE1234F') && !capturedUser.includes('998877665544') && !capturedUser.includes('100998877665'), 'Zero PII may be sent to Gemini API');
+    assert.equal(chatRes.branch_summary.length, 1);
+    assert.equal(chatRes.branch_summary[0].branch, 'Kolkata');
     assert.equal(chatRes.rearranged_attendance.length, 1);
     assert.equal(chatRes.rearranged_attendance[0].employee_id, 'emp_1');
 
@@ -594,7 +609,7 @@ test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and exp
     assert.equal(del.total_count, 1);
 
     passed += 1;
-    console.log('  [PASS] gemini_assistant_engine: multi-key vault, 429 failover, API logs, chat history, constant dept rules, zero-PII & full-ERP applier');
+    console.log('  [PASS] gemini_assistant_engine: multi-key vault, 429 failover, API logs, chat history, constant branch rules, zero-PII & full-ERP applier');
     console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

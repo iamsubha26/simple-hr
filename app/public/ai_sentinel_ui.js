@@ -2,7 +2,7 @@
 
 // ============================================================================
 // Simple HR — Smart Assistant (Gemini Manager Modal + Multi-Key Vault +
-// API Logs Manager + Constant Dept Rules + Excel Analyzer + Full-ERP Fixer)
+// API Logs Manager + Constant Branch Rules + Excel Analyzer + Full-ERP Fixer)
 // & On-Device AI Sentinel Notification Center (CSP-safe, Zero Inline Handlers)
 // ============================================================================
 (function initAiSentinelUI() {
@@ -375,6 +375,7 @@
     rulesData: { rules: [], active_count: 0, total_count: 0, categories: [] },
     logsData: { logs: [], stats: { total: 0, success: 0, errors: 0, avg_latency_ms: 0, total_tokens: 0 } },
     logFilter: 'all',
+    branches: [],
     departments: [],
     reports: [],
     chatThreads: [],
@@ -388,7 +389,7 @@
     selectedReportId: '',
     chatBusy: false,
     editingRuleId: null,
-    ruleDraft: { title: '', scope: 'global', department: '', category: 'attendance', instruction: '', is_active: true },
+    ruleDraft: { title: '', scope: 'global', branch: '', category: 'attendance', instruction: '', is_active: true },
     testBanner: null,
     modalOpen: false,
     modalTab: 'keys', // 'keys' | 'logs' | 'local'
@@ -416,6 +417,7 @@
       hubState.geminiConfig = mRes.data.gemini || null;
       hubState.rulesData = mRes.data.rules || { rules: [], active_count: 0, total_count: 0, categories: [] };
       hubState.logsData = mRes.data.logs || hubState.logsData;
+      hubState.branches = mRes.data.branches || [];
       hubState.departments = mRes.data.departments || [];
       hubState.reports = mRes.data.reports || [];
       hubState.chatThreads = Array.isArray(mRes.data.chat_threads) ? mRes.data.chat_threads : [];
@@ -595,7 +597,7 @@
               </label>
               <label class="ai-check-label">
                 <input type="checkbox" id="gemini-auto-rules" ${g.auto_apply_rules !== false ? 'checked' : ''} />
-                <span>Auto-apply Constant Department Rules on every request</span>
+                <span>Auto-apply Constant Branch Rules on every request</span>
               </label>
               <label class="ai-check-label">
                 <input type="checkbox" id="gemini-auto-failover" ${g.auto_failover !== false ? 'checked' : ''} />
@@ -893,18 +895,18 @@
       ${a.rules_applied && a.rules_applied.length ? `
         <div class="ai-rules-applied-bar">
           <span>Constant Rules:</span>
-          ${a.rules_applied.map((r) => `<span class="badge badge-info">${r.scope === 'department' ? `${esc(r.department)}: ` : 'Global: '}${esc(r.title)}</span>`).join('')}
+          ${a.rules_applied.map((r) => `<span class="badge badge-info">${r.scope === 'branch' ? `${esc(r.branch)}: ` : (r.scope === 'department' ? `${esc(r.department)}: ` : 'Global: ')}${esc(r.title)}</span>`).join('')}
         </div>
       ` : ''}
       ${a.title ? `<h4 class="ai-msg-title">${esc(a.title)}</h4>` : ''}
       <p class="ai-msg-summary">${esc(a.summary || m.text || '')}</p>
       ${a.bullets && a.bullets.length ? `<ul class="ai-ask-bullets">${a.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
 
-      ${a.department_summary && a.department_summary.length ? `
+      ${((a.branch_summary && a.branch_summary.length) || (a.department_summary && a.department_summary.length)) ? `
         <div class="ai-dept-summary-grid">
-          ${a.department_summary.map((d) => `
+          ${((a.branch_summary && a.branch_summary.length) ? a.branch_summary : a.department_summary).map((d) => `
             <div class="ai-brain-stat">
-              <span>${esc(d.department)} (${esc(d.employees)} staff)</span>
+              <span>${esc(d.branch || d.department)} (${esc(d.employees)} staff)</span>
               <strong>${esc(d.total_late_marks ?? 0)} late · ${esc(d.avg_payable_days ?? '-')} avg days</strong>
               <span style="font-size:11px;color:var(--muted)">${esc(d.rule_applied || '')}</span>
             </div>
@@ -922,7 +924,7 @@
             <table>
               <thead>
                 <tr>
-                  <th>Code</th><th>Employee</th><th>Department</th><th>Present</th><th>Absent</th><th>Late Marks</th><th>Late Ded.</th><th>Paid Leave</th><th>Payable Days</th><th>Match</th><th>Notes</th>
+                  <th>Code</th><th>Employee</th><th>Branch</th><th>Department</th><th>Present</th><th>Absent</th><th>Late Marks</th><th>Late Ded.</th><th>Paid Leave</th><th>Payable Days</th><th>Match</th><th>Notes</th>
                 </tr>
               </thead>
               <tbody>
@@ -930,6 +932,7 @@
                   <tr>
                     <td><code>${esc(row.employee_code || '-')}</code></td>
                     <td><strong>${esc(row.employee_name)}</strong></td>
+                    <td>${esc(row.branch || '-')}</td>
                     <td>${esc(row.department)}</td>
                     <td>${esc(row.present_days)}</td>
                     <td>${esc(row.absent_days)}</td>
@@ -989,7 +992,7 @@
 
     const starterCards = [
       { icon: '&#128269;', label: 'Full ERP Health & Fixes', prompt: 'Scan my full ERP, find all data or payroll errors, and give me 1-click fixes' },
-      { icon: '&#128202;', label: 'Rearrange Attendance Excel', prompt: 'Analyze uploaded Excel file, rearrange attendance, and calculate late marks department-wise' },
+      { icon: '&#128202;', label: 'Rearrange Attendance Excel', prompt: 'Analyze uploaded Excel file, rearrange attendance, and calculate late marks branch-wise' },
       { icon: '&#128101;', label: 'Fix Missing Staff Details', prompt: 'Check employees with missing department, branch, or designation and fix them' },
       { icon: '&#128176;', label: 'Monthly Payroll Summary', prompt: 'Summarize payroll cost, top salaries, and anomalies for this month' }
     ];
@@ -1097,7 +1100,7 @@
               <div class="ai-chat-empty">
                 <div class="ai-chat-empty-badge">Simple HR Smart Assistant</div>
                 <h3>How can I help with your HR &amp; Payroll today?</h3>
-                <p>Chat naturally with full conversation history, upload messy attendance Excel/CSV files for department-wise late-mark calculations, or ask for 1-click fixes across your ERP.</p>
+                <p>Chat naturally with full conversation history, upload messy attendance Excel/CSV files for branch-wise late-mark calculations, or ask for 1-click fixes across your ERP.</p>
                 <div class="ai-starter-grid">
                   ${starterCards.map((c) => `
                     <button type="button" class="ai-starter-card" data-ai-chip="${esc(c.prompt)}">
@@ -1161,7 +1164,7 @@
     const isEdit = Boolean(hubState.editingRuleId);
 
     const templates = [
-      { label: '+ Dept Late-Mark Rule' },
+      { label: '+ Branch Late-Mark Rule' },
       { label: '+ Excel Cleanup Rule' },
       { label: '+ Report Summary Rule' }
     ];
@@ -1182,20 +1185,20 @@
           <div class="ai-rule-grid">
             <div class="field">
               <label for="rule-title">Rule Title</label>
-              <input type="text" id="rule-title" value="${esc(d.title)}" placeholder="e.g. Sales Dept Late Mark Formula" required />
+              <input type="text" id="rule-title" value="${esc(d.title)}" placeholder="e.g. Tamluk Branch Late Mark Formula" required />
             </div>
             <div class="field">
               <label for="rule-scope">Applies To</label>
               <select id="rule-scope">
-                <option value="global" ${d.scope !== 'department' ? 'selected' : ''}>All Departments (Global Constant)</option>
-                <option value="department" ${d.scope === 'department' ? 'selected' : ''}>Specific Department</option>
+                <option value="global" ${d.scope !== 'branch' ? 'selected' : ''}>All Branches (Global Constant)</option>
+                <option value="branch" ${d.scope === 'branch' ? 'selected' : ''}>Specific Branch</option>
               </select>
             </div>
-            <div class="field" id="rule-dept-wrap" style="${d.scope === 'department' ? '' : 'display:none'}">
-              <label for="rule-dept">Department Name</label>
-              <input type="text" id="rule-dept" list="ai-dept-datalist" value="${esc(d.department)}" placeholder="e.g. Sales, Service, Back Office" />
-              <datalist id="ai-dept-datalist">
-                ${(hubState.departments || []).map((dep) => `<option value="${esc(dep)}"></option>`).join('')}
+            <div class="field" id="rule-branch-wrap" style="${d.scope === 'branch' ? '' : 'display:none'}">
+              <label for="rule-branch">Branch Name</label>
+              <input type="text" id="rule-branch" list="ai-branch-datalist" value="${esc(d.branch)}" placeholder="e.g. Tamluk, Contai, Kolkata" />
+              <datalist id="ai-branch-datalist">
+                ${(hubState.branches || []).map((br) => `<option value="${esc(br)}"></option>`).join('')}
               </datalist>
             </div>
             <div class="field">
@@ -1208,7 +1211,7 @@
 
           <div class="field" style="margin-top:10px">
             <label for="rule-instruction">Instruction Text (Plain English — Executed Every Time)</label>
-            <textarea id="rule-instruction" rows="3" placeholder="Write exact instructions for attendance, shift timing, grace period, late-mark deductions, Excel rearrangement, or report checks…" required>${esc(d.instruction)}</textarea>
+            <textarea id="rule-instruction" rows="3" placeholder="Write exact instructions for branch attendance, shift timing, grace period, late-mark deductions, Excel rearrangement, or report checks…" required>${esc(d.instruction)}</textarea>
           </div>
 
           <div class="ai-rule-form-actions">
@@ -1235,7 +1238,7 @@
               <div class="ai-rule-card ${r.is_active === false ? 'ai-rule-paused' : ''}">
                 <div class="ai-item-top">
                   <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-                    <span class="badge ${r.scope === 'department' ? 'badge-info' : 'badge-pass'}">${r.scope === 'department' ? `Dept: ${esc(r.department)}` : 'Global Constant'}</span>
+                    <span class="badge ${r.scope === 'branch' ? 'badge-info' : 'badge-pass'}">${r.scope === 'branch' ? `Branch: ${esc(r.branch)}` : 'Global Constant'}</span>
                     <span class="badge">${esc(r.category)}</span>
                     <span class="badge ${r.is_active !== false ? 'badge-pass' : 'badge-warn'}">${r.is_active !== false ? 'Active Default' : 'Paused'}</span>
                   </div>
@@ -1252,7 +1255,7 @@
           </div>
         ` : `
           <div style="text-align:center;padding:24px;color:var(--muted);font-size:13px">
-            No constant rules added yet. Use a starter template above or write your own department-wise attendance and late-mark instructions.
+            No constant rules added yet. Use a starter template above or write your own branch-wise attendance and late-mark instructions.
           </div>
         `}
       </div>
@@ -1354,7 +1357,7 @@
         <div class="mod-hero-main">
           <div class="mod-hero-eyebrow">${g.enabled ? `Gemini API Active (${esc(g.model)})` : 'On-Device Sentinel'} · ${activeRuleCount} Constant Rule(s)</div>
           <h2 class="mod-hero-title">Smart Assistant</h2>
-          <p class="mod-hero-sub">Simple ERP work helper powered by Gemini API: fix data issues across your ERP, rearrange attendance Excel files department-wise, and keep constant rules active by default.</p>
+          <p class="mod-hero-sub">Simple ERP work helper powered by Gemini API: fix data issues across your ERP, rearrange attendance Excel files branch-wise, and keep constant rules active by default.</p>
         </div>
         <div class="mod-hero-actions">
           <button type="button" class="btn btn-primary btn-sm" id="btn-open-gemini-modal">Gemini Keys &amp; Logs</button>
@@ -1779,34 +1782,34 @@
 
     // ---- Constant AI Rules Wiring ----
     const ruleScopeSel = root.querySelector('#rule-scope');
-    const ruleDeptWrap = root.querySelector('#rule-dept-wrap');
-    if (ruleScopeSel && ruleDeptWrap) {
+    const ruleBranchWrap = root.querySelector('#rule-branch-wrap');
+    if (ruleScopeSel && ruleBranchWrap) {
       ruleScopeSel.onchange = () => {
-        ruleDeptWrap.style.display = ruleScopeSel.value === 'department' ? '' : 'none';
+        ruleBranchWrap.style.display = ruleScopeSel.value === 'branch' ? '' : 'none';
       };
     }
 
     const templatePresets = [
       {
-        title: 'Department Late Mark & Grace Rule',
-        scope: 'department',
-        department: hubState.departments[0] || 'Sales',
+        title: 'Branch Late Mark & Grace Rule',
+        scope: 'branch',
+        branch: hubState.branches[0] || 'Tamluk',
         category: 'attendance',
         instruction: 'Shift starts at 10:00 AM with 15 minutes grace time (up to 10:15 AM). Arrivals after 10:15 AM count as 1 late mark. Every 3 late marks deducts 0.5 day salary; 6 late marks deducts 1 full day.'
       },
       {
         title: 'Rearrange Messy Attendance Excel',
         scope: 'global',
-        department: '',
+        branch: '',
         category: 'excel',
-        instruction: 'Always match employees by code first, then closest name. Ignore blank/header rows, treat Sunday as weekly off, and output clean department-wise attendance totals with clear notes on every deduction.'
+        instruction: 'Always match employees by code first, then closest name. Ignore blank/header rows, treat Sunday as weekly off, and output clean branch-wise attendance totals with clear notes on every deduction.'
       },
       {
         title: 'Executive Report Formatting',
         scope: 'global',
-        department: '',
+        branch: '',
         category: 'reports',
-        instruction: 'When reviewing any payroll or attendance report, highlight department-wise totals, flag any employee with more than 3 late marks or sudden net-pay change over 15%, and use simple plain English.'
+        instruction: 'When reviewing any payroll or attendance report, highlight branch-wise totals, flag any employee with more than 3 late marks or sudden net-pay change over 15%, and use simple plain English.'
       }
     ];
     root.querySelectorAll('[data-rule-tpl]').forEach((b) => {
@@ -1823,7 +1826,7 @@
     if (cancelRuleBtn) {
       cancelRuleBtn.onclick = () => {
         hubState.editingRuleId = null;
-        hubState.ruleDraft = { title: '', scope: 'global', department: '', category: 'attendance', instruction: '', is_active: true };
+        hubState.ruleDraft = { title: '', scope: 'global', branch: '', category: 'attendance', instruction: '', is_active: true };
         refreshHubInPlace();
       };
     }
@@ -1835,7 +1838,7 @@
         const payload = {
           title: root.querySelector('#rule-title')?.value || '',
           scope: root.querySelector('#rule-scope')?.value || 'global',
-          department: root.querySelector('#rule-dept')?.value || '',
+          branch: root.querySelector('#rule-branch')?.value || '',
           category: root.querySelector('#rule-category')?.value || 'attendance',
           instruction: root.querySelector('#rule-instruction')?.value || '',
           is_active: Boolean(root.querySelector('#rule-active')?.checked)
@@ -1846,7 +1849,7 @@
         if (r.ok && r.data?.ok) {
           hubState.rulesData = r.data;
           hubState.editingRuleId = null;
-          hubState.ruleDraft = { title: '', scope: 'global', department: '', category: 'attendance', instruction: '', is_active: true };
+          hubState.ruleDraft = { title: '', scope: 'global', branch: '', category: 'attendance', instruction: '', is_active: true };
           notifyToast(isEdit ? 'Constant rule updated.' : 'Constant rule saved — active by default.');
           refreshHubInPlace();
         } else {
@@ -1875,8 +1878,8 @@
         hubState.editingRuleId = rule.id;
         hubState.ruleDraft = {
           title: rule.title || '',
-          scope: rule.scope || 'global',
-          department: rule.department || '',
+          scope: (rule.scope === 'branch' || rule.scope === 'department') ? 'branch' : 'global',
+          branch: rule.branch || rule.department || '',
           category: rule.category || 'attendance',
           instruction: rule.instruction || '',
           is_active: rule.is_active !== false
