@@ -414,7 +414,7 @@
     if (!el) {
       el = document.createElement('div');
       el.id = 'gemini-manager-modal';
-      el.className = 'gem-modal-backdrop';
+      el.className = 'gem-modal-backdrop open';
       el.setAttribute('role', 'dialog');
       el.setAttribute('aria-modal', 'true');
       el.setAttribute('aria-label', 'Gemini API & Logs Manager');
@@ -427,13 +427,14 @@
     hubState.modalOpen = true;
     hubState.modalTab = tab || 'keys';
     hubState.testBanner = null;
+    renderGeminiModal();
     await refreshGeminiMeta();
     if (hubState.modalTab === 'logs') await refreshGeminiLogs();
     if (hubState.modalTab === 'local' && !hubState.localProviders) {
       const lRes = await sentinelFetch('/api/ai/local/status');
       if (lRes.ok && lRes.data?.ok) hubState.localProviders = lRes.data;
     }
-    renderGeminiModal();
+    if (hubState.modalOpen) renderGeminiModal();
   }
 
   function closeGeminiModal() {
