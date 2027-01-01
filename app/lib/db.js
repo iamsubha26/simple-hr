@@ -355,7 +355,19 @@ function ensureStoreDefaults(store) {
     { id: 'sv-3', module: 'employees', name: 'Missing Bank/IFSC', filters: { bank: 'missing' } },
     { id: 'sv-4', module: 'employees', name: 'Left / Pending FnF', filters: { status: 'left' } }
   ];
-  store.qa_qc_gates = Array.isArray(store.qa_qc_gates) ? store.qa_qc_gates : [];
+  store.qa_qc_gates = (Array.isArray(store.qa_qc_gates) ? store.qa_qc_gates : []).map((g) => {
+    const item = g && typeof g === 'object' ? g : {};
+    const score = Number(item.score_total ?? item.score ?? 0);
+    const maxScore = Number(item.max_score || 100);
+    return {
+      ...item,
+      gate_label: item.gate_label || item.gate_name || item.name || item.phase || 'Release Gate',
+      score_total: Number.isFinite(score) ? score : 0,
+      max_score: Number.isFinite(maxScore) && maxScore > 0 ? maxScore : 100,
+      status: item.status || (score >= 95 ? 'PASS' : 'REVIEW'),
+      reviewed_by: item.reviewed_by || item.reviewer || 'QA/QC Gate',
+    };
+  });
   for (const [ym, m] of Object.entries(store.payroll_months)) {
     if (!PAYROLL_STATES.includes(m.status)) {
       m.status = m.status === 'verified' ? 'approved' : 'draft';

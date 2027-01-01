@@ -201,7 +201,13 @@ nav button.nav-btn.active .dot { opacity: 1; }
   padding: 18px 20px;
   box-shadow: var(--shadow-sm);
   min-width: 0;
+  max-width: 100%;
   transition: border-color 180ms var(--ease), transform 180ms var(--ease);
+}
+
+.path-break {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .kpi-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
 .kpi-label {
@@ -1077,6 +1083,8 @@ tfoot td {
 /* FY Increments & Year-on-Year (YoY) Report */
 .tab-bar {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 4px;
   background: var(--surface-3);
   padding: 3px;

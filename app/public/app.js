@@ -3970,9 +3970,9 @@ function renderQA() {
           <div class="table-wrap">
             <table class="responsive-table">
               <tbody>
-                <tr><td data-label="External Project Root"><strong>External Project Root</strong></td><td data-label="Path" class="mono">${esc(h.payroll_root)}</td></tr>
-                <tr><td data-label="Live Autosave Store"><strong>Live Autosave Store</strong></td><td data-label="Path" class="mono">${esc(h.store_path)}</td></tr>
-                <tr><td data-label="PostgreSQL 16 Data Dir"><strong>PostgreSQL 16 Data Dir</strong></td><td data-label="Path" class="mono">${esc(h.db_data_directory)}</td></tr>
+                <tr><td data-label="External Project Root"><strong>External Project Root</strong></td><td data-label="Path" class="mono path-break">${esc(h.payroll_root)}</td></tr>
+                <tr><td data-label="Live Autosave Store"><strong>Live Autosave Store</strong></td><td data-label="Path" class="mono path-break">${esc(h.store_path)}</td></tr>
+                <tr><td data-label="PostgreSQL 16 Data Dir"><strong>PostgreSQL 16 Data Dir</strong></td><td data-label="Path" class="mono path-break">${esc(h.db_data_directory)}</td></tr>
                 <tr><td data-label="Rolling Autosave Backups"><strong>Rolling Autosave Backups</strong></td><td data-label="Count"><strong>${h.autosave_backups ?? 0}</strong> snapshots inside <span class="mono">./data/backups/</span></td></tr>
                 <tr><td data-label="Localhost Binding"><strong>Localhost Binding</strong></td><td data-label="Address" class="mono">${esc(h.bind_host)}:${esc(h.port)} (Private)</td></tr>
                 <tr><td data-label="Internal Drive Writes"><strong>Internal Drive Writes</strong></td><td data-label="Status"><span class="badge badge-pass">0 Bytes</span></td></tr>
@@ -3986,14 +3986,21 @@ function renderQA() {
             <table class="responsive-table">
               <thead><tr><th>Gate</th><th class="num">Score</th><th>Status</th><th>Reviewer</th></tr></thead>
               <tbody>
-                ${gates.map((g) => `
+                ${gates.map((g) => {
+                  const label = g.gate_label || g.gate_name || g.name || g.phase || 'Release Gate';
+                  const score = Number(g.score_total ?? g.score ?? 0);
+                  const maxScore = Number(g.max_score || 100);
+                  const status = g.status || (score >= 95 ? 'PASS' : 'REVIEW');
+                  const reviewer = g.reviewed_by || g.reviewer || 'QA/QC Gate';
+                  return `
                   <tr>
-                    <td data-label="Gate">${esc(g.gate_label)}</td>
-                    <td data-label="Score" class="num"><strong>${g.score_total}/100</strong></td>
-                    <td data-label="Status"><span class="badge ${g.status === 'PASS' ? 'badge-pass' : 'badge-risk'}">${esc(g.status)}</span></td>
-                    <td data-label="Reviewer" class="mono">${esc(g.reviewed_by)}</td>
+                    <td data-label="Gate">${esc(label)}</td>
+                    <td data-label="Score" class="num"><strong>${score}/${maxScore}</strong></td>
+                    <td data-label="Status"><span class="badge ${status === 'PASS' ? 'badge-pass' : 'badge-risk'}">${esc(status)}</span></td>
+                    <td data-label="Reviewer" class="mono">${esc(reviewer)}</td>
                   </tr>
-                `).join('')}
+                `;
+                }).join('')}
               </tbody>
             </table>
           </div>

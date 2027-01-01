@@ -1427,24 +1427,35 @@ window.HRMS_V2 = (() => {
           <div class="grid-2" style="margin-top:14px">
             <div class="card">
               <h2>Zero Internal Drive Storage Proof</h2>
-              <table>
-                <tbody>
-                  <tr><td><strong>External Root</strong></td><td class="mono">${esc(h.payroll_root)}</td></tr>
-                  <tr><td><strong>Persistence Engine</strong></td><td><span class="badge badge-pass">${esc(h.db_engine || 'postgresql_16')}</span></td></tr>
-                  <tr><td><strong>PostgreSQL 16 Data Dir</strong></td><td class="mono">${esc(h.db_data_directory)}</td></tr>
-                  <tr><td><strong>Active EPFO Ceiling</strong></td><td class="mono"><strong>${fmtINR(h.epfo_active_ceiling || 25000)}</strong> (S.O. 5109(E))</td></tr>
-                  <tr><td><strong>Internal Drive Writes</strong></td><td><span class="badge badge-pass">0 Bytes</span></td></tr>
-                </tbody>
-              </table>
+              <div class="table-wrap">
+                <table>
+                  <tbody>
+                    <tr><td><strong>External Root</strong></td><td class="mono path-break">${esc(h.payroll_root)}</td></tr>
+                    <tr><td><strong>Persistence Engine</strong></td><td><span class="badge badge-pass">${esc(h.db_engine || 'postgresql_16')}</span></td></tr>
+                    <tr><td><strong>PostgreSQL 16 Data Dir</strong></td><td class="mono path-break">${esc(h.db_data_directory)}</td></tr>
+                    <tr><td><strong>Active EPFO Ceiling</strong></td><td class="mono"><strong>${fmtINR(h.epfo_active_ceiling || 25000)}</strong> (S.O. 5109(E))</td></tr>
+                    <tr><td><strong>Internal Drive Writes</strong></td><td><span class="badge badge-pass">0 Bytes</span></td></tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
             <div class="card">
               <h2>QA / QC Gate History (Min 95 / 100)</h2>
-              <table>
-                <thead><tr><th>Gate</th><th class="num">Score</th><th>Status</th></tr></thead>
-                <tbody>
-                  ${gates.map((g) => `<tr><td>${esc(g.gate_label)}</td><td class="num"><strong>${g.score_total}/100</strong></td><td><span class="badge badge-pass">${esc(g.status)}</span></td></tr>`).join('')}
-                </tbody>
-              </table>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Gate</th><th class="num">Score</th><th>Status</th></tr></thead>
+                  <tbody>
+                    ${gates.map((g) => {
+                      const label = g.gate_label || g.gate_name || g.name || g.phase || 'Release Gate';
+                      const score = Number(g.score_total ?? g.score ?? 0);
+                      const maxScore = Number(g.max_score || 100);
+                      const status = g.status || (score >= 95 ? 'PASS' : 'REVIEW');
+                      const badgeCls = status === 'PASS' ? 'badge-pass' : 'badge-risk';
+                      return `<tr><td>${esc(label)}</td><td class="num"><strong>${score}/${maxScore}</strong></td><td><span class="badge ${badgeCls}">${esc(status)}</span></td></tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         `}
