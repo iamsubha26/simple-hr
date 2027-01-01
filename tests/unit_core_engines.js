@@ -591,12 +591,38 @@ test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and exp
     });
     assert.equal(turn2.ok, true);
     assert.ok(Array.isArray(turn2History) && turn2History.length >= 2, 'Follow-up turn must pass prior turns in historyContents');
+    assert.ok(turn2.memory_turns_used >= 2 && turn2.memory_enabled === true, 'Follow-up turn must report memory_turns_used');
     assert.equal(turn2.thread.messages.length, 4);
+
+    // Memory paused (useMemory: false) skips prior history injection
+    let pausedHistory = null;
+    const turn3 = await gemini.runGeminiAssistantChat({
+      store,
+      message: 'Fresh question without memory',
+      month: '2026-12',
+      threadId: createdThread.id,
+      useMemory: false,
+      configPath: cfgPath,
+      rulesPath,
+      logsPath,
+      historyPath,
+      apiCaller: async ({ historyContents }) => {
+        pausedHistory = historyContents;
+        return {
+          text: '{}',
+          json: { title: 'Fresh Answer', answer: 'Answered without prior history.', bullets: [], branch_summary: [], rearranged_attendance: [], proposed_fixes: [], target_view: 'ai' }
+        };
+      }
+    });
+    assert.equal(turn3.ok, true);
+    assert.equal(turn3.memory_enabled, false);
+    assert.equal(turn3.memory_turns_used, 0);
+    assert.equal(pausedHistory.length, 0);
 
     const renamedRes = gemini.renameChatThread(createdThread.id, 'Dec 2026 Asha Review', historyPath);
     assert.equal(renamedRes.thread.title, 'Dec 2026 Asha Review');
     const fetchedRes = gemini.getChatThread(createdThread.id, historyPath);
-    assert.equal(fetchedRes.thread.messages.length, 4);
+    assert.equal(fetchedRes.thread.messages.length, 6);
     const delThread = gemini.deleteChatThread(createdThread.id, historyPath);
     assert.equal(delThread.ok, true);
     assert.throws(() => gemini.getChatThread(createdThread.id, historyPath), /not found/i);

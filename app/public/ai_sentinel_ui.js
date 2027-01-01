@@ -381,6 +381,7 @@
     chatThreads: [],
     activeThreadId: '',
     activeThread: null,
+    useMemory: true,
     chatSearch: '',
     sidebarOpenMobile: false,
     pendingUserBubble: null,
@@ -396,16 +397,29 @@
     modalBusy: false
   };
 
+  function saveLastThreadId(id) {
+    try {
+      if (id) localStorage.setItem('simplehr_ai_last_thread_v1', String(id));
+      else localStorage.removeItem('simplehr_ai_last_thread_v1');
+    } catch (err) { console.warn('Last thread save skipped:', err.message); }
+  }
+
+  function readLastThreadId() {
+    try { return localStorage.getItem('simplehr_ai_last_thread_v1') || ''; } catch (err) { console.warn('Last thread read skipped:', err.message); return ''; }
+  }
+
   async function loadChatThread(threadId) {
     if (!threadId) {
       hubState.activeThreadId = '';
       hubState.activeThread = null;
+      saveLastThreadId('');
       return null;
     }
     const r = await sentinelFetch(`/api/ai/chats/${encodeURIComponent(threadId)}`);
     if (r.ok && r.data?.ok && r.data.thread) {
       hubState.activeThreadId = r.data.thread.id;
       hubState.activeThread = r.data.thread;
+      saveLastThreadId(r.data.thread.id);
       return r.data.thread;
     }
     return null;
@@ -426,7 +440,9 @@
         hubState.activeThread = null;
       }
       if (!hubState.activeThreadId && hubState.chatThreads.length && !hubState.activeThread) {
-        await loadChatThread(hubState.chatThreads[0].id);
+        const savedId = readLastThreadId();
+        const targetId = savedId && hubState.chatThreads.some((t) => t.id === savedId) ? savedId : hubState.chatThreads[0].id;
+        await loadChatThread(targetId);
       }
     }
   }
@@ -1044,10 +1060,13 @@
                   <h3 class="ai-chat-active-title">${esc(activeThread ? activeThread.title : 'New Conversation')}</h3>
                   ${activeThread ? `<button type="button" class="ai-thread-icon-btn" id="btn-active-chat-rename" title="Rename conversation" aria-label="Rename conversation">&#9998;</button>` : ''}
                 </div>
-                <span class="ai-chat-active-sub">Multi-turn memory · Constant rules auto-applied · Saved in <code>data/</code></span>
+                <span class="ai-chat-active-sub">${hubState.useMemory !== false ? (messages.length ? `Continuing conversation · ${Math.min(messages.length, 24)} msg(s) in memory · Saved in <code>data/</code>` : 'Conversation memory active · Constant branch rules auto-applied') : 'Memory paused for next message · Click Memory pill to resume'}</span>
               </div>
             </div>
             <div class="ai-chat-badges">
+              <button type="button" class="btn btn-xs ai-memory-pill ${hubState.useMemory !== false ? 'is-on' : 'is-off'}" id="btn-ai-memory-toggle" title="Toggle conversation memory and multi-turn continuation">
+                <span class="ai-memory-dot" aria-hidden="true"></span>${hubState.useMemory !== false ? `Memory On${messages.length ? ` (${Math.min(messages.length, 24)})` : ''}` : 'Memory Off'}
+              </button>
               <button type="button" class="btn btn-xs" id="btn-inline-open-gemini">
                 <span class="badge ${badge.cls}" style="margin-right:4px">${esc(badge.text)}</span>
                 ${g.enabled ? esc(g.model) : 'Setup Gemini'}
@@ -1473,6 +1492,7 @@
     function startNewChat() {
       hubState.activeThreadId = '';
       hubState.activeThread = null;
+      saveLastThreadId('');
       hubState.pendingFile = null;
       hubState.selectedReportId = '';
       hubState.composerDraft = '';
@@ -1480,6 +1500,15 @@
       refreshHubInPlace();
       const inp = document.getElementById('ai-hub-ask-input');
       if (inp) inp.focus();
+    }
+
+    const memToggleBtn = root.querySelector('#btn-ai-memory-toggle');
+    if (memToggleBtn) {
+      memToggleBtn.addEventListener('click', () => {
+        hubState.useMemory = hubState.useMemory === false;
+        toast(hubState.useMemory ? 'Conversation memory enabled — assistant will remember earlier messages.' : 'Conversation memory paused for next message.');
+        refreshHubInPlace();
+      });
     }
 
     const newChatBtn = root.querySelector('#btn-chat-new');
@@ -1666,6 +1695,7 @@
             message: q,
             month: window.HRMS_ACTIVE_MONTH?.() || '',
             thread_id: hubState.activeThreadId || '',
+            use_memory: hubState.useMemory !== false,
             file_base64: fileSnap ? fileSnap.base64 : '',
             filename: fileSnap ? fileSnap.name : '',
             report_id: reportSnap
@@ -1675,6 +1705,7 @@
           if (r.data.thread) {
             hubState.activeThread = r.data.thread;
             hubState.activeThreadId = r.data.thread.id;
+            saveLastThreadId(r.data.thread.id);
           }
           if (Array.isArray(r.data.chat_threads)) {
             hubState.chatThreads = r.data.chat_threads;

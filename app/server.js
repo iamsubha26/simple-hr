@@ -1091,7 +1091,8 @@ const server = http.createServer(async (req, res) => {
           fileBase64: body.file_base64 || '',
           filename: body.filename || '',
           reportId: body.report_id || '',
-          threadId: body.thread_id || ''
+          threadId: body.thread_id || '',
+          useMemory: body.use_memory !== false
         });
         return sendJson(res, 200, result);
       } catch (err) {

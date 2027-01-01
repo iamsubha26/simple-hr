@@ -28,8 +28,8 @@ const DEFAULT_LOGS_PATH = path.join(DATA_DIR, 'ai_gemini_logs.jsonl');
 const DEFAULT_CHAT_HISTORY_PATH = path.join(DATA_DIR, 'ai_chat_history.json');
 const MAX_LOG_ENTRIES = 200;
 const MAX_CHAT_THREADS = 50;
-const MAX_MESSAGES_PER_THREAD = 60;
-const MAX_CONTEXT_TURNS = 8;
+const MAX_MESSAGES_PER_THREAD = 80;
+const MAX_CONTEXT_TURNS = 24;
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const DEPRECATED_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-2.0-flash-lite']);
@@ -981,7 +981,7 @@ function buildSafeCompanyContext(store, activeMonth = '', reportId = '') {
   };
 }
 
-function buildGeminiPrompts({ message, context, activeRules, parsedFile }) {
+function buildGeminiPrompts({ message, context, activeRules, parsedFile, conversationMemory = null }) {
   const globalRules = activeRules.filter((r) => r.scope !== 'branch');
   const branchRules = activeRules.filter((r) => r.scope === 'branch');
 
@@ -995,9 +995,25 @@ function buildGeminiPrompts({ message, context, activeRules, parsedFile }) {
       : 'Branch-Wise Rules: None configured.'
   ].join('\n\n');
 
+  const memoryGuidance = conversationMemory && conversationMemory.total_prior_messages > 0
+    ? [
+        '=== CONVERSATION MEMORY & CONTINUATION ===',
+        `You are continuing an ongoing conversation ("${conversationMemory.thread_title || 'Saved Chat'}", ${conversationMemory.total_prior_messages} earlier message(s)).`,
+        'Always remember and build upon prior messages, earlier uploaded attendance files, branch calculations, and proposed fixes in this thread.',
+        'When the user gives follow-up instructions like "now change that", "recalculate for that branch", "what about him", or "apply that instead", resolve references seamlessly from conversation history without asking them to repeat earlier data.',
+        conversationMemory.prior_files && conversationMemory.prior_files.length
+          ? `Files previously discussed in this thread: ${conversationMemory.prior_files.join(', ')}`
+          : '',
+        conversationMemory.earlier_summary
+          ? `Earlier thread summary (older than recent window):\n${conversationMemory.earlier_summary}`
+          : ''
+      ].filter(Boolean).join('\n')
+    : '';
+
   const systemInstruction = [
     'You are the Simple HR Smart Assistant powered by Gemini API inside a full Indian HRMS & Payroll ERP.',
     'You MUST strictly obey all Constant AI Behavior Rules (both Global and Branch-Wise) on every request, file analysis, attendance calculation, late-mark calculation, ERP fix, and report review.',
+    'Maintain seamless multi-turn conversation continuity: remember prior questions, answers, uploaded attendance tables, branch summaries, and proposed fixes from this chat thread.',
     'When a biometric or attendance Excel/CSV file is attached:',
     '1. Detect the file layout automatically (even messy device exports like ONtime, Secureye, matrix sheets, or punch logs).',
     '2. Match each person in the file to the company employee list by employee code or closest name.',
@@ -1052,12 +1068,13 @@ function buildGeminiPrompts({ message, context, activeRules, parsedFile }) {
   const userPayload = {
     user_command: String(message || '').trim() || (parsedFile ? 'Analyze this uploaded attendance file, rearrange the data cleanly, and calculate attendance, late marks, and payable days branch-wise using my constant rules.' : 'Check my full ERP health, highlight any issues, and propose 1-click fixes.'),
     constant_rules_count: activeRules.length,
+    conversation_memory: conversationMemory || null,
     company_context: context,
     uploaded_file: parsedFile || null
   };
 
   return {
-    systemInstruction: `${systemInstruction}\n\n${rulesBlock}`,
+    systemInstruction: [systemInstruction, rulesBlock, memoryGuidance].filter(Boolean).join('\n\n'),
     userPrompt: JSON.stringify(userPayload)
   };
 }
@@ -1183,29 +1200,81 @@ function clearChatHistory(historyPath = DEFAULT_CHAT_HISTORY_PATH) {
   return { ok: true, threads: [] };
 }
 
-function buildHistoryContents(thread) {
-  if (!thread || !Array.isArray(thread.messages) || !thread.messages.length) return [];
-  const recent = thread.messages.slice(-MAX_CONTEXT_TURNS);
-  const out = [];
+function summarizeAssistantTurnForMemory(m) {
+  const r = m.result || {};
+  const pieces = [
+    r.title ? `Title: ${r.title}` : '',
+    r.summary ? `Answer: ${r.summary}` : (m.text || ''),
+    r.file_info && r.file_info.filename ? `Analyzed File: ${r.file_info.filename} (${r.file_info.total_rows || 0} rows)` : '',
+    Array.isArray(r.bullets) && r.bullets.length ? `Key Points: ${r.bullets.slice(0, 6).join('; ')}` : ''
+  ];
+  const bSum = Array.isArray(r.branch_summary) && r.branch_summary.length ? r.branch_summary : (Array.isArray(r.department_summary) ? r.department_summary : []);
+  if (bSum.length) {
+    pieces.push('Branch Summary: ' + bSum.slice(0, 10).map((b) => `${b.branch || b.department || 'Branch'} (${b.employees || 0} staff, lates ${b.total_late_marks || 0}, ded ${b.total_deduction_days || 0}d, avg pay ${b.avg_payable_days || 0}d)`).join(' | '));
+  }
+  if (Array.isArray(r.rearranged_attendance) && r.rearranged_attendance.length) {
+    const compactRows = r.rearranged_attendance.slice(0, 25).map((row) =>
+      `${row.employee_name || row.employee_code || 'Staff'} [${row.branch || '-'}] P:${row.present_days} A:${row.absent_days} L:${row.late_marks} Ded:${row.late_deduction_days} Pay:${row.payable_days}`
+    );
+    pieces.push(`Rearranged Attendance (${r.rearranged_attendance.length} rows): ${compactRows.join('; ')}`);
+  }
+  if (Array.isArray(r.proposed_fixes) && r.proposed_fixes.length) {
+    pieces.push('Proposed Fixes: ' + r.proposed_fixes.slice(0, 8).map((f) => `${f.label || f.type} (${f.field}=${JSON.stringify(f.new_value)})`).join('; '));
+  }
+  return pieces.filter(Boolean).join('\n').slice(0, 2800);
+}
+
+function buildConversationMemory(thread, maxTurns = MAX_CONTEXT_TURNS) {
+  if (!thread || !Array.isArray(thread.messages) || !thread.messages.length) {
+    return { historyContents: [], memoryMeta: null };
+  }
+  const allMsgs = thread.messages;
+  const cutoff = Math.max(0, allMsgs.length - maxTurns);
+  const older = allMsgs.slice(0, cutoff);
+  const recent = allMsgs.slice(cutoff);
+  const priorFiles = [];
+  for (const m of allMsgs) {
+    if (m.filename && !priorFiles.includes(m.filename)) priorFiles.push(m.filename);
+    if (m.result && m.result.file_info && m.result.file_info.filename && !priorFiles.includes(m.result.file_info.filename)) {
+      priorFiles.push(m.result.file_info.filename);
+    }
+  }
+  const earlierSummary = older.length
+    ? older.slice(-12).map((m) => {
+        if (m.role === 'user') return `User: ${String(m.text || '').slice(0, 140)}${m.filename ? ` [${m.filename}]` : ''}`;
+        return `Assistant: ${String((m.result && m.result.summary) || m.text || '').slice(0, 180)}`;
+      }).join('\n').slice(0, 1400)
+    : '';
+
+  const historyContents = [];
   for (const m of recent) {
     if (m.role === 'user') {
       const parts = [String(m.text || '').trim()];
       if (m.filename) parts.push(`[Attached file: ${m.filename}]`);
       if (m.report_id) parts.push(`[Attached report: ${m.report_id}]`);
       const txt = parts.filter(Boolean).join(' ');
-      if (txt) out.push({ role: 'user', parts: [{ text: txt }] });
+      if (txt) historyContents.push({ role: 'user', parts: [{ text: txt }] });
     } else if (m.role === 'assistant') {
-      const r = m.result || {};
-      const summaryPieces = [
-        r.title ? `Title: ${r.title}` : '',
-        r.summary ? `Answer: ${r.summary}` : (m.text || ''),
-        Array.isArray(r.bullets) && r.bullets.length ? `Points: ${r.bullets.slice(0, 5).join('; ')}` : ''
-      ].filter(Boolean);
-      const txt = summaryPieces.join('\n').slice(0, 1400);
-      if (txt) out.push({ role: 'model', parts: [{ text: txt }] });
+      const txt = summarizeAssistantTurnForMemory(m);
+      if (txt) historyContents.push({ role: 'model', parts: [{ text: txt }] });
     }
   }
-  return out;
+
+  return {
+    historyContents,
+    memoryMeta: {
+      thread_id: thread.id,
+      thread_title: thread.title || 'Saved Chat',
+      total_prior_messages: allMsgs.length,
+      memory_turns_sent: historyContents.length,
+      prior_files: priorFiles.slice(-6),
+      earlier_summary: earlierSummary
+    }
+  };
+}
+
+function buildHistoryContents(thread) {
+  return buildConversationMemory(thread).historyContents;
 }
 
 function appendChatExchange({ threadId = '', userMessage = '', filename = '', reportId = '', assistantResult = null, historyPath = DEFAULT_CHAT_HISTORY_PATH }) {
@@ -1257,6 +1326,7 @@ async function runGeminiAssistantChat({
   filename = '',
   reportId = '',
   threadId = '',
+  useMemory = true,
   configPath = DEFAULT_CONFIG_PATH,
   rulesPath = DEFAULT_RULES_PATH,
   logsPath = DEFAULT_LOGS_PATH,
@@ -1273,7 +1343,9 @@ async function runGeminiAssistantChat({
   if (threadId) {
     try { existingThread = getChatThread(threadId, historyPath).thread; } catch (err) { console.warn('[Gemini] Thread lookup warning:', err.message); }
   }
-  const historyContents = buildHistoryContents(existingThread);
+  const memBundle = useMemory !== false ? buildConversationMemory(existingThread) : { historyContents: [], memoryMeta: null };
+  const historyContents = memBundle.historyContents;
+  const conversationMemory = memBundle.memoryMeta;
 
   let parsedFile = null;
   if (fileBase64) {
@@ -1309,6 +1381,8 @@ async function runGeminiAssistantChat({
       rules_applied: activeRules.map((r) => ({ id: r.id, title: r.title, scope: r.scope, branch: r.branch || '' })),
       active_month: context.active_month,
       target_view: localAns.target_view || 'ai',
+      memory_enabled: useMemory !== false,
+      memory_turns_used: historyContents.length,
       latency_ms: Date.now() - t0
     };
     const persisted = appendChatExchange({
@@ -1322,7 +1396,7 @@ async function runGeminiAssistantChat({
     return { ...fallbackResult, thread_id: persisted.thread.id, thread: persisted.thread, chat_threads: persisted.threads };
   }
 
-  const { systemInstruction, userPrompt } = buildGeminiPrompts({ message, context, activeRules, parsedFile });
+  const { systemInstruction, userPrompt } = buildGeminiPrompts({ message, context, activeRules, parsedFile, conversationMemory });
   const { res: apiRes } = await callGeminiWithFailover({
     model: normalizeGeminiModel(cfg.model),
     systemInstruction,
@@ -1413,6 +1487,8 @@ async function runGeminiAssistantChat({
     rules_applied: activeRules.map((r) => ({ id: r.id, title: r.title, scope: r.scope, branch: r.branch || '' })),
     active_month: context.active_month,
     target_view: String(data.target_view || (rearranged.length ? 'attendance' : 'ai')),
+    memory_enabled: useMemory !== false,
+    memory_turns_used: historyContents.length,
     latency_ms: Date.now() - t0
   };
 
