@@ -1,6 +1,6 @@
 # HRMS & Payroll v2.0 — Full Enterprise Audit, QA, QC & Testing Report
 
-- **Generated:** 2027-01-01T14:50:56.628Z
+- **Generated:** 2027-01-01T15:36:08.210Z
 - **Platform Tested:** darwin (arm64) · Node v22.24.0
 - **Portable Root:** `/Volumes/Subha_NVME/payroll`
 - **Final QC Release Score:** **100 / 100** — **PASS (PRODUCTION READY)**
@@ -11,7 +11,7 @@
 | Team Leader | Weight | Passed | Failed | Score |
 |---|---:|---:|---:|---:|
 | Testing Team Leader (Functional, Concurrency, Stress & Crypto) | 30 | 9 | 0 | **30/30** |
-| Audit Team Leader (Security, RBAC, PII Vault & SSD Isolation) | 30 | 9 | 0 | **30/30** |
+| Audit Team Leader (Security, RBAC, PII Vault & SSD Isolation) | 30 | 10 | 0 | **30/30** |
 | QA Team Leader (Cross-OS Portability & Zero-Config Auto-Setup) | 25 | 9 | 0 | **25/25** |
 | QC Team Leader (Zero-Defect Release Readiness & Data Integrity) | 15 | 20 | 0 | **15/15** |
 
@@ -19,14 +19,14 @@
 
 ### Testing Team Leader (Functional, Concurrency, Stress & Crypto)
 - **[PASS]** Core Phase 1–5 + R&D regression suite passes 100% — 26/26 passed (0 failed)
-- **[PASS]** High-concurrency stress test (60 parallel HTTP reads < 2s, 0 errors) — 60 parallel requests in 438ms
+- **[PASS]** High-concurrency stress test (60 parallel HTTP reads < 2s, 0 errors) — 60 parallel requests in 428ms
 - **[PASS]** Malformed JSON body rejected cleanly with 400 (no server crash) — 400 Bad Request
 - **[PASS]** Path traversal attack (../../etc/passwd) blocked cleanly — Blocked with HTTP 403
 - **[PASS]** Biometric system cleanly removed (all legacy biometric routes return 404) — Zero biometric files or active endpoints remain
 - **[PASS]** Unknown API route returns structured 404 JSON — 404 JSON
 - **[PASS]** Fix #1: Unified Payroll Math (Single Source of Truth + /payroll_math.js) — Node/Browser parity verified (9 PTax oracle edges + Reverse CTC 20000 <= 20000)
 - **[PASS]** Fix #10: Dedicated Core Engine Unit Test Suite (tests/unit_core_engines.js) — 7/7 isolated core engine unit tests passed
-- **[PASS]** Superpower AI Audit: On-Device AI Intelligence Hub, Self-Learning Brain, Q&A, Zero PII Leak & ESS RBAC — 100% Superpower AI Audit PASS (4 errors in 3ms, Q&A 13ms, ESS 403, CSRF 403, 0 PII leaks, 0 cloud URLs)
+- **[PASS]** Superpower AI Audit: On-Device AI Intelligence Hub, Self-Learning Brain, Q&A, Zero PII Leak & ESS RBAC — 100% Superpower AI Audit PASS (4 errors in 3ms, Q&A 11ms, ESS 403, CSRF 403, 0 PII leaks, 0 cloud URLs)
 
 ### Audit Team Leader (Security, RBAC, PII Vault & SSD Isolation)
 - **[PASS]** ESS role strictly isolated to own employee record only — ESS sees only 1 self record, audit blocked (403)
@@ -35,13 +35,14 @@
 - **[PASS]** Zero Internal Drive Isolation script passes — 0 bytes on internal drive
 - **[PASS]** Security headers present on static & API responses (CSP, X-Frame-Options, nosniff) — All hardened headers verified
 - **[PASS]** Fix #5: Zero Native Dialogs & Zero Inline HTML on*= Handlers (Strict CSP) — 0 native dialogs, 0 inline handlers across 5 frontend files
-- **[PASS]** Fix #7: HTTP Slowloris Timeouts & Sanitized 500 Error Responses — Timeouts (15000/30000/5000ms) + sanitized 500 verified
+- **[PASS]** Fix #7: HTTP Slowloris Timeouts & Sanitized 500 Error Responses — Timeouts (15000/55000/5000ms) + sanitized 500 verified
 - **[PASS]** Fix #8: Bounded Session Store, Expiry Pruner & Password-Change Revocation — Session cap (250), pruner & password revocation verified
 - **[PASS]** Unified Cloud Sync (Google Drive OAuth + Sync Folder) RBAC, CSRF, Encryption & UI Gate — Cloud Sync PASS (AES-256-GCM + scrypt verified, ESS 403, CSRF 403, Super Admin 200, 0 local sync folders detected)
+- **[PASS]** Gemini API Smart Assistant & Constant Dept Rules RBAC, CSRF, Encrypted Key & UI Gate — Gemini API Smart Assistant PASS (ESS 403, CSRF 403, Admin 200, 0 raw key leaks, UI & CSS verified)
 
 ### QA Team Leader (Cross-OS Portability & Zero-Config Auto-Setup)
-- **[PASS]** Zero external npm dependencies across all app/ and scripts/ JS files — 23 JS files audited, 0 external deps
-- **[PASS]** All JS files pass Node.js syntax check (node --check) — 23 JS files syntax-clean
+- **[PASS]** Zero external npm dependencies across all app/ and scripts/ JS files — 24 JS files audited, 0 external deps
+- **[PASS]** All JS files pass Node.js syntax check (node --check) — 24 JS files syntax-clean
 - **[PASS]** All 3 OS One-Click Zero-Config Launchers exist (macOS, Windows, Linux) — macOS (.command) + Windows (.bat) + Linux (.sh) + universal JS
 - **[PASS]** Zero hardcoded user home paths (/Users/ or C:\Users\) in app/ source code — 100% relative portable paths
 - **[PASS]** Zero-Config JSON ACID fallback works cleanly even without PostgreSQL installed — 66 employees loaded via portable store layer
@@ -51,7 +52,7 @@
 - **[PASS]** Fix #9: Static Cache-Control Headers & Clean app/ Hygiene — HTML no-store, static max-age & clean app/ directory verified
 
 ### QC Team Leader (Zero-Defect Release Readiness & Data Integrity)
-- **[PASS]** index.html cache-busting (?v=52), Material 3 navigation chrome & zero biometric scripts — All assets aligned on ?v=52 + Back/Breadcrumb/Mobile Drawer wired + zero biometric scripts
+- **[PASS]** index.html cache-busting (?v=53), Material 3 navigation chrome & zero biometric scripts — All assets aligned on ?v=53 + Back/Breadcrumb/Mobile Drawer wired + zero biometric scripts
 - **[PASS]** Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified — 1-file .zip export, SHA-256 tamper rejection, full Device-A->B restore & UI controls verified
 - **[PASS]** Company Creation, Branch Manager, Logo Upload & First-Time Onboarding Gate verified end-to-end — First-time company gate, SVG XSS guard, logo upload & branch CRUD passed
 - **[PASS]** Multi-Company Global Switcher, Per-Company Workspace Isolation & Inactive-Company Branch CRUD verified — Per-company workspace isolation, instant switching, inactive-company branch CRUD & global sidebar switcher verified
@@ -69,7 +70,7 @@
 - **[PASS]** UI exposes Bulk Upload/Export/Edit, History Navigation, Back Button & Material 3 styles — Bulk Hub, History/Back Navigation, Breadcrumbs & Material 3 styles verified
 - **[PASS]** On-Device AI Fixer enforces 127.0.0.1 loopback only (zero external cloud endpoints) — Zero external AI cloud endpoints
 - **[PASS]** Fix #3: Explicit schema_version Migrations (v0->v3 Idempotent + /api/health) — v0->v3 idempotent migration + /api/health verified
-- **[PASS]** Fix #4: Zero Empty Catch Blocks Across app/ — 0 empty catches across 20 app JS files
+- **[PASS]** Fix #4: Zero Empty Catch Blocks Across app/ — 0 empty catches across 21 app JS files
 - **[PASS]** Fix #6: Corrupted Store Auto-Recovery & 10 MB Audit Log Rotation — Corrupt-store quarantine/recovery + 10 MB audit rotation verified
 
 ## Cross-OS One-Click Auto-Configuration Matrix

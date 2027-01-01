@@ -326,12 +326,12 @@ function listJsFiles(dir, out = []) {
   // 4. QC TEAM LEADER (ZERO-DEFECT RELEASE GATE)
   // =========================================================================
   console.log(`\n[4/4] ${pillars.qc.name}`);
-  await check('qc', 'index.html cache-busting (?v=52), Material 3 navigation chrome & zero biometric scripts', () => {
+  await check('qc', 'index.html cache-busting (?v=53), Material 3 navigation chrome & zero biometric scripts', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=52') && html.includes('payroll_math.js?v=52') && html.includes('modules_extra.js?v=52') && html.includes('ai_sentinel_ui.js?v=52') && html.includes('cloud_sync_ui.js?v=52') && html.includes('app.js?v=52'));
+    assert.ok(html.includes('styles.css?v=53') && html.includes('payroll_math.js?v=53') && html.includes('modules_extra.js?v=53') && html.includes('ai_sentinel_ui.js?v=53') && html.includes('cloud_sync_ui.js?v=53') && html.includes('app.js?v=53'));
     assert.ok(html.includes('id="btn-nav-back"') && html.includes('id="breadcrumb-bar"') && html.includes('id="btn-mobile-menu"') && html.includes('id="rail-backdrop"'));
     assert.ok(!html.includes('biometric_hub_ui.js') && !html.includes('data-view="biometric"'));
-    return 'All assets aligned on ?v=52 + Back/Breadcrumb/Mobile Drawer wired + zero biometric scripts';
+    return 'All assets aligned on ?v=53 + Back/Breadcrumb/Mobile Drawer wired + zero biometric scripts';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
@@ -520,7 +520,7 @@ function listJsFiles(dir, out = []) {
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=52') && html.includes('icon-192.png?v=52') && html.includes('manifest.json?v=52') && html.includes('v3.7 Final Build'));
+    assert.ok(html.includes('favicon.png?v=53') && html.includes('icon-192.png?v=53') && html.includes('manifest.json?v=53') && html.includes('v3.7 Final Build'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
@@ -1019,6 +1019,51 @@ function listJsFiles(dir, out = []) {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  await check('audit', 'Gemini API Smart Assistant & Constant Dept Rules RBAC, CSRF, Encrypted Key & UI Gate', async () => {
+    const sec = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'security'));
+    // 1. ESS role blocked (403) from Gemini meta, config & rules
+    const essSess = sec.createSession({ id: 'gem-ess', username: 'gem_ess', display_name: 'ESS', role: 'ess', employee_ref: 'e1' });
+    const essCookie = essSess.cookieHeader.split(';')[0];
+    const essMeta = await invokeServer({ method: 'GET', path: '/api/ai/gemini/meta', headers: { cookie: essCookie } });
+    assert.equal(essMeta.status, 403, 'ESS role must be blocked from /api/ai/gemini/meta');
+    const essRules = await invokeServer({ method: 'GET', path: '/api/ai/rules', headers: { cookie: essCookie } });
+    assert.equal(essRules.status, 403, 'ESS role must be blocked from /api/ai/rules');
+    sec.destroyUserSessions('gem_ess');
+
+    // 2. Super Admin GET /api/ai/gemini/meta returns 200 with zero raw api_key exposure
+    const admSess = sec.createSession({ id: 'gem-adm', username: 'gem_adm', display_name: 'Admin', role: 'super_admin' });
+    const admCookie = admSess.cookieHeader.split(';')[0];
+    const metaRes = await invokeServer({ method: 'GET', path: '/api/ai/gemini/meta', headers: { cookie: admCookie } });
+    assert.equal(metaRes.status, 200, 'Super Admin must access /api/ai/gemini/meta');
+    assert.equal(metaRes.json.ok, true);
+    assert.ok(metaRes.json.gemini && metaRes.json.rules && Array.isArray(metaRes.json.departments), 'Meta must return gemini, rules & departments');
+    assert.equal(metaRes.json.gemini.api_key, undefined, 'Raw api_key must never be returned');
+    assert.equal(metaRes.json.gemini.api_key_enc, undefined, 'Encrypted api_key_enc must never be returned');
+
+    // 3. CSRF enforcement on POST /api/ai/rules and POST /api/ai/gemini/config
+    const noCsrfRule = await invokeServer({
+      method: 'POST', path: '/api/ai/rules',
+      headers: { cookie: admCookie },
+      body: { title: 'Blocked', scope: 'global', instruction: 'Test' }
+    });
+    assert.equal(noCsrfRule.status, 403, 'POST /api/ai/rules must require CSRF token');
+    const noCsrfCfg = await invokeServer({
+      method: 'POST', path: '/api/ai/gemini/config',
+      headers: { cookie: admCookie },
+      body: { model: 'gemini-2.5-flash' }
+    });
+    assert.equal(noCsrfCfg.status, 403, 'POST /api/ai/gemini/config must require CSRF token');
+    sec.destroyUserSessions('gem_adm');
+
+    // 4. UI & CSS wiring verification
+    const uiJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'ai_sentinel_ui.js'), 'utf8');
+    const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
+    assert.ok(uiJs.includes('ai-excel-upload') && uiJs.includes('ai-rule-form') && uiJs.includes('ai-gemini-config-form'), 'Smart Assistant UI missing Gemini chat/file/rules controls');
+    assert.ok(css.includes('.ai-rule-card') && css.includes('.ai-test-banner'), 'styles.css missing Gemini Assistant & Constant Rules styles');
+
+    return 'Gemini API Smart Assistant PASS (ESS 403, CSRF 403, Admin 200, 0 raw key leaks, UI & CSS verified)';
   });
 
   // Compute Weighted Release Score

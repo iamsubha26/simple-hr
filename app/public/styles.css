@@ -5578,3 +5578,172 @@ nav button.nav-btn.active .nav-ic {
     padding: 22px 18px;
   }
 }
+
+/* ============================================================================
+   Gemini API Smart Assistant, Excel Analyzer & Constant Behavior Rules UI
+   ============================================================================ */
+.ai-chat-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.ai-chat-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ai-chat-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ai-composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ai-file-btn {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ai-report-select {
+  min-width: 210px;
+  max-width: 100%;
+}
+.ai-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid rgba(13, 110, 82, 0.25);
+}
+.ai-file-clear {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.ai-meta-strip {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 4px 0 6px;
+}
+.ai-rules-applied-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 6px 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.ai-dept-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  margin: 10px 0 12px;
+}
+.ai-preview-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.ai-preview-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.ai-fix-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ai-fix-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.ai-rule-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+}
+.ai-rule-form textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 76px;
+  line-height: 1.5;
+}
+.ai-rule-form-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.ai-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.ai-rules-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ai-rule-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+}
+.ai-rule-card.ai-rule-paused {
+  opacity: 0.72;
+  border-left-color: var(--muted);
+}
+.ai-test-banner {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+.ai-test-banner.ok {
+  background: var(--accent-soft);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: var(--ink);
+}
+.ai-test-banner.err {
+  background: var(--risk-bg);
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  color: var(--risk-ink);
+}

@@ -46,6 +46,12 @@ const {
 const { detectLocalAiProviders, fixEmployeeRowsWithLocalAi } = require('./lib/local_ai_fixer');
 const { runSentinelScan, recordSentinelFeedback, loadBrain, summarizeBrain, answerDatabaseQuestion } = require('./lib/ai_sentinel_engine');
 const {
+  getSanitizedGeminiConfig, saveGeminiConfig, testGeminiConnection,
+  listBehaviorRules, createBehaviorRule, updateBehaviorRule, deleteBehaviorRule,
+  runGeminiAssistantChat, applyAttendancePlanToStore, applyProposedFixesToStore,
+  getAssistantMeta
+} = require('./lib/gemini_assistant_engine');
+const {
   ensureCompaniesModel, getActiveCompany, getAllCompanyStats, createCompany, updateCompany,
   activateCompany, deleteCompany, addBranch, updateBranch, deleteBranch,
   addDepartment, updateDepartment, deleteDepartment
@@ -899,6 +905,136 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, ans.ok ? 200 : 400, ans);
     }
 
+    // 10b-3. Gemini API Assistant, Constant Behavior Rules & Excel Attendance Analyzer
+    if (req.method === 'GET' && pathname === '/api/ai/gemini/meta') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      return sendJson(res, 200, getAssistantMeta(readRawStore()));
+    }
+
+    if (req.method === 'GET' && pathname === '/api/ai/gemini/config') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      return sendJson(res, 200, { ok: true, config: getSanitizedGeminiConfig() });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/ai/gemini/config') {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      try {
+        const config = saveGeminiConfig(body || {});
+        appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'gemini_config_updated', entity_type: 'ai_gemini', details: { model: config.model, enabled: config.enabled, has_api_key: config.has_api_key } });
+        return sendJson(res, 200, { ok: true, config });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/ai/gemini/test') {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const result = await testGeminiConnection({ apiKey: body.api_key || '', model: body.model || '' });
+      return sendJson(res, result.ok ? 200 : 400, { ...result, config: getSanitizedGeminiConfig() });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/ai/rules') {
+      const sess = requireAuth(req, res, 'view_all');
+      if (!sess) return;
+      return sendJson(res, 200, listBehaviorRules());
+    }
+
+    if (req.method === 'POST' && pathname === '/api/ai/rules') {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      try {
+        const out = createBehaviorRule(body || {});
+        appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'ai_rule_created', entity_type: 'ai_rule', entity_id: out.rule.id, details: { scope: out.rule.scope, department: out.rule.department, title: out.rule.title } });
+        return sendJson(res, 200, out);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if ((req.method === 'PUT' || req.method === 'DELETE') && /^\/api\/ai\/rules\/[^/]+$/.test(pathname)) {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      const ruleId = decodeURIComponent(pathname.slice('/api/ai/rules/'.length));
+      try {
+        if (req.method === 'PUT') {
+          const body = await readBody(req);
+          const out = updateBehaviorRule(ruleId, body || {});
+          appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'ai_rule_updated', entity_type: 'ai_rule', entity_id: ruleId });
+          return sendJson(res, 200, out);
+        }
+        const out = deleteBehaviorRule(ruleId);
+        appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'ai_rule_deleted', entity_type: 'ai_rule', entity_id: ruleId });
+        return sendJson(res, 200, out);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/ai/gemini/chat') {
+      const sess = requireAuth(req, res, 'view_all', true);
+      if (!sess) return;
+      const body = await readBody(req, 20 * 1024 * 1024);
+      try {
+        const result = await runGeminiAssistantChat({
+          store: readRawStore(),
+          message: body.message || body.question || '',
+          month: body.month || '',
+          fileBase64: body.file_base64 || '',
+          filename: body.filename || '',
+          reportId: body.report_id || ''
+        });
+        return sendJson(res, 200, result);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/ai/gemini/apply-attendance') {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = readRawStore();
+      try {
+        const applied = applyAttendancePlanToStore(store, { month: body.month || '', rows: body.rows || [] });
+        saveStoreACID(store, sess.user.username, sess.user.role, {
+          auditAction: 'ai_attendance_applied',
+          auditReason: `Applied Gemini rearranged attendance for ${applied.month}: ${applied.updated_count} updated, ${applied.created_count} created`
+        });
+        notifyLocalDataChanged(sess.user.username);
+        return sendJson(res, 200, applied);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/ai/gemini/apply-fixes') {
+      const sess = requireAuth(req, res, 'edit_employees', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = readRawStore();
+      try {
+        const applied = applyProposedFixesToStore(store, { month: body.month || '', fixes: body.fixes || [] });
+        if (applied.applied_count > 0) {
+          saveStoreACID(store, sess.user.username, sess.user.role, {
+            bypassLockCheck: true,
+            auditAction: 'ai_proposed_fixes_applied',
+            auditReason: `Applied ${applied.applied_count} Gemini assistant fix(es)`
+          });
+          notifyLocalDataChanged(sess.user.username);
+        }
+        return sendJson(res, 200, applied);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
 
     // 10g. Employee Bulk Suite: Sample Excel, Bulk Export Excel, Bulk Upload/Import/Update + On-Device AI Fix + Bulk Edit
     if (req.method === 'GET' && pathname === '/api/employees/bulk/sample-xlsx') {
@@ -1399,7 +1535,7 @@ const server = http.createServer(async (req, res) => {
 
 // Slowloris & Socket Exhaustion Timeouts
 server.headersTimeout = 15000;
-server.requestTimeout = 30000;
+server.requestTimeout = 55000;
 server.keepAliveTimeout = 5000;
 
 

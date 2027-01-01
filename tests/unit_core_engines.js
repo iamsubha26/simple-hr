@@ -338,4 +338,145 @@ test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and exp
   assert.equal(typeof sandbox.render, 'function', 'render must be defined');
 });
 
-console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);
+// 19. Gemini API Assistant, Encrypted Key Storage, Constant Department Rules & Excel Applier
+(async () => {
+  const gemini = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'gemini_assistant_engine'));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'simplehr-gem-'));
+  const cfgPath = path.join(tmpDir, 'ai_gemini_config.json');
+  const rulesPath = path.join(tmpDir, 'ai_behavior_rules.json');
+  try {
+    // 1. Encrypted API key save/mask/decrypt & zero plaintext on disk
+    const fakeKey = 'AIzaSyTESTKEY1234567890ABCDEFGH';
+    const saved = gemini.saveGeminiConfig({ api_key: fakeKey, model: 'gemini-2.5-flash', enabled: true }, cfgPath);
+    assert.equal(saved.enabled, true);
+    assert.equal(saved.has_api_key, true);
+    assert.ok(saved.masked_api_key.startsWith('AIza') && saved.masked_api_key.endsWith('EFGH'));
+    const rawDisk = fs.readFileSync(cfgPath, 'utf8');
+    assert.ok(!rawDisk.includes(fakeKey), 'API key must never be stored in plaintext');
+    assert.ok(rawDisk.includes('enc:'), 'API key must be AES-256-GCM encrypted with enc: prefix');
+    if (process.platform !== 'win32') {
+      assert.equal((fs.statSync(cfgPath).mode & 0o777).toString(8), '600', 'Gemini config must be 0600');
+    }
+    assert.equal(gemini.getDecryptedApiKey(cfgPath), fakeKey);
+
+    // 2. Constant AI Behavior Rules CRUD (Global + Department-Wise, Edit, Pause, Delete)
+    const r1 = gemini.createBehaviorRule({
+      title: 'Global Late Rule',
+      scope: 'global',
+      category: 'attendance',
+      instruction: '3 late marks equal 0.5 day salary deduction across all departments.'
+    }, rulesPath);
+    const r2 = gemini.createBehaviorRule({
+      title: 'Sales Field Grace',
+      scope: 'department',
+      department: 'Sales',
+      category: 'attendance',
+      instruction: 'Sales gets 30 minutes grace time before counting a late mark.'
+    }, rulesPath);
+    assert.equal(r2.total_count, 2);
+    assert.equal(r2.active_count, 2);
+
+    const upd = gemini.updateBehaviorRule(r2.rule.id, { is_active: false }, rulesPath);
+    assert.equal(upd.active_count, 1);
+    gemini.updateBehaviorRule(r2.rule.id, { is_active: true, instruction: 'Sales gets 20 minutes grace time.' }, rulesPath);
+    assert.equal(gemini.getActiveBehaviorRules(rulesPath).length, 2);
+
+    // 3. Mocked Gemini Chat with CSV upload, Constant Rules injection & Zero-PII check
+    const store = {
+      meta: { active_company_id: 'cmp_1', setup_completed: true, company_name: 'Unit Co' },
+      companies: [{ id: 'cmp_1', name: 'Unit Co', branches: [{ id: 'b1', name: 'Kolkata', is_hq: true }], departments: [{ id: 'd1', name: 'Sales' }] }],
+      policies: { branches: [{ name: 'Kolkata', target_days: 26, extra_work_cap: 2, cap_enabled: true }] },
+      employees: [
+        {
+          id: 'emp_1', code: 'E01', name: 'Asha Sen', department: 'Sales', branch: 'Kolkata',
+          status: 'active', base_gross: 30000, salary_mode: 'gross',
+          pf_enabled: true, esi_enabled: false, ptax_enabled: true,
+          pan: 'ABCDE1234F', bank_account: '998877665544', uan: '100998877665'
+        }
+      ],
+      payroll_months: {}
+    };
+
+    const csvBuf = Buffer.from('Code,Name,Department,Present,Late\nE01,Asha Sen,Sales,25,3\n', 'utf8');
+    let capturedSystem = '';
+    let capturedUser = '';
+    const chatRes = await gemini.runGeminiAssistantChat({
+      store,
+      message: 'Analyze attendance and calculate late marks department-wise',
+      month: '2026-12',
+      fileBase64: csvBuf.toString('base64'),
+      filename: 'sales_dec.csv',
+      configPath: cfgPath,
+      rulesPath,
+      apiCaller: async ({ systemInstruction, userPrompt }) => {
+        capturedSystem = systemInstruction;
+        capturedUser = userPrompt;
+        return {
+          text: '{}',
+          json: {
+            title: 'Dec 2026 Attendance Analyzed',
+            answer: 'Applied Sales department rule and global late mark rule.',
+            bullets: ['Asha Sen: 25 present, 3 late marks -> 0.5 day deduction'],
+            department_summary: [{ department: 'Sales', employees: 1, total_late_marks: 3, total_deduction_days: 0.5, avg_payable_days: 29.5, rule_applied: 'Sales grace + global late' }],
+            rearranged_attendance: [{
+              employee_code: 'E01',
+              employee_name: 'Asha Sen',
+              department: 'Sales',
+              branch: 'Kolkata',
+              present_days: 25,
+              absent_days: 1,
+              late_marks: 3,
+              late_deduction_days: 0.5,
+              paid_leaves: 0,
+              payable_days: 29.5,
+              notes: '3 late marks = 0.5 day deduction'
+            }],
+            proposed_fixes: [{
+              id: 'fix_1',
+              type: 'update_employee',
+              target_id: 'emp_1',
+              label: 'Set designation to Sales Executive',
+              field: 'designation',
+              new_value: 'Sales Executive',
+              reason: 'Standardize title'
+            }],
+            target_view: 'attendance'
+          }
+        };
+      }
+    });
+
+    assert.equal(chatRes.ok, true);
+    assert.equal(chatRes.engine, 'gemini-api');
+    assert.ok(capturedSystem.includes('Global Late Rule') && capturedSystem.includes('Sales gets 20 minutes grace time'), 'Constant rules must be injected into Gemini system prompt');
+    assert.ok(!capturedUser.includes('ABCDE1234F') && !capturedUser.includes('998877665544') && !capturedUser.includes('100998877665'), 'Zero PII may be sent to Gemini API');
+    assert.equal(chatRes.rearranged_attendance.length, 1);
+    assert.equal(chatRes.rearranged_attendance[0].employee_id, 'emp_1');
+
+    // 4. Apply rearranged attendance & proposed fixes using canonical recalcRecord math
+    const appliedAtt = gemini.applyAttendancePlanToStore(store, { month: '2026-12', rows: chatRes.rearranged_attendance });
+    assert.equal(appliedAtt.ok, true);
+    const rec = store.payroll_months['2026-12'].records.find((r) => r.employee_id === 'emp_1');
+    assert.equal(rec.present_from_system, 25);
+    assert.equal(rec.late_deduction_days, 0.5);
+    assert.equal(rec.late_marks, 3);
+    assert.ok(rec.payable_days > 0 && rec.net_pay > 0 && rec.in_hand_bank > 0, 'recalcRecord must compute canonical payable_days & net_pay');
+
+    const appliedFixes = gemini.applyProposedFixesToStore(store, { month: '2026-12', fixes: chatRes.proposed_fixes });
+    assert.equal(appliedFixes.applied_count, 1);
+    assert.equal(store.employees[0].designation, 'Sales Executive');
+
+    // Delete rule works cleanly
+    const del = gemini.deleteBehaviorRule(r1.rule.id, rulesPath);
+    assert.equal(del.total_count, 1);
+
+    passed += 1;
+    console.log('  [PASS] gemini_assistant_engine: encrypted key, constant dept rules CRUD, zero-PII prompt & attendance applier');
+    console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+})().catch((err) => {
+  console.error('  [FAIL] gemini_assistant_engine:', err);
+  process.exit(1);
+});
