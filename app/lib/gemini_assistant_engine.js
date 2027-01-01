@@ -24,11 +24,25 @@ const DATA_DIR = path.join(PAYROLL_ROOT, 'data');
 const DEFAULT_CONFIG_PATH = path.join(DATA_DIR, 'ai_gemini_config.json');
 const DEFAULT_RULES_PATH = path.join(DATA_DIR, 'ai_behavior_rules.json');
 
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const DEPRECATED_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-2.0-flash-lite']);
 const SUPPORTED_MODELS = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Fast & Recommended)' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Deep Analysis & Complex Excel)' },
-  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Lightweight)' }
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Fast & Recommended)' },
+  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Smart & Complex Excel)' },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Legacy Compatible)' }
 ];
+
+function isLikelyFilePath(val) {
+  const s = String(val || '').trim();
+  if (!s) return false;
+  return /^(\/|~\/|file:\/\/|[A-Za-z]:\\)/.test(s) || /\.(png|jpe?g|gif|webp|pdf|xls|xlsx|csv|txt|zip)$/i.test(s);
+}
+
+function normalizeGeminiModel(model) {
+  const m = String(model || '').trim();
+  if (!m || DEPRECATED_MODELS.has(m)) return DEFAULT_GEMINI_MODEL;
+  return m;
+}
 
 const RULE_CATEGORIES = [
   { id: 'attendance', label: 'Attendance & Late Marks' },
@@ -69,7 +83,7 @@ function maskApiKey(rawKey) {
 function loadGeminiConfig(configPath = DEFAULT_CONFIG_PATH) {
   const defaults = {
     enabled: false,
-    model: 'gemini-2.5-flash',
+    model: DEFAULT_GEMINI_MODEL,
     api_key_enc: '',
     temperature: 0.2,
     auto_apply_rules: true,
@@ -81,7 +95,9 @@ function loadGeminiConfig(configPath = DEFAULT_CONFIG_PATH) {
   if (!fs.existsSync(configPath)) return defaults;
   try {
     const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    return { ...defaults, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+    const merged = { ...defaults, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+    merged.model = normalizeGeminiModel(merged.model);
+    return merged;
   } catch (err) {
     console.warn('[Gemini] Config read warning:', err.message);
     return defaults;
@@ -102,16 +118,20 @@ function getDecryptedApiKey(configPath = DEFAULT_CONFIG_PATH) {
 function getSanitizedGeminiConfig(configPath = DEFAULT_CONFIG_PATH) {
   const cfg = loadGeminiConfig(configPath);
   const rawKey = getDecryptedApiKey(configPath);
+  const keyLooksInvalid = isLikelyFilePath(rawKey);
   return {
-    enabled: Boolean(cfg.enabled && rawKey),
-    model: cfg.model || 'gemini-2.5-flash',
+    enabled: Boolean(cfg.enabled && rawKey && !keyLooksInvalid),
+    model: normalizeGeminiModel(cfg.model),
     has_api_key: Boolean(rawKey),
+    key_looks_invalid: keyLooksInvalid,
     masked_api_key: maskApiKey(rawKey),
     temperature: Number.isFinite(Number(cfg.temperature)) ? Number(cfg.temperature) : 0.2,
     auto_apply_rules: cfg.auto_apply_rules !== false,
     last_tested_at: cfg.last_tested_at || null,
-    last_test_status: cfg.last_test_status || 'untested',
-    last_test_message: cfg.last_test_message || '',
+    last_test_status: keyLooksInvalid ? 'error' : (cfg.last_test_status || 'untested'),
+    last_test_message: keyLooksInvalid
+      ? 'Saved value looks like a file path instead of a Gemini API key. Click Remove Key and paste your API key from Google AI Studio (aistudio.google.com/apikey).'
+      : (cfg.last_test_message || ''),
     updated_at: cfg.updated_at || null,
     supported_models: SUPPORTED_MODELS
   };
@@ -124,7 +144,15 @@ function saveGeminiConfig(patch = {}, configPath = DEFAULT_CONFIG_PATH) {
   if (typeof patch.api_key === 'string') {
     const trimmed = patch.api_key.trim();
     if (trimmed) {
+      if (isLikelyFilePath(trimmed)) {
+        throw new Error('That looks like a file path, not a Gemini API key. Paste your API key from Google AI Studio (aistudio.google.com/apikey).');
+      }
+      if (/\s/.test(trimmed)) {
+        throw new Error('Gemini API keys cannot contain spaces. Paste only the key string.');
+      }
       next.api_key_enc = encryptPII(trimmed);
+      next.last_test_status = 'untested';
+      next.last_test_message = '';
       if (patch.enabled === undefined) next.enabled = true;
     }
   }
@@ -135,7 +163,7 @@ function saveGeminiConfig(patch = {}, configPath = DEFAULT_CONFIG_PATH) {
     next.last_test_message = '';
   }
   if (typeof patch.model === 'string' && patch.model.trim()) {
-    const m = patch.model.trim();
+    const m = normalizeGeminiModel(patch.model.trim());
     const valid = SUPPORTED_MODELS.some((x) => x.id === m) || /^[a-z0-9._-]+$/i.test(m);
     if (!valid) throw new Error('Invalid Gemini model name');
     next.model = m;
@@ -299,13 +327,13 @@ function extractJsonFromModelText(rawText) {
   return null;
 }
 
-function callGeminiApi({ apiKey, model = 'gemini-2.5-flash', systemInstruction = '', userPrompt = '', temperature = 0.2, timeoutMs = 45000, expectJson = true }) {
+function callGeminiApi({ apiKey, model = DEFAULT_GEMINI_MODEL, systemInstruction = '', userPrompt = '', timeoutMs = 45000, expectJson = true }) {
   return new Promise((resolve, reject) => {
     if (!apiKey) return reject(new Error('Gemini API key is not configured'));
+    const activeModel = normalizeGeminiModel(model);
     const bodyObj = {
       contents: [{ role: 'user', parts: [{ text: String(userPrompt || '') }] }],
       generationConfig: {
-        temperature: Number.isFinite(Number(temperature)) ? Number(temperature) : 0.2,
         maxOutputTokens: 8192
       }
     };
@@ -316,7 +344,7 @@ function callGeminiApi({ apiKey, model = 'gemini-2.5-flash', systemInstruction =
       bodyObj.generationConfig.responseMimeType = 'application/json';
     }
     const payload = Buffer.from(JSON.stringify(bodyObj), 'utf8');
-    const reqPath = `/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const reqPath = `/v1beta/models/${encodeURIComponent(activeModel)}:generateContent`;
 
     const req = https.request({
       hostname: 'generativelanguage.googleapis.com',
@@ -366,9 +394,12 @@ function callGeminiApi({ apiKey, model = 'gemini-2.5-flash', systemInstruction =
 async function testGeminiConnection({ apiKey = '', model = '', configPath = DEFAULT_CONFIG_PATH } = {}) {
   const cfg = loadGeminiConfig(configPath);
   const keyToUse = String(apiKey || '').trim() || getDecryptedApiKey(configPath);
-  const modelToUse = String(model || '').trim() || cfg.model || 'gemini-2.5-flash';
+  const modelToUse = normalizeGeminiModel(model || cfg.model);
   if (!keyToUse) {
     return { ok: false, error: 'Please enter a Gemini API key first.' };
+  }
+  if (isLikelyFilePath(keyToUse)) {
+    return { ok: false, error: 'The saved value looks like a file path, not a Gemini API key. Click Remove Key, paste your API key from Google AI Studio (aistudio.google.com/apikey), and save again.' };
   }
   const t0 = Date.now();
   try {
@@ -376,7 +407,6 @@ async function testGeminiConnection({ apiKey = '', model = '', configPath = DEFA
       apiKey: keyToUse,
       model: modelToUse,
       userPrompt: 'Respond with JSON {"status":"ok","message":"Gemini connected"}',
-      temperature: 0,
       timeoutMs: 15000,
       expectJson: true
     });
@@ -677,10 +707,9 @@ async function runGeminiAssistantChat({
   const { systemInstruction, userPrompt } = buildGeminiPrompts({ message, context, activeRules, parsedFile });
   const apiRes = await apiCaller({
     apiKey,
-    model: cfg.model || 'gemini-2.5-flash',
+    model: normalizeGeminiModel(cfg.model),
     systemInstruction,
     userPrompt,
-    temperature: cfg.temperature,
     timeoutMs: 45000,
     expectJson: true
   });
@@ -738,7 +767,7 @@ async function runGeminiAssistantChat({
   return {
     ok: true,
     engine: 'gemini-api',
-    model: cfg.model || 'gemini-2.5-flash',
+    model: normalizeGeminiModel(cfg.model),
     question: message || (parsedFile ? `Analyze ${parsedFile.filename}` : 'Assistant Request'),
     title: String(data.title || 'Gemini Analysis'),
     summary: String(data.answer || data.summary || ''),

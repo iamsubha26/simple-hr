@@ -696,16 +696,24 @@
   function renderGeminiSetupTab() {
     const g = hubState.geminiConfig || {
       enabled: false,
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       has_api_key: false,
       masked_api_key: '',
       auto_apply_rules: true,
       supported_models: [
-        { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Fast & Recommended)' },
-        { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Deep Analysis & Complex Excel)' },
-        { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Lightweight)' }
+        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Fast & Recommended)' },
+        { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Smart & Complex Excel)' },
+        { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Legacy Compatible)' }
       ]
     };
+    const statusBadgeClass = g.last_test_status === 'ok' && g.enabled ? 'badge-pass' : ((g.last_test_status === 'error' || g.key_looks_invalid) ? 'badge-err' : 'badge-warn');
+    const statusBadgeText = g.key_looks_invalid
+      ? 'Invalid Key (File Path)'
+      : (g.last_test_status === 'ok' && g.enabled
+        ? 'Connected & Active'
+        : (g.last_test_status === 'error'
+          ? 'Connection Failed'
+          : (g.enabled ? 'Key Saved (Click Test)' : (g.has_api_key ? 'Saved (Paused)' : 'Not Configured'))));
     const providers = hubState.localProviders?.providers || [];
 
     return `
@@ -715,7 +723,7 @@
             <h3 style="margin:0 0 4px">Gemini API Backend Setup</h3>
             <p style="margin:0;font-size:12.5px;color:var(--muted)">Your API key is encrypted with AES-256-GCM inside your portable <code>data/</code> folder and used only by the local backend. Sensitive employee PII (PAN, Aadhaar, Bank Account, UAN) is never sent to Gemini. Get a key from Google AI Studio (aistudio.google.com).</p>
           </div>
-          <span class="badge ${g.enabled ? 'badge-pass' : 'badge-warn'}">${g.enabled ? 'Connected & Active' : (g.has_api_key ? 'Saved (Paused)' : 'Not Configured')}</span>
+          <span class="badge ${statusBadgeClass}">${statusBadgeText}</span>
         </div>
 
         <form id="ai-gemini-config-form" class="ai-rule-form">
@@ -1290,7 +1298,7 @@
       gemForm.onsubmit = async (e) => {
         e.preventDefault();
         const apiKey = root.querySelector('#gemini-api-key')?.value || '';
-        const model = root.querySelector('#gemini-model')?.value || 'gemini-2.5-flash';
+        const model = root.querySelector('#gemini-model')?.value || 'gemini-3.5-flash-lite';
         const enabled = Boolean(root.querySelector('#gemini-enabled')?.checked);
         const autoApply = Boolean(root.querySelector('#gemini-auto-rules')?.checked);
         const r = await sentinelFetch('/api/ai/gemini/config', {
@@ -1312,7 +1320,7 @@
     if (testBtn) {
       testBtn.onclick = async () => {
         const apiKey = root.querySelector('#gemini-api-key')?.value || '';
-        const model = root.querySelector('#gemini-model')?.value || hubState.geminiConfig?.model || 'gemini-2.5-flash';
+        const model = root.querySelector('#gemini-model')?.value || hubState.geminiConfig?.model || 'gemini-3.5-flash-lite';
         hubState.testBanner = { ok: true, message: 'Testing Gemini API connection…' };
         refreshHubInPlace();
         const r = await sentinelFetch('/api/ai/gemini/test', { method: 'POST', body: { api_key: apiKey, model } });
