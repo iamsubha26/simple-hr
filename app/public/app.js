@@ -833,6 +833,15 @@ function renderPayroll() {
   const dir = state.payrollSortDir === 'desc' ? -1 : 1;
   const strCmp = (a, b) => String(a || '').localeCompare(String(b || ''), 'en', { sensitivity: 'base', numeric: true });
   const getExtras = (r) => Number(r.inc_25_26 || 0) + Number(r.inc_26_27 || 0) + Number(r.extra_h || 0) + Number(r.extra_cl || 0);
+  const getOriginalCtc = (r, e) => {
+    const base = Number(r?.base_gross ?? e?.base_gross ?? 0);
+    if (base <= 0) return 0;
+    const mode = getSalaryMode(r, e);
+    const p = state.store.policies;
+    return Math.round(mode === 'ctc_reverse'
+      ? solveReverseCTC(base, e, p).total_ctc
+      : getStatutoryForGross(base, e, p).total_ctc);
+  };
   filtered.sort((A, B) => {
     const eA = empMap.get(A.employee_id) || {};
     const eB = empMap.get(B.employee_id) || {};
@@ -843,6 +852,7 @@ function renderPayroll() {
       case 'department': cmp = strCmp(A.department, B.department) || strCmp(A.branch, B.branch); break;
       case 'payable_days': cmp = (Number(A.payable_days) || 0) - (Number(B.payable_days) || 0); break;
       case 'base_gross': cmp = (Number(A.base_gross) || 0) - (Number(B.base_gross) || 0); break;
+      case 'original_ctc': cmp = getOriginalCtc(A, eA) - getOriginalCtc(B, eB); break;
       case 'gross_on_attendance': cmp = (Number(A.gross_on_attendance) || 0) - (Number(B.gross_on_attendance) || 0); break;
       case 'extras': cmp = getExtras(A) - getExtras(B); break;
       case 'pf_emp': cmp = (Number(A.pf_deduction) || 0) - (Number(B.pf_deduction) || 0); break;
@@ -861,19 +871,23 @@ function renderPayroll() {
     return cmp * dir;
   });
 
-  const totals = filtered.reduce((acc, r) => ({
-    base: acc.base + Number(r.base_gross || 0),
-    goa: acc.goa + Number(r.gross_on_attendance || 0),
-    extra: acc.extra + getExtras(r) + Number(r.extra_day_pay || 0),
-    pfEmp: acc.pfEmp + Number(r.pf_deduction || 0),
-    esiEmp: acc.esiEmp + Number(r.esi_deduction || 0),
-    ptax: acc.ptax + Number(r.ptax_deduction || 0),
-    pfOrg: acc.pfOrg + Number(r.com_pf || 0),
-    esiOrg: acc.esiOrg + Number(r.com_esi || 0),
-    adv: acc.adv + Number(r.advance_deduction || 0),
-    bank: acc.bank + Number(r.in_hand_bank || 0),
-    comp: acc.comp + Number(r.total_company_cost || 0)
-  }), { base: 0, goa: 0, extra: 0, pfEmp: 0, esiEmp: 0, ptax: 0, pfOrg: 0, esiOrg: 0, adv: 0, bank: 0, comp: 0 });
+  const totals = filtered.reduce((acc, r) => {
+    const e = empMap.get(r.employee_id) || {};
+    return {
+      base: acc.base + Number(r.base_gross || 0),
+      origCtc: acc.origCtc + getOriginalCtc(r, e),
+      goa: acc.goa + Number(r.gross_on_attendance || 0),
+      extra: acc.extra + getExtras(r) + Number(r.extra_day_pay || 0),
+      pfEmp: acc.pfEmp + Number(r.pf_deduction || 0),
+      esiEmp: acc.esiEmp + Number(r.esi_deduction || 0),
+      ptax: acc.ptax + Number(r.ptax_deduction || 0),
+      pfOrg: acc.pfOrg + Number(r.com_pf || 0),
+      esiOrg: acc.esiOrg + Number(r.com_esi || 0),
+      adv: acc.adv + Number(r.advance_deduction || 0),
+      bank: acc.bank + Number(r.in_hand_bank || 0),
+      comp: acc.comp + Number(r.total_company_cost || 0)
+    };
+  }, { base: 0, origCtc: 0, goa: 0, extra: 0, pfEmp: 0, esiEmp: 0, ptax: 0, pfOrg: 0, esiOrg: 0, adv: 0, bank: 0, comp: 0 });
 
   const totalEmpStat = totals.pfEmp + totals.esiEmp + totals.ptax;
   const totalOrgStat = totals.pfOrg + totals.esiOrg;
@@ -1060,6 +1074,7 @@ function renderPayroll() {
                   <option value="branch" ${state.payrollSortBy === 'branch' ? 'selected' : ''}>Branch</option>
                   <option value="payable_days" ${state.payrollSortBy === 'payable_days' ? 'selected' : ''}>Payable Days</option>
                   <option value="base_gross" ${state.payrollSortBy === 'base_gross' ? 'selected' : ''}>Fixed / Base</option>
+                  <option value="original_ctc" ${state.payrollSortBy === 'original_ctc' ? 'selected' : ''}>Original CTC</option>
                   <option value="gross_on_attendance" ${state.payrollSortBy === 'gross_on_attendance' ? 'selected' : ''}>Earned Gross</option>
                   <option value="pf_emp" ${state.payrollSortBy === 'pf_emp' ? 'selected' : ''}>Emp PF</option>
                   <option value="esi_emp" ${state.payrollSortBy === 'esi_emp' ? 'selected' : ''}>Emp ESI</option>
@@ -1079,7 +1094,7 @@ function renderPayroll() {
 
         <div class="pay-tip-strip">
           <span>Showing <strong>${filtered.length}</strong> of <strong>${allCount}</strong> staff · Edit any box &amp; press <strong>Tab</strong> to move down the same column</span>
-          <span>${density === 'simple' ? 'Viewing <strong>Simple</strong> (11 key columns) · Switch to <strong>Full Detail</strong> for all 21 PF/ESI/P.Tax columns' : 'Viewing <strong>Full Detail</strong> (all 21 columns) · Scroll horizontally or switch to <strong>Simple</strong>'}</span>
+          <span>${density === 'simple' ? 'Viewing <strong>Simple</strong> (12 key columns) · Switch to <strong>Full Detail</strong> for all 22 PF/ESI/P.Tax columns' : 'Viewing <strong>Full Detail</strong> (all 22 columns) · Scroll horizontally or switch to <strong>Simple</strong>'}</span>
         </div>
       </div>
 
@@ -1095,7 +1110,7 @@ function renderPayroll() {
       ` : `
         <div class="table-wrap payroll-table-only">
           ${density === 'simple' ? `
-            <!-- SIMPLE 11-COLUMN BEGINNER-FRIENDLY TABLE -->
+            <!-- SIMPLE 12-COLUMN BEGINNER-FRIENDLY TABLE -->
             <table class="payroll-table payroll-table-simple" aria-label="Monthly Payroll Simple Table">
               <thead>
                 <tr>
@@ -1104,6 +1119,7 @@ function renderPayroll() {
                   ${pSortTh('branch', 'Branch / Dept', 'col-dept-head')}
                   <th class="num col-num-tight">Present</th>
                   ${pSortTh('payable_days', 'Pay Days', 'num col-num-tight')}
+                  ${pSortTh('original_ctc', 'Original CTC', 'num col-money-head')}
                   ${pSortTh('gross_on_attendance', 'Earned Gross', 'num col-money-head')}
                   ${pSortTh('extras', 'Inc / Extra', 'num col-money-head')}
                   <th class="num col-money-head">Deductions</th>
@@ -1142,6 +1158,10 @@ function renderPayroll() {
                       <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="present_from_system" value="${r.present_from_system}" aria-label="Present days for ${esc(e.name)}" ${lockAttr} /></td>
                       <td class="num pay-days-val">${r.payable_days}</td>
                       <td class="num">
+                        <div>${fmtINR(getOriginalCtc(r, e))}</div>
+                        <div class="dept-sub">${isCtc ? 'Fixed CTC' : 'Full Month'}</div>
+                      </td>
+                      <td class="num">
                         <div><strong>${fmtINR(r.gross_on_attendance)}</strong></div>
                         ${extraDayPay > 0 ? `<div class="extra-day-note">+${fmtINR(extraDayPay)} (${r.extra_days_count}d extra)</div>` : `<div class="dept-sub">Base ${fmtINR(r.base_gross)}</div>`}
                       </td>
@@ -1173,6 +1193,7 @@ function renderPayroll() {
                 <tr>
                   <td class="col-emp-total" colspan="3">TOTAL (${filtered.length} staff)</td>
                   <td colspan="2"></td>
+                  <td class="num">${fmtINR(totals.origCtc)}</td>
                   <td class="num">${fmtINR(totals.goa)}</td>
                   <td class="num">${fmtINR(totals.extra)}</td>
                   <td class="num" style="color:var(--risk-ink)">${totalAllDed > 0 ? '-' + fmtINR(totalAllDed) : '₹0'}</td>
@@ -1182,13 +1203,13 @@ function renderPayroll() {
               </tfoot>
             </table>
           ` : `
-            <!-- FULL 21-COLUMN SPREADSHEET TABLE -->
+            <!-- FULL 22-COLUMN SPREADSHEET TABLE -->
             <table class="payroll-table" aria-label="Monthly Payroll Full Table">
               <thead>
                 <tr class="group-row">
                   <th class="grp-staff" colspan="3">Staff</th>
                   <th class="grp-att col-sep" colspan="5">Attendance &amp; Leave</th>
-                  <th class="grp-sal col-sep" colspan="3">Earnings</th>
+                  <th class="grp-sal col-sep" colspan="4">Earnings</th>
                   <th class="grp-ded col-sep" colspan="4">Employee Deductions (PF · ESI · P.Tax · Adv)</th>
                   <th class="grp-org col-sep" colspan="2">Employer (Org)</th>
                   <th class="grp-pay col-sep" colspan="4">Final Payout</th>
@@ -1203,6 +1224,7 @@ function renderPayroll() {
                   <th class="num col-num-tight">Late</th>
                   ${pSortTh('payable_days', 'Pay Days', 'num col-num-tight')}
                   ${pSortTh('base_gross', 'Fixed / Base', 'num col-money-head col-sep')}
+                  ${pSortTh('original_ctc', 'Original CTC', 'num col-money-head')}
                   ${pSortTh('gross_on_attendance', 'Earned Gross', 'num col-money-head')}
                   ${pSortTh('extras', 'Inc / Extra', 'num col-money-head')}
                   ${pSortTh('pf_emp', 'Emp PF', 'num col-stat-head col-sep')}
@@ -1249,6 +1271,10 @@ function renderPayroll() {
                         ${isCtc ? `<div class="dept-sub">CTC Band</div>` : ''}
                       </td>
                       <td class="num">
+                        <div>${fmtINR(getOriginalCtc(r, e))}</div>
+                        <div class="dept-sub">${isCtc ? 'Fixed CTC' : 'Full Month'}</div>
+                      </td>
+                      <td class="num">
                         <div>${fmtINR(r.gross_on_attendance)}</div>
                         ${extraDayPay > 0 ? `<div class="extra-day-note">+${fmtINR(extraDayPay)} (${r.extra_days_count}d extra)</div>` : ''}
                       </td>
@@ -1281,6 +1307,7 @@ function renderPayroll() {
                   <td class="col-emp-total" colspan="3">TOTAL (${filtered.length} staff)</td>
                   <td colspan="5" class="col-sep"></td>
                   <td class="num col-sep">${fmtINR(totals.base)}</td>
+                  <td class="num">${fmtINR(totals.origCtc)}</td>
                   <td class="num">${fmtINR(totals.goa)}</td>
                   <td class="num">${fmtINR(totals.extra)}</td>
                   <td class="num col-sep" style="color:#991B1B">${totals.pfEmp > 0 ? '-' + fmtINR(totals.pfEmp) : '₹0'}</td>
@@ -1320,7 +1347,7 @@ function renderPayroll() {
                   </div>
 
                   <div class="p-card-grid">
-                    <div class="p-field"><span class="p-label">${isCtc ? 'Fixed CTC Band' : 'Base Gross'}</span><div class="p-val">${fmtINR(r.base_gross)}</div></div>
+                    <div class="p-field"><span class="p-label">${isCtc ? 'Fixed CTC Band' : 'Base Gross'}</span><div class="p-val">${fmtINR(r.base_gross)}<div class="dept-sub">Orig. CTC ${fmtINR(getOriginalCtc(r, e))}</div></div></div>
                     <div class="p-field">
                       <span class="p-label">Earned Gross (${r.payable_days}d)</span>
                       <div class="p-val">${fmtINR(r.gross_on_attendance)}${extraDayPay > 0 ? `<div class="extra-day-note">+${fmtINR(extraDayPay)} (${r.extra_days_count}d extra)</div>` : ''}</div>

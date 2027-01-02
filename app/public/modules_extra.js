@@ -3891,12 +3891,25 @@ window.HRMS_V2 = (() => {
     branch_cost_summary: '🏢'
   };
 
+  const REP_ORIG_CTC_MIGRATED_KEY = 'simplehr_rep_cols_orig_ctc_v1';
+
   function loadSavedRepColumns() {
     try {
       const raw = localStorage.getItem(REP_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') return parsed;
+        if (parsed && typeof parsed === 'object') {
+          if (Array.isArray(parsed.payroll_register) && !parsed.payroll_register.includes('original_ctc') && !localStorage.getItem(REP_ORIG_CTC_MIGRATED_KEY)) {
+            const cols = [...parsed.payroll_register];
+            const idx = cols.indexOf('earned_gross');
+            if (idx >= 0) cols.splice(idx, 0, 'original_ctc');
+            else cols.push('original_ctc');
+            parsed.payroll_register = cols;
+            localStorage.setItem(REP_STORAGE_KEY, JSON.stringify(parsed));
+            localStorage.setItem(REP_ORIG_CTC_MIGRATED_KEY, '1');
+          }
+          return parsed;
+        }
       }
     } catch (colErr) {
       console.warn('[SimpleHR] Unable to read saved report columns:', colErr.message);

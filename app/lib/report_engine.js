@@ -8,6 +8,17 @@
 const { writeXlsxBuffer } = require('./xlsx_engine');
 const { decryptEmployeePII, maskEmployeePII } = require('./security');
 const { isValidIfsc } = require('./exporters');
+const { getSalaryMode, getStatutoryForGross, solveReverseCTC } = require('./payroll_math');
+
+function calcOriginalCtc(rec, emp, policies) {
+  const base = Number(rec?.base_gross ?? emp?.base_gross ?? 0);
+  if (base <= 0) return 0;
+  const mode = getSalaryMode(rec, emp, policies);
+  if (mode === 'ctc_reverse') {
+    return Math.round(solveReverseCTC(base, emp, policies).total_ctc);
+  }
+  return Math.round(getStatutoryForGross(base, emp, policies).total_ctc);
+}
 
 const INR_FMT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
 const fmtRsPdf = (n) => `Rs. ${INR_FMT.format(Math.round(Number(n) || 0))}`;
@@ -179,6 +190,7 @@ const REPORT_CATALOG = [
       { key: 'late_deduction_days', label: 'Late Ded (d)', type: 'number', default: false, group: 'Attendance' },
       { key: 'payable_days', label: 'Payable Days', type: 'number', default: true, group: 'Attendance' },
       { key: 'base_gross', label: 'Base / CTC Band', type: 'money', default: false, group: 'Earnings' },
+      { key: 'original_ctc', label: 'Original CTC', type: 'money', default: true, group: 'Earnings' },
       { key: 'earned_gross', label: 'Earned Gross', type: 'money', default: true, group: 'Earnings' },
       { key: 'extra_day_pay', label: 'Extra Day Pay', type: 'money', default: false, group: 'Earnings' },
       { key: 'incentives_extras', label: 'Inc / Extras', type: 'money', default: false, group: 'Earnings' },
@@ -462,6 +474,7 @@ function buildReportDataset(store, options = {}) {
         late_deduction_days: fmtNum(r.late_deduction_days || 0),
         payable_days: fmtNum(r.payable_days || 0),
         base_gross: Math.round(Number(r.base_gross || 0)),
+        original_ctc: calcOriginalCtc(r, e, store.policies),
         earned_gross: Math.round(Number(r.gross_on_attendance || 0)),
         extra_day_pay: Math.round(Number(r.extra_day_pay || 0)),
         incentives_extras: extras,
