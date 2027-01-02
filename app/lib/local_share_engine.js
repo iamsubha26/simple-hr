@@ -284,7 +284,7 @@ function ensureLocalShareCerts(lanIps = []) {
   if (!fs.existsSync(CERTS_DIR)) fs.mkdirSync(CERTS_DIR, { recursive: true });
 
   const sortedIps = Array.from(new Set(['127.0.0.1', ...lanIps.filter(Boolean)])).sort();
-  const sanSignature = `${DEFAULT_HOSTNAME}|${sortedIps.join(',')}`;
+  const sanSignature = `v2_365d|${DEFAULT_HOSTNAME}|${sortedIps.join(',')}`;
 
   // 1. Ensure persistent Local Root CA (valid 10 years)
   if (!fs.existsSync(CA_KEY_PATH) || !fs.existsSync(CA_CERT_PATH)) {
@@ -341,7 +341,7 @@ function ensureLocalShareCerts(lanIps = []) {
     try {
       execFileSync(openssl, ['genrsa', '-out', SRV_KEY_PATH, '2048'], { stdio: 'ignore', timeout: 10000 });
       execFileSync(openssl, ['req', '-new', '-key', SRV_KEY_PATH, '-subj', `/CN=${DEFAULT_HOSTNAME}/O=Simple HR`, '-out', csrPath], { stdio: 'ignore', timeout: 10000 });
-      execFileSync(openssl, ['x509', '-req', '-in', csrPath, '-CA', CA_CERT_PATH, '-CAkey', CA_KEY_PATH, '-CAcreateserial', '-out', SRV_CERT_PATH, '-days', '825', '-sha256', '-extfile', extPath], { stdio: 'ignore', timeout: 10000 });
+      execFileSync(openssl, ['x509', '-req', '-in', csrPath, '-CA', CA_CERT_PATH, '-CAkey', CA_KEY_PATH, '-CAcreateserial', '-out', SRV_CERT_PATH, '-days', '365', '-sha256', '-extfile', extPath], { stdio: 'ignore', timeout: 10000 });
       fs.writeFileSync(SAN_META_PATH, JSON.stringify({ san_signature: sanSignature, updated_at: new Date().toISOString() }, null, 2), 'utf8');
     } catch (err) {
       return { ok: false, error: `Server TLS cert generation failed: ${err.message}` };
@@ -527,16 +527,20 @@ function spawnMdnsHelper(cmd, args, label) {
   });
 }
 
-async function startNativeMdnsProcess(hostname, ipv4, httpPort, httpsPort, httpsActive) {
+async function startNativeMdnsProcess(hostname, ipv4, httpPort, httpsPort, httpsActive, allIfaces = []) {
   if (process.platform === 'darwin') {
     const procs = [];
-    const primary = await spawnMdnsHelper(
-      '/usr/bin/dns-sd',
-      ['-P', 'Simple HR', httpsActive ? '_https._tcp' : '_http._tcp', 'local', String(httpsActive ? httpsPort : httpPort), hostname, ipv4, 'path=/'],
-      'Apple Bonjour (dns-sd)'
-    );
-    if (primary.ok && primary.proc) procs.push(primary.proc);
-    return { ok: procs.length > 0, procs, label: primary.label };
+    const targets = allIfaces.length ? allIfaces : [{ name: 'lan', address: ipv4 }];
+    for (const t of targets) {
+      const svcName = targets.length > 1 ? `Simple HR (${t.name})` : 'Simple HR';
+      const res = await spawnMdnsHelper(
+        '/usr/bin/dns-sd',
+        ['-P', svcName, httpsActive ? '_https._tcp' : '_http._tcp', 'local', String(httpsActive ? httpsPort : httpPort), hostname, t.address, 'path=/'],
+        'Apple Bonjour (dns-sd)'
+      );
+      if (res.ok && res.proc) procs.push(res.proc);
+    }
+    return { ok: procs.length > 0, procs, label: 'Apple Bonjour (dns-sd)' };
   }
   if (process.platform === 'linux') {
     const av = await spawnMdnsHelper('avahi-publish', ['-a', '-R', hostname, ipv4], 'Avahi mDNS (avahi-publish)');
@@ -770,13 +774,14 @@ async function enableLocalShare({ requestHandler, primaryPort = 4321, actor = 'a
   runtime.port80Active = p80.ok;
   runtime.port80Server = p80.server;
 
-  // 4. Start zero-config mDNS advertisement for hr.local -> true default-route LAN IP
-  const nativeMdns = await startNativeMdnsProcess(hostname, lanIp, boundHttpPort, boundHttpsPort, httpsActive);
+  // 4. Start zero-config mDNS advertisement for hr.local across all active LAN interfaces
+  const boundIfaces = ifaces.filter((i) => boundIps.includes(i.address));
+  const nativeMdns = await startNativeMdnsProcess(hostname, lanIp, boundHttpPort, boundHttpsPort, httpsActive, boundIfaces);
   if (nativeMdns.ok) {
     runtime.mdnsProcs = nativeMdns.procs;
     runtime.mdnsActive = true;
     runtime.mdnsMethod = nativeMdns.label;
-    runtime.mdnsNote = `Advertising ${hostname} → ${lanIp} (${chosen.name}) via ${nativeMdns.label}`;
+    runtime.mdnsNote = `Advertising ${hostname} → ${boundIps.join(' & ')} via ${nativeMdns.label}`;
   } else {
     const pureMdns = await startPureNodeMdns(hostname, lanIp, allIps);
     if (pureMdns.ok) {

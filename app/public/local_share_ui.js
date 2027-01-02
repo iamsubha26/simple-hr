@@ -339,9 +339,9 @@
                   </div>
                 </div>
                 <div class="ls-url-meta">
-                  ${st.https_active ? '🔒 TLS Encrypted · First time on mobile tap <strong>Advanced → Proceed</strong> (or install Trust CA once)' : ''}
+                  ${st.https_active ? '🔒 TLS Encrypted (iOS/Android 365d compliant) · On iPhone after installing Trust CA, turn ON <strong>Settings → General → About → Certificate Trust Settings → Simple HR Local Share Root CA</strong>' : ''}
                   ${st.https_active ? '<br />' : ''}
-                  ${st.mdns_active ? `✓ ${esc(st.mdns_method)} active (${esc(st.lan_ip)} · ${esc(st.lan_interface)})` : `⚠ ${esc(st.mdns_note || 'Use Direct IP URL below if router blocks .local')}`}
+                  ${st.mdns_active ? `✓ ${esc(st.mdns_note || st.mdns_method)}` : `⚠ ${esc(st.mdns_note || 'Use Direct IP URL below if router blocks .local')}`}
                   ${st.https_active && st.http_url ? ` · HTTP fallback: <span class="mono">${esc(st.http_url)}</span>` : ''}
                 </div>
               </div>
