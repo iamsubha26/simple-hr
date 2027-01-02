@@ -537,14 +537,30 @@ thead th {
 .payroll-table th, .payroll-table td {
   padding: 8px 9px;
 }
-.payroll-table th.col-emp,
-.payroll-table td.col-emp {
+.payroll-table th.col-code,
+.payroll-table td.col-code {
   position: sticky;
   left: 0;
   z-index: 3;
   background: var(--surface);
-  min-width: 195px;
-  max-width: 240px;
+  width: 100px;
+  min-width: 100px;
+  max-width: 112px;
+  white-space: nowrap;
+  border-right: 1px solid var(--border);
+}
+.payroll-table thead th.col-code {
+  z-index: 6;
+  background: var(--surface-2);
+}
+.payroll-table th.col-emp,
+.payroll-table td.col-emp {
+  position: sticky;
+  left: 100px;
+  z-index: 3;
+  background: var(--surface);
+  min-width: 185px;
+  max-width: 230px;
   border-right: 1px solid var(--border);
   box-shadow: 2px 0 6px -3px rgba(17, 24, 39, 0.09);
 }
@@ -567,8 +583,10 @@ thead th {
 }
 
 .payroll-table tbody tr:hover td { background: #F4F7F5; }
+.payroll-table tbody tr:hover td.col-code,
 .payroll-table tbody tr:hover td.col-emp { background: #F4F7F5; }
 .payroll-table tbody tr:focus-within td { background: #EFF8F3; }
+.payroll-table tbody tr:focus-within td.col-code,
 .payroll-table tbody tr:focus-within td.col-emp { background: #EFF8F3; }
 
 .payroll-table td.col-bank {

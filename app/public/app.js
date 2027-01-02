@@ -838,7 +838,7 @@ function renderPayroll() {
     const eB = empMap.get(B.employee_id) || {};
     let cmp = 0;
     switch (state.payrollSortBy) {
-      case 'code': cmp = strCmp(eA.code, eB.code); break;
+      case 'code': cmp = String(eA.code || '').localeCompare(String(eB.code || ''), undefined, { numeric: true, sensitivity: 'base' }); break;
       case 'branch': cmp = strCmp(A.branch, B.branch) || strCmp(A.department, B.department); break;
       case 'department': cmp = strCmp(A.department, B.department) || strCmp(A.branch, B.branch); break;
       case 'payable_days': cmp = (Number(A.payable_days) || 0) - (Number(B.payable_days) || 0); break;
@@ -1056,7 +1056,7 @@ function renderPayroll() {
               <div class="sort-controls">
                 <select id="pay-sort-by">
                   <option value="name" ${state.payrollSortBy === 'name' ? 'selected' : ''}>Name</option>
-                  <option value="code" ${state.payrollSortBy === 'code' ? 'selected' : ''}>Code</option>
+                  <option value="code" ${state.payrollSortBy === 'code' ? 'selected' : ''}>Emp Code</option>
                   <option value="branch" ${state.payrollSortBy === 'branch' ? 'selected' : ''}>Branch</option>
                   <option value="payable_days" ${state.payrollSortBy === 'payable_days' ? 'selected' : ''}>Payable Days</option>
                   <option value="base_gross" ${state.payrollSortBy === 'base_gross' ? 'selected' : ''}>Fixed / Base</option>
@@ -1078,8 +1078,8 @@ function renderPayroll() {
         </div>
 
         <div class="pay-tip-strip">
-          <span>Showing <strong>${filtered.length}</strong> of <strong>${allCount}</strong> staff · Edit any box to <strong>autosave &amp; recalculate</strong> instantly</span>
-          <span>${density === 'simple' ? 'Viewing <strong>Simple</strong> (10 key columns) · Switch to <strong>Full Detail</strong> for all 20 PF/ESI/P.Tax columns' : 'Viewing <strong>Full Detail</strong> (all 20 columns) · Scroll horizontally or switch to <strong>Simple</strong>'}</span>
+          <span>Showing <strong>${filtered.length}</strong> of <strong>${allCount}</strong> staff · Edit any box &amp; press <strong>Tab</strong> to move down the same column</span>
+          <span>${density === 'simple' ? 'Viewing <strong>Simple</strong> (11 key columns) · Switch to <strong>Full Detail</strong> for all 21 PF/ESI/P.Tax columns' : 'Viewing <strong>Full Detail</strong> (all 21 columns) · Scroll horizontally or switch to <strong>Simple</strong>'}</span>
         </div>
       </div>
 
@@ -1095,10 +1095,11 @@ function renderPayroll() {
       ` : `
         <div class="table-wrap payroll-table-only">
           ${density === 'simple' ? `
-            <!-- SIMPLE 10-COLUMN BEGINNER-FRIENDLY TABLE -->
+            <!-- SIMPLE 11-COLUMN BEGINNER-FRIENDLY TABLE -->
             <table class="payroll-table payroll-table-simple" aria-label="Monthly Payroll Simple Table">
               <thead>
                 <tr>
+                  ${pSortTh('code', 'Emp Code', 'col-code')}
                   ${pSortTh('name', 'Employee', 'col-emp')}
                   ${pSortTh('branch', 'Branch / Dept', 'col-dept-head')}
                   <th class="num col-num-tight">Present</th>
@@ -1129,6 +1130,7 @@ function renderPayroll() {
                   if (adv > 0) dedParts.push(`Adv ${fmtINR(adv)}`);
                   return `
                     <tr data-emp-id="${r.employee_id}">
+                      <td class="col-code"><span class="mono" style="font-weight:600">${esc(e.code || '—')}</span></td>
                       <td class="col-emp">
                         <div class="emp-name">${esc(e.name || r.employee_id)}${isCtc ? '<span class="badge-ctc" title="Reverse CTC Band">CTC</span>' : ''}</div>
                         <div class="emp-sub">${esc(e.code || '')}${r.notes ? ' · ' + esc(r.notes) : ''}</div>
@@ -1169,7 +1171,7 @@ function renderPayroll() {
               </tbody>
               <tfoot>
                 <tr>
-                  <td class="col-emp-total" colspan="2">TOTAL (${filtered.length} staff)</td>
+                  <td class="col-emp-total" colspan="3">TOTAL (${filtered.length} staff)</td>
                   <td colspan="2"></td>
                   <td class="num">${fmtINR(totals.goa)}</td>
                   <td class="num">${fmtINR(totals.extra)}</td>
@@ -1180,11 +1182,11 @@ function renderPayroll() {
               </tfoot>
             </table>
           ` : `
-            <!-- FULL 20-COLUMN SPREADSHEET TABLE -->
+            <!-- FULL 21-COLUMN SPREADSHEET TABLE -->
             <table class="payroll-table" aria-label="Monthly Payroll Full Table">
               <thead>
                 <tr class="group-row">
-                  <th class="grp-staff" colspan="2">Staff</th>
+                  <th class="grp-staff" colspan="3">Staff</th>
                   <th class="grp-att col-sep" colspan="5">Attendance &amp; Leave</th>
                   <th class="grp-sal col-sep" colspan="3">Earnings</th>
                   <th class="grp-ded col-sep" colspan="4">Employee Deductions (PF · ESI · P.Tax · Adv)</th>
@@ -1192,6 +1194,7 @@ function renderPayroll() {
                   <th class="grp-pay col-sep" colspan="4">Final Payout</th>
                 </tr>
                 <tr>
+                  ${pSortTh('code', 'Emp Code', 'col-code')}
                   ${pSortTh('name', 'Employee', 'col-emp')}
                   ${pSortTh('branch', 'Branch / Dept', 'col-dept-head')}
                   <th class="num col-num-tight col-sep">Present</th>
@@ -1227,6 +1230,7 @@ function renderPayroll() {
                   const esiOrg = Number(r.com_esi || 0);
                   return `
                     <tr data-emp-id="${r.employee_id}">
+                      <td class="col-code"><span class="mono" style="font-weight:600">${esc(e.code || '—')}</span></td>
                       <td class="col-emp">
                         <div class="emp-name">${esc(e.name || r.employee_id)}${isCtc ? '<span class="badge-ctc" title="Reverse CTC Band: All-inclusive up to fixed salary, + extra day pay">CTC</span>' : ''}</div>
                         <div class="emp-sub">${esc(e.code || '')}${r.notes ? ' · ' + esc(r.notes) : ''}</div>
@@ -1274,7 +1278,7 @@ function renderPayroll() {
               </tbody>
               <tfoot>
                 <tr>
-                  <td class="col-emp-total" colspan="2">TOTAL (${filtered.length} staff)</td>
+                  <td class="col-emp-total" colspan="3">TOTAL (${filtered.length} staff)</td>
                   <td colspan="5" class="col-sep"></td>
                   <td class="num col-sep">${fmtINR(totals.base)}</td>
                   <td class="num">${fmtINR(totals.goa)}</td>
@@ -5206,8 +5210,41 @@ function bindEvents() {
     };
   });
 
-  // Inline Payroll edits (works in BOTH Table & Card views!)
+  // Inline Payroll edits (works in BOTH Table & Card views!) + Excel-style vertical Tab navigation
+  const focusPayrollCell = (empId, field) => {
+    if (!empId || !field) return false;
+    const table = document.querySelector('.payroll-table');
+    const scope = table || document;
+    const target = scope.querySelector(`[data-emp-id="${empId}"] [data-field="${field}"]:not(:disabled)`);
+    if (!target) return false;
+    target.focus({ preventScroll: false });
+    if (typeof target.select === 'function') target.select();
+    return true;
+  };
   document.querySelectorAll('[data-emp-id] [data-field]').forEach((el) => {
+    el.onkeydown = (ev) => {
+      const isTab = ev.key === 'Tab';
+      const isEnter = ev.key === 'Enter' && el.tagName === 'INPUT';
+      if (!isTab && !isEnter) return;
+      const table = el.closest('.payroll-table');
+      if (!table) return;
+      const field = el.dataset.field;
+      const colCells = Array.from(table.querySelectorAll(`tbody tr[data-emp-id] [data-field="${field}"]:not(:disabled)`));
+      const idx = colCells.indexOf(el);
+      if (idx === -1) return;
+      const step = (isTab && ev.shiftKey) ? -1 : 1;
+      const nextEl = colCells[idx + step];
+      if (!nextEl) return;
+      ev.preventDefault();
+      const targetEmpId = nextEl.closest('[data-emp-id]')?.dataset.empId || '';
+      state.pendingPayrollFocus = { empId: targetEmpId, field };
+      el.blur();
+      if (state.pendingPayrollFocus) {
+        const pending = state.pendingPayrollFocus;
+        state.pendingPayrollFocus = null;
+        focusPayrollCell(pending.empId, pending.field);
+      }
+    };
     el.onchange = (ev) => {
       const container = ev.target.closest('[data-emp-id]');
       const empId = container.dataset.empId;
@@ -5234,6 +5271,11 @@ function bindEvents() {
       scheduleAutosave('Row updated & autosaved');
     };
   });
+  if (state.pendingPayrollFocus) {
+    const pending = state.pendingPayrollFocus;
+    state.pendingPayrollFocus = null;
+    focusPayrollCell(pending.empId, pending.field);
+  }
 
   document.querySelectorAll('[data-payslip]').forEach((b) => { b.onclick = () => openPayslip(b.dataset.payslip); });
   document.querySelectorAll('[data-payslip-pdf]').forEach((b) => { b.onclick = () => downloadPayslipPDF(b.dataset.payslipPdf); });
