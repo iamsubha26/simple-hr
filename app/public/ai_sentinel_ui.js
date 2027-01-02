@@ -1215,7 +1215,7 @@
           <div class="ai-rule-grid">
             <div class="field">
               <label for="rule-title">Rule Title</label>
-              <input type="text" id="rule-title" value="${esc(d.title)}" placeholder="e.g. Tamluk Branch Late Mark Formula" required />
+              <input type="text" id="rule-title" value="${esc(d.title)}" placeholder="e.g. Head Office Late Mark Formula" required />
             </div>
             <div class="field">
               <label for="rule-scope">Applies To</label>
@@ -1226,7 +1226,7 @@
             </div>
             <div class="field" id="rule-branch-wrap" style="${d.scope === 'branch' ? '' : 'display:none'}">
               <label for="rule-branch">Branch Name</label>
-              <input type="text" id="rule-branch" list="ai-branch-datalist" value="${esc(d.branch)}" placeholder="e.g. Tamluk, Contai, Kolkata" />
+              <input type="text" id="rule-branch" list="ai-branch-datalist" value="${esc(d.branch)}" placeholder="e.g. Head Office, Branch A" />
               <datalist id="ai-branch-datalist">
                 ${(hubState.branches || []).map((br) => `<option value="${esc(br)}"></option>`).join('')}
               </datalist>
@@ -1835,7 +1835,7 @@
       {
         title: 'Branch Late Mark & Grace Rule',
         scope: 'branch',
-        branch: hubState.branches[0] || 'Tamluk',
+        branch: hubState.branches[0] || 'Head Office',
         category: 'attendance',
         instruction: 'Shift starts at 10:00 AM with 15 minutes grace time (up to 10:15 AM). Arrivals after 10:15 AM count as 1 late mark. Every 3 late marks deducts 0.5 day salary; 6 late marks deducts 1 full day.'
       },

@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS employees (
     full_name       VARCHAR(160) NOT NULL,
     department      VARCHAR(100) DEFAULT 'General',
     designation     VARCHAR(100) DEFAULT 'Staff',
-    branch          VARCHAR(64) DEFAULT 'Tamluk',
+    branch          VARCHAR(64) DEFAULT 'Head Office',
     joining_date    DATE,
     leaving_date    DATE,
     status          VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'on_leave', 'hold', 'left')),
@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS employees (
 );
 
 -- Safe additive columns & constraint expansion for existing v1 databases
-ALTER TABLE employees ADD COLUMN IF NOT EXISTS branch VARCHAR(64) DEFAULT 'Tamluk';
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS branch VARCHAR(64) DEFAULT 'Head Office';
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS leaving_date DATE;
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS salary_mode VARCHAR(24) DEFAULT 'ctc_reverse';
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS base_gross NUMERIC(14,2) DEFAULT 0.00;

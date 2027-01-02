@@ -344,11 +344,7 @@ function ensureStoreDefaults(store) {
   store.biometric_devices = Array.isArray(store.biometric_devices) ? store.biometric_devices : [];
   store.biometric_pending_devices = Array.isArray(store.biometric_pending_devices) ? store.biometric_pending_devices : [];
   store.biometric_live_punches = Array.isArray(store.biometric_live_punches) ? store.biometric_live_punches : [];
-  store.branch_holidays = store.branch_holidays || {
-    Tamluk: ['2026-01-26', '2026-05-01', '2026-08-15', '2026-10-02', '2026-10-19', '2026-10-20', '2026-12-25'],
-    Contai: ['2026-01-26', '2026-05-01', '2026-08-15', '2026-10-02', '2026-10-19', '2026-10-20', '2026-12-25'],
-    Kolkata: ['2026-01-26', '2026-05-01', '2026-08-15', '2026-10-02', '2026-10-19', '2026-10-20', '2026-12-25']
-  };
+  store.branch_holidays = store.branch_holidays || {};
   store.saved_views = Array.isArray(store.saved_views) ? store.saved_views : [
     { id: 'sv-1', module: 'employees', name: 'Active Staff', filters: { status: 'active' } },
     { id: 'sv-2', module: 'employees', name: 'ESI Covered', filters: { statutory: 'esi' } },

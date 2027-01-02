@@ -183,7 +183,7 @@ function generateWBPtaxFormIII(store, ym) {
     const e = empMap.get(r.employee_id) || {};
     const pt = Math.round(Number(r.ptax_deduction || 0));
     const gross = Math.round(Number(r.gross_on_attendance || 0));
-    const br = r.branch || e.branch || 'Tamluk';
+    const br = r.branch || e.branch || 'Head Office';
     branchSummary[br] = branchSummary[br] || { staff: 0, taxable_staff: 0, total_tax: 0 };
     branchSummary[br].staff += 1;
     if (pt > 0) {

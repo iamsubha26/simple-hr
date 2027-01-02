@@ -1032,7 +1032,7 @@ function buildGeminiPrompts({ message, context, activeRules, parsedFile, convers
       answer: 'Plain-English summary answering the user and explaining calculations or fixes',
       bullets: ['Key finding or rule applied'],
       branch_summary: [
-        { branch: 'Tamluk', employees: 0, total_late_marks: 0, total_deduction_days: 0, avg_payable_days: 0, rule_applied: 'Summary of rule used' }
+        { branch: 'Head Office', employees: 0, total_late_marks: 0, total_deduction_days: 0, avg_payable_days: 0, rule_applied: 'Summary of rule used' }
       ],
       rearranged_attendance: [
         {

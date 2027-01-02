@@ -1,6 +1,6 @@
 # HRMS & Payroll v2.0 — Full Enterprise Audit, QA, QC & Testing Report
 
-- **Generated:** 2027-01-02T16:01:09.445Z
+- **Generated:** 2027-01-02T16:27:33.146Z
 - **Platform Tested:** darwin (arm64) · Node v22.24.0
 - **Portable Root:** `/Volumes/Subha_NVME/payroll`
 - **Final QC Release Score:** **100 / 100** — **PASS (PRODUCTION READY)**
@@ -19,7 +19,7 @@
 
 ### Testing Team Leader (Functional, Concurrency, Stress & Crypto)
 - **[PASS]** Core Phase 1–5 + R&D regression suite passes 100% — 26/26 passed (0 failed)
-- **[PASS]** High-concurrency stress test (60 parallel HTTP reads < 2s, 0 errors) — 60 parallel requests in 435ms
+- **[PASS]** High-concurrency stress test (60 parallel HTTP reads < 2s, 0 errors) — 60 parallel requests in 424ms
 - **[PASS]** Malformed JSON body rejected cleanly with 400 (no server crash) — 400 Bad Request
 - **[PASS]** Path traversal attack (../../etc/passwd) blocked cleanly — Blocked with HTTP 403
 - **[PASS]** Biometric system cleanly removed (all legacy biometric routes return 404) — Zero biometric files or active endpoints remain
@@ -41,8 +41,8 @@
 - **[PASS]** Gemini API Smart Assistant & Constant Branch Rules RBAC, CSRF, Encrypted Key & UI Gate — Gemini Chat Studio, Persistent History, Constant Branch Rules, Multi-Key Vault & Logs PASS (ESS 403, CSRF 403, Admin 200, 0 raw key leaks, UI & CSS verified)
 
 ### QA Team Leader (Cross-OS Portability & Zero-Config Auto-Setup)
-- **[PASS]** Zero external npm dependencies across all app/ and scripts/ JS files — 24 JS files audited, 0 external deps
-- **[PASS]** All JS files pass Node.js syntax check (node --check) — 24 JS files syntax-clean
+- **[PASS]** Zero external npm dependencies across all app/ and scripts/ JS files — 25 JS files audited, 0 external deps
+- **[PASS]** All JS files pass Node.js syntax check (node --check) — 25 JS files syntax-clean
 - **[PASS]** All 3 OS One-Click Zero-Config Launchers exist (macOS, Windows, Linux) — macOS (.command) + Windows (.bat) + Linux (.sh) + universal JS
 - **[PASS]** Zero hardcoded user home paths (/Users/ or C:\Users\) in app/ source code — 100% relative portable paths
 - **[PASS]** Zero-Config JSON ACID fallback works cleanly even without PostgreSQL installed — 66 employees loaded via portable store layer
@@ -52,7 +52,7 @@
 - **[PASS]** Fix #9: Static Cache-Control Headers & Clean app/ Hygiene — HTML no-store, static max-age & clean app/ directory verified
 
 ### QC Team Leader (Zero-Defect Release Readiness & Data Integrity)
-- **[PASS]** index.html cache-busting (?v=75), Material 3 navigation chrome & zero biometric scripts — All assets aligned on ?v=75 + Back/Breadcrumb/Mobile Drawer wired + zero biometric scripts
+- **[PASS]** index.html cache-busting (?v=76), Material 3 navigation chrome & zero biometric scripts — All assets aligned on ?v=76 + Back/Breadcrumb/Mobile Drawer wired + zero biometric scripts
 - **[PASS]** Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified — 1-file .zip export, SHA-256 tamper rejection, full Device-A->B restore & UI controls verified
 - **[PASS]** Company Creation, Branch Manager, Logo Upload & First-Time Onboarding Gate verified end-to-end — First-time company gate, SVG XSS guard, logo upload & branch CRUD passed
 - **[PASS]** Multi-Company Global Switcher, Per-Company Workspace Isolation & Inactive-Company Branch CRUD verified — Per-company workspace isolation, instant switching, inactive-company branch CRUD & global sidebar switcher verified

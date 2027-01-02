@@ -1142,7 +1142,7 @@ window.HRMS_V2 = (() => {
                   <h3 style="margin:0">West Bengal P.Tax Form III</h3>
                   <span class="badge badge-info">Due 21st</span>
                 </div>
-                <p class="sub" style="margin:6px 0 8px">Slab-wise Form III return + Tamluk / Contai / Kolkata branch PTRC totals.</p>
+                <p class="sub" style="margin:6px 0 8px">Slab-wise Form III return + branch-wise PTRC totals.</p>
                 <div class="export-stat">${fmtINR(sum?.ptax?.total_tax || 0)}</div>
                 <div class="yoy-cell-sub">Official WB slabs: Nil / ₹110 / ₹130 / ₹150 / ₹200</div>
               </div>
@@ -2377,7 +2377,7 @@ window.HRMS_V2 = (() => {
 
     window.openDrawer('Employee Biometric PIN Mapper', `
       <div id="pinmap-shell" style="display:grid;gap:12px">
-        <div style="padding:8px 11px;background:var(--surface-2);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:8px;font-size:12px;color:var(--ink-2)"><strong>Strict Branch Sync Active:</strong> Each branch biometric terminal only matches employees in that same branch. PINs are unique per branch (e.g., Tamluk PIN 1 and Contai PIN 1 do not conflict).</div>
+        <div style="padding:8px 11px;background:var(--surface-2);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:8px;font-size:12px;color:var(--ink-2)"><strong>Strict Branch Sync Active:</strong> Each branch biometric terminal only matches employees in that same branch. PINs are unique per branch (e.g., Branch A PIN 1 and Branch B PIN 1 do not conflict).</div>
         <div id="pinmap-kpis" class="pinmap-kpi-strip"></div>
         <div id="pinmap-unmapped-live"></div>
         <div class="pinmap-filters">
@@ -3104,9 +3104,9 @@ window.HRMS_V2 = (() => {
             </div>
           </div>
           <div class="company-form-grid-2">
-            <div class="field"><label for="onb-name">Company Name *</label><input id="onb-name" required placeholder="e.g., Bindubala Trading Pvt. Ltd." /></div>
+            <div class="field"><label for="onb-name">Company Name *</label><input id="onb-name" required placeholder="e.g., Acme Industries Pvt. Ltd." /></div>
             <div class="field"><label for="onb-legal">Legal / Trade Name</label><input id="onb-legal" placeholder="Same as company name if blank" /></div>
-            <div class="field"><label for="onb-branch">Primary Branch / Head Office *</label><input id="onb-branch" required value="Head Office" placeholder="e.g., Kolkata HQ / Tamluk" /></div>
+            <div class="field"><label for="onb-branch">Primary Branch / Head Office *</label><input id="onb-branch" required value="Head Office" placeholder="e.g., Head Office / Branch A" /></div>
             <div class="field"><label for="onb-branch-code">Branch Code</label><input id="onb-branch-code" value="HQ" placeholder="HQ" /></div>
             <div class="field"><label for="onb-city">City</label><input id="onb-city" placeholder="e.g., Kolkata" /></div>
             <div class="field"><label for="onb-state">State</label><input id="onb-state" value="West Bengal" /></div>
@@ -3123,7 +3123,7 @@ window.HRMS_V2 = (() => {
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
               <strong style="font-size:12.5px">Additional Branches (Optional)</strong>
               <div style="display:flex;gap:6px">
-                <input id="onb-extra-branch" placeholder="Add branch name (e.g., Contai)" style="height:30px;padding:0 10px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--ink);font-size:12.5px" />
+                <input id="onb-extra-branch" placeholder="Add branch name (e.g., Branch A)" style="height:30px;padding:0 10px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--ink);font-size:12.5px" />
                 <button type="button" class="btn btn-sm" id="onb-add-branch-btn">+ Add Branch</button>
               </div>
             </div>
@@ -3562,7 +3562,7 @@ window.HRMS_V2 = (() => {
           </div>
         </div>
         <div class="company-form-grid-2">
-          <div class="field"><label>Company Name *</label><input id="dcmp-name" required placeholder="e.g., Apex Academy" /></div>
+          <div class="field"><label>Company Name *</label><input id="dcmp-name" required placeholder="e.g., Acme Industries Pvt. Ltd." /></div>
           <div class="field"><label>Legal Name</label><input id="dcmp-legal" placeholder="Optional legal entity name" /></div>
           <div class="field"><label>Primary Branch Name *</label><input id="dcmp-branch" required value="Head Office" /></div>
           <div class="field"><label>Branch Code</label><input id="dcmp-bcode" value="HQ" /></div>
@@ -3635,7 +3635,7 @@ window.HRMS_V2 = (() => {
     const body = `
       <form id="drawer-branch-form" style="display:grid;gap:12px;margin-top:12px">
         <div class="company-form-grid-2">
-          <div class="field"><label>Branch Name *</label><input id="dbr-name" required value="${esc(b.name || '')}" placeholder="e.g., Haldia / Salt Lake" /></div>
+          <div class="field"><label>Branch Name *</label><input id="dbr-name" required value="${esc(b.name || '')}" placeholder="e.g., Branch A / North Office" /></div>
           <div class="field"><label>Branch Code</label><input id="dbr-code" value="${esc(b.code || '')}" placeholder="e.g., HLD" /></div>
           <div class="field"><label>City</label><input id="dbr-city" value="${esc(b.city || '')}" /></div>
           <div class="field"><label>State</label><input id="dbr-state" value="${esc(b.state || 'West Bengal')}" /></div>

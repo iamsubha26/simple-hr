@@ -23,7 +23,7 @@ const BULK_COLUMNS = [
   { key: 'id', label: 'System Employee ID (Do Not Edit)', required: false, sample: '', aliases: /^(system.?employee.?id.*|system.?id|internal.?id|record.?id|emp.?record.?id|id)$/i },
   { key: 'code', label: 'Employee Code', required: true, sample: 'TML-099', aliases: /^(emp.?code|employee.?code|code|emp.?id|staff.?code|staff.?id)$/i },
   { key: 'name', label: 'Full Name', required: true, sample: 'Subrata Das', aliases: /^(full.?name|emp.?name|employee.?name|staff.?name|name)$/i },
-  { key: 'branch', label: 'Branch', required: true, sample: 'Tamluk', aliases: /^(branch|location|office|site)$/i },
+  { key: 'branch', label: 'Branch', required: true, sample: 'Head Office', aliases: /^(branch|location|office|site)$/i },
   { key: 'department', label: 'Department', required: true, sample: 'Sales', aliases: /^(department|dept|team|division)$/i },
   { key: 'status', label: 'Status', required: false, sample: 'active', aliases: /^(status|emp.?status|employment.?status|state)$/i },
   { key: 'doj', label: 'DOJ (YYYY-MM-DD)', required: false, sample: '2026-04-01', aliases: /^(doj|date.?of.?joining|joining.?date|join.?date|hire.?date)$/i },
@@ -54,7 +54,7 @@ const FIELD_GUIDE_ROWS = [
   ['System Employee ID (Do Not Edit)', 'Auto', 'Internal ID (e.g. emp-001)', 'Keep untouched for existing employees! This lets you safely change Employee Code, Name, Salary, Bank, and every other column without creating duplicates. Leave blank only for brand-new staff.'],
   ['Employee Code', 'Yes', 'Unique code (e.g. TML-099)', 'Can be freely renamed for existing employees when System Employee ID is kept intact. Must be unique across all employees.'],
   ['Full Name', 'Yes', 'Text', 'On-Device AI auto-fixes casing & extra spaces.'],
-  ['Branch', 'Yes', 'Tamluk | Contai | Kolkata (or configured branches)', 'Typos like "Tamluck" or "Kol" are auto-fixed by On-Device AI.'],
+  ['Branch', 'Yes', 'Head Office | Branch A (or configured branches)', 'Typos in branch names are auto-fixed by On-Device AI.'],
   ['Department', 'Yes', 'Sales | Service | Back Office (or configured depts)', 'Typos like "Backoffice" or "Serv" are auto-fixed.'],
   ['Status', 'No', 'active | hold | left', 'If hold or left, DOL (Date of Leaving) is mandatory.'],
   ['DOJ / DOL', 'No', 'YYYY-MM-DD (or DD/MM/YYYY)', 'On-Device AI converts DD/MM/YYYY and Excel serial dates to YYYY-MM-DD.'],
@@ -107,7 +107,7 @@ function generateEmployeeSampleXlsx() {
   const headers = BULK_COLUMNS.map((c) => c.label);
   const sampleRow1 = BULK_COLUMNS.map((c) => c.sample);
   const sampleRow2 = [
-    '', 'CNT-100', 'Ananya Roy', 'Contai', 'Back Office', 'active', '2026-05-15', '',
+    '', 'EMP-100', 'Sample Employee', 'Branch A', 'Back Office', 'active', '2026-05-15', '',
     'gross', 18500, 0, 0, 12, 'bank', 'Yes', 'Yes', 'Yes', '987654321098', 'HDFC0000123',
     'BCDEF5678G', '', '100123456789', '3123456789', '1100', 0, 0, ''
   ];
@@ -364,7 +364,7 @@ async function parseEmployeeBulkExcel({ buffer, filename = 'employees.xlsx', sto
   if (autoFixAi) {
     const allowedBranches = (store.policies?.branches || []).map((b) => b.name);
     aiReport = await fixEmployeeRowsWithLocalAi(rawRows, {
-      allowedBranches: allowedBranches.length ? allowedBranches : ['Tamluk', 'Contai', 'Kolkata'],
+      allowedBranches: allowedBranches.length ? allowedBranches : ['Head Office'],
       useLlm: Boolean(aiOptions.useLlm),
       providerId: aiOptions.providerId || '',
       model: aiOptions.model || ''
@@ -405,7 +405,7 @@ function applyEmployeeBulkImport(store, rows = [], { updateExistingOnly = false 
   const existingById = new Map((store.employees || []).map((e) => [String(e.id || '').trim(), e]));
   const existingByCode = new Map((store.employees || []).map((e) => [String(e.code || '').trim().toUpperCase(), e]));
   const allowedBranches = (store.policies?.branches || []).map((b) => b.name);
-  const branchList = allowedBranches.length ? allowedBranches : ['Tamluk', 'Contai', 'Kolkata'];
+  const branchList = allowedBranches.length ? allowedBranches : ['Head Office'];
 
   let inserted = 0;
   let updated = 0;
@@ -431,7 +431,7 @@ function applyEmployeeBulkImport(store, rows = [], { updateExistingOnly = false 
     const cleanFields = {
       code,
       name,
-      branch: r.branch ? normalizeBranch(r.branch, branchList) : (existing?.branch || branchList[0] || 'Tamluk'),
+      branch: r.branch ? normalizeBranch(r.branch, branchList) : (existing?.branch || branchList[0] || 'Head Office'),
       department: r.department ? normalizeDepartment(r.department) : (existing?.department || 'Sales'),
       status: r.status ? normalizeStatus(r.status) : (existing?.status || 'active'),
       doj: r.doj ? normalizeDate(r.doj) : (existing?.doj || new Date().toISOString().slice(0, 10)),

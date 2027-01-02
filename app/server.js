@@ -1260,7 +1260,7 @@ const server = http.createServer(async (req, res) => {
       const store = readRawStore();
       const allowedBranches = (store.policies?.branches || []).map((b) => b.name);
       const aiRes = await fixEmployeeRowsWithLocalAi(body.rows || [], {
-        allowedBranches: allowedBranches.length ? allowedBranches : ['Tamluk', 'Contai', 'Kolkata'],
+        allowedBranches: allowedBranches.length ? allowedBranches : ['Head Office'],
         useLlm: Boolean(body.use_llm),
         providerId: body.provider_id || '',
         model: body.model || ''

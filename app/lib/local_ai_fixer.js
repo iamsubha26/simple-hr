@@ -229,15 +229,12 @@ function normalizeBoolean(raw) {
   return false;
 }
 
-function normalizeBranch(raw, allowedBranches = ['Tamluk', 'Contai', 'Kolkata']) {
+function normalizeBranch(raw, allowedBranches = ['Head Office']) {
   const s = String(raw || '').trim().toLowerCase();
-  if (!s) return allowedBranches[0] || 'Tamluk';
+  if (!s) return allowedBranches[0] || 'Head Office';
   for (const b of allowedBranches) {
     if (b.toLowerCase() === s) return b;
   }
-  if (/tam|tml|tmk/.test(s)) return 'Tamluk';
-  if (/con|cnt|kan/.test(s)) return 'Contai';
-  if (/kol|cal|klk/.test(s)) return 'Kolkata';
   return toTitleCase(raw);
 }
 
@@ -278,7 +275,7 @@ function normalizeDigits(raw) {
 }
 
 // ---------- Fix Employee Bulk Rows (Tier 1 + Optional Tier 2 Local LLM) ----------
-async function fixEmployeeRowsWithLocalAi(rows, { allowedBranches = ['Tamluk', 'Contai', 'Kolkata'], useLlm = false, providerId = '', model = '' } = {}) {
+async function fixEmployeeRowsWithLocalAi(rows, { allowedBranches = ['Head Office'], useLlm = false, providerId = '', model = '' } = {}) {
   const fixes = [];
   const fixedRows = [];
 
