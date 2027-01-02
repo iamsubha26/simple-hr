@@ -1051,7 +1051,11 @@ window.HRMS_V2 = (() => {
     const ym = window.state.selectedMonth || months[months.length - 1];
     const sum = v2State.exportSummary;
     const emps = window.state.store.employees || [];
+    const leftEmps = emps.filter((e) => String(e.status || '').toLowerCase() === 'left');
     const activeTdsId = v2State.tdsEmpId || emps[0]?.id || '';
+    const activeFnfEmp = leftEmps.find((e) => e.id === v2State.fnfEmpId) || leftEmps[0] || null;
+    const activeFnfId = activeFnfEmp?.id || '';
+    const activeFnfPreview = v2State.fnfPreview && leftEmps.some((e) => e.id === v2State.fnfPreview.employee_id) ? v2State.fnfPreview : null;
 
     const compCompanyName = window.state.store?.company?.name || window.state.store?.meta?.company_name || 'Active Company';
     return `
@@ -1203,33 +1207,39 @@ window.HRMS_V2 = (() => {
         ` : v2State.compTab === 'fnf' ? `
           <div class="card" style="margin-top:14px">
             <h2>2-Working-Day Full &amp; Final (FnF) Settlement &amp; Gratuity Engine</h2>
-            <p class="sub">Code on Wages Sec 17(2) mandates unpaid wage settlement within 2 working days of Last Working Day. Gratuity uses <code>(15 × Last Wages × Years) / 26</code> (₹20L cap).</p>
-            <div class="form-grid" style="margin-bottom:14px">
-              <div class="field">
-                <label>Employee</label>
-                <select id="fnf-emp-sel">
-                  ${emps.map((e) => `<option value="${e.id}">${esc(e.name)} (${esc(e.code)} · ${esc(e.status)} · DOL: ${esc(e.dol || 'Active')})</option>`).join('')}
-                </select>
+            <p class="sub">Code on Wages Sec 17(2) mandates unpaid wage settlement within 2 working days of Last Working Day. Gratuity uses <code>(15 × Last Wages × Years) / 26</code> (₹20L cap). Showing employees marked as <strong>Left</strong> only (${leftEmps.length}).</p>
+            ${leftEmps.length === 0 ? `
+              <div style="padding:16px;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:13px">
+                No employees are currently marked as <strong>Left</strong>. To calculate Final Settlement &amp; Gratuity, first mark the employee's status as <strong>Left</strong> in the <strong>Employees</strong> section.
               </div>
-              <div class="field"><label>Last Working Day (DOL)</label><input type="date" id="fnf-dol" value="${new Date().toISOString().slice(0, 10)}" /></div>
-              <div class="field"><label>Worked Days in Exit Month</label><input type="number" id="fnf-worked" value="15" /></div>
-              <div class="field"><label>Pending Advances / Recoveries (₹)</label><input type="number" id="fnf-rec" value="0" /></div>
-            </div>
-            <div style="display:flex;gap:8px;margin-bottom:14px">
-              <button type="button" class="btn btn-primary btn-sm" id="btn-calc-fnf">Calculate &amp; Save FnF</button>
-            </div>
-            ${v2State.fnfPreview ? `
-              <div class="summary-strip">
-                <div><div class="summary-item-label">2-Day Statutory Due By</div><div class="summary-item-val" style="color:var(--risk-ink)">${esc(v2State.fnfPreview.due_by_date)}</div></div>
-                <div><div class="summary-item-label">Pro-Rata + Leave Encash</div><div class="summary-item-val">${fmtINR(v2State.fnfPreview.prorata_salary + v2State.fnfPreview.leave_encashment)}</div></div>
-                <div><div class="summary-item-label">Gratuity (${v2State.fnfPreview.gratuity_details?.rounded_years || 0}y)</div><div class="summary-item-val">${fmtINR(v2State.fnfPreview.gratuity_amount)}</div></div>
-                <div><div class="summary-item-label">Statutory Bonus</div><div class="summary-item-val">${fmtINR(v2State.fnfPreview.bonus_amount)}</div></div>
-                <div><div class="summary-item-label">Net FnF Payable</div><div class="summary-item-val accent">${fmtINR(v2State.fnfPreview.net_payable)}</div></div>
+            ` : `
+              <div class="form-grid" style="margin-bottom:14px">
+                <div class="field">
+                  <label>Exited Employee (Left Only)</label>
+                  <select id="fnf-emp-sel">
+                    ${leftEmps.map((e) => `<option value="${e.id}" ${e.id === activeFnfId ? 'selected' : ''}>${esc(e.name)} (${esc(e.code)} · Left · DOL: ${esc(e.dol || 'Not set')})</option>`).join('')}
+                  </select>
+                </div>
+                <div class="field"><label>Last Working Day (DOL)</label><input type="date" id="fnf-dol" value="${esc(activeFnfEmp?.dol || new Date().toISOString().slice(0, 10))}" /></div>
+                <div class="field"><label>Worked Days in Exit Month</label><input type="number" id="fnf-worked" value="15" /></div>
+                <div class="field"><label>Pending Advances / Recoveries (₹)</label><input type="number" id="fnf-rec" value="0" /></div>
               </div>
-              <div style="margin-top:10px">
-                <a class="btn btn-primary btn-sm" href="/api/fnf/pdf/${encodeURIComponent(v2State.fnfPreview.employee_id)}" download>Download FnF Settlement Statement PDF</a>
+              <div style="display:flex;gap:8px;margin-bottom:14px">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-calc-fnf">Calculate &amp; Save FnF</button>
               </div>
-            ` : ''}
+              ${activeFnfPreview ? `
+                <div class="summary-strip">
+                  <div><div class="summary-item-label">2-Day Statutory Due By</div><div class="summary-item-val" style="color:var(--risk-ink)">${esc(activeFnfPreview.due_by_date)}</div></div>
+                  <div><div class="summary-item-label">Pro-Rata + Leave Encash</div><div class="summary-item-val">${fmtINR(activeFnfPreview.prorata_salary + activeFnfPreview.leave_encashment)}</div></div>
+                  <div><div class="summary-item-label">Gratuity (${activeFnfPreview.gratuity_details?.rounded_years || 0}y)</div><div class="summary-item-val">${fmtINR(activeFnfPreview.gratuity_amount)}</div></div>
+                  <div><div class="summary-item-label">Statutory Bonus</div><div class="summary-item-val">${fmtINR(activeFnfPreview.bonus_amount)}</div></div>
+                  <div><div class="summary-item-label">Net FnF Payable</div><div class="summary-item-val accent">${fmtINR(activeFnfPreview.net_payable)}</div></div>
+                </div>
+                <div style="margin-top:10px">
+                  <a class="btn btn-primary btn-sm" href="/api/fnf/pdf/${encodeURIComponent(activeFnfPreview.employee_id)}" download>Download FnF Settlement Statement PDF</a>
+                </div>
+              ` : ''}
+            `}
           </div>
         ` : `
           <div class="card" style="margin-top:14px">
@@ -1587,14 +1597,26 @@ window.HRMS_V2 = (() => {
       };
     }
 
-    // FnF compute
+    // FnF employee selector (left-only) & compute
+    const fnfSel = document.getElementById('fnf-emp-sel');
+    if (fnfSel) {
+      fnfSel.onchange = (ev) => {
+        v2State.fnfEmpId = ev.target.value;
+        const chosen = (window.state.store?.employees || []).find((e) => e.id === v2State.fnfEmpId);
+        const dolEl = document.getElementById('fnf-dol');
+        if (dolEl && chosen?.dol) dolEl.value = chosen.dol;
+      };
+    }
     const fnfBtn = document.getElementById('btn-calc-fnf');
     if (fnfBtn) {
       fnfBtn.onclick = async () => {
+        const empId = document.getElementById('fnf-emp-sel')?.value;
+        if (!empId) { showToast('Select an employee marked as Left first'); return; }
+        v2State.fnfEmpId = empId;
         const r = await apiFetch('/api/fnf/calculate', {
           method: 'POST',
           body: {
-            employee_id: document.getElementById('fnf-emp-sel').value,
+            employee_id: empId,
             dol: document.getElementById('fnf-dol').value,
             worked_days: Number(document.getElementById('fnf-worked').value || 0),
             recoveries: Number(document.getElementById('fnf-rec').value || 0),

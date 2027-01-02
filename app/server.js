@@ -823,6 +823,9 @@ const server = http.createServer(async (req, res) => {
       const store = readRawStore();
       const emp = (store.employees || []).find((e) => e.id === body.employee_id);
       if (!emp) return sendJson(res, 404, { ok: false, error: 'Employee not found' });
+      if (String(emp.status || '').toLowerCase() !== 'left') {
+        return sendJson(res, 400, { ok: false, error: 'Final Settlement & Gratuity can only be calculated for employees marked as Left.' });
+      }
       const fnf = computeFnfSettlement({
         employee: emp,
         dol: body.dol || emp.dol,
