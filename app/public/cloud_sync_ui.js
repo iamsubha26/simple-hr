@@ -49,14 +49,41 @@
   }
 
   function getCsrfToken() {
-    return window.HRMS_V2?.v2State?.csrfToken || '';
+    return window.HRMS_V2?.state?.csrfToken || window.HRMS_V2?.v2State?.csrfToken || '';
   }
 
-  async function api(url, opts = {}) {
+  function setCsrfToken(token) {
+    if (!token) return;
+    if (window.HRMS_V2?.state) window.HRMS_V2.state.csrfToken = token;
+    if (window.HRMS_V2?.v2State) window.HRMS_V2.v2State.csrfToken = token;
+  }
+
+  function getCurrentUser() {
+    return window.HRMS_V2?.state?.user || window.HRMS_V2?.v2State?.user || null;
+  }
+
+  async function refreshCsrfToken() {
+    try {
+      const resp = await fetch('/api/auth/me', { credentials: 'same-origin' });
+      if (!resp.ok) return '';
+      const me = await resp.json();
+      if (me?.csrfToken) {
+        setCsrfToken(me.csrfToken);
+        return me.csrfToken;
+      }
+    } catch (_err) {
+      return '';
+    }
+    return '';
+  }
+
+  async function api(url, opts = {}, _retried = false) {
     const method = (opts.method || 'GET').toUpperCase();
     const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
     if (method !== 'GET' && method !== 'HEAD') {
-      headers['x-csrf-token'] = getCsrfToken();
+      let token = getCsrfToken();
+      if (!token) token = await refreshCsrfToken();
+      if (token) headers['x-csrf-token'] = token;
     }
     const resp = await fetch(url, {
       method,
@@ -69,6 +96,11 @@
       data = await resp.json();
     } catch (parseErr) {
       data = { ok: false, error: `Unexpected server response (${resp.status}): ${parseErr.message}` };
+    }
+    if (data?.csrfToken) setCsrfToken(data.csrfToken);
+    if (resp.status === 403 && !_retried && method !== 'GET' && /csrf/i.test(String(data?.error || ''))) {
+      const fresh = await refreshCsrfToken();
+      if (fresh) return api(url, opts, true);
     }
     return { status: resp.status, ok: resp.ok, data };
   }
@@ -401,7 +433,7 @@
   // TAB 1: DEDICATED BUILT-IN GOOGLE DRIVE SYNC TAB (Pure Google Drive Only)
   // ==========================================================================
   function renderTab() {
-    const user = window.HRMS_V2?.v2State?.user;
+    const user = getCurrentUser();
     if (user && user.role !== 'super_admin') {
       return `
         <div class="card cs-simple-card" style="margin-top:14px">
@@ -596,7 +628,7 @@
   // TAB 2 SECTION: OTHER BACKUPS (Offline Cloud Folders / iCloud / OneDrive / USB)
   // ==========================================================================
   function renderOtherBackupsSection() {
-    const user = window.HRMS_V2?.v2State?.user;
+    const user = getCurrentUser();
     if (user && user.role !== 'super_admin') return '';
 
     const cfg = getCfg();
