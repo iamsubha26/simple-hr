@@ -206,6 +206,20 @@ function importGoogleCredentialsJson(rawInput, options = {}) {
   if (!clientId) {
     throw new Error('Could not find client_id inside that JSON file. Please upload a valid Google Desktop OAuth credentials.json.');
   }
+  if (!options.dataDir && options.saveAsBuiltIn !== false) {
+    try {
+      const bundledPath = path.join(__dirname, '..', 'config', 'google_oauth_client.json');
+      const payload = JSON.stringify({
+        installed: {
+          client_id: clientId,
+          client_secret: clientSecret
+        }
+      }, null, 2);
+      writeFileAtomic(bundledPath, Buffer.from(payload, 'utf8'), 0o600);
+    } catch (err) {
+      console.warn('[SimpleHR:cloud_sync] Built-in OAuth config write warning:', err?.message || err);
+    }
+  }
   return updateSyncSettings({ google_drive: { client_id: clientId, client_secret: clientSecret } }, options);
 }
 

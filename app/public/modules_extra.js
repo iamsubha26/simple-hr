@@ -1513,9 +1513,9 @@ window.HRMS_V2 = (() => {
         <div class="card">
           <div class="toolbar">
             <div class="tab-bar">
+              <button type="button" class="tab-btn ${v2State.govTab === 'cloud_sync' ? 'active' : ''}" data-gov-tab="cloud_sync">Google Drive Sync</button>
+              <button type="button" class="tab-btn ${v2State.govTab === 'backups' ? 'active' : ''}" data-gov-tab="backups">Other Backups (${v2State.backups.length})</button>
               <button type="button" class="tab-btn ${v2State.govTab === 'audit' ? 'active' : ''}" data-gov-tab="audit">Activity History (${v2State.auditLogs.length})</button>
-              <button type="button" class="tab-btn ${v2State.govTab === 'backups' ? 'active' : ''}" data-gov-tab="backups">Backups &amp; Restore (${v2State.backups.length})</button>
-              <button type="button" class="tab-btn ${v2State.govTab === 'cloud_sync' ? 'active' : ''}" data-gov-tab="cloud_sync">Cloud Sync (Google Drive)</button>
               <button type="button" class="tab-btn ${v2State.govTab === 'users' ? 'active' : ''}" data-gov-tab="users">User Roles &amp; Access</button>
               <button type="button" class="tab-btn ${v2State.govTab === 'isolation' ? 'active' : ''}" data-gov-tab="isolation">Storage Info</button>
             </div>
@@ -1546,10 +1546,11 @@ window.HRMS_V2 = (() => {
             </div>
           </div>
         ` : v2State.govTab === 'backups' ? `
+          ${window.HRMS_CLOUD_SYNC?.renderOtherBackupsSection?.() || ''}
           <div class="card" style="margin-top:14px">
             <div class="toolbar" style="margin-bottom:8px">
               <div>
-                <h2 style="margin:0">Point-in-Time Backups &amp; One-Click Restore</h2>
+                <h2 style="margin:0">Local Snapshots &amp; Full Data Export (.zip)</h2>
                 <p class="sub" style="margin:2px 0 0">Stored strictly inside <code>${esc(h.payroll_root || 'PAYROLL_ROOT')}/data/backups/</code>. Restoring automatically creates a pre-restore safety snapshot.</p>
               </div>
               <a class="btn btn-primary btn-sm" href="/api/data-bundle/export" download>Export Full Data Bundle (.zip)</a>
@@ -1696,7 +1697,7 @@ window.HRMS_V2 = (() => {
     document.querySelectorAll('[data-gov-tab]').forEach((b) => {
       b.onclick = async () => {
         v2State.govTab = b.dataset.govTab;
-        if (v2State.govTab === 'cloud_sync' && v2State.user?.role === 'super_admin') {
+        if ((v2State.govTab === 'cloud_sync' || v2State.govTab === 'backups') && v2State.user?.role === 'super_admin') {
           await window.HRMS_CLOUD_SYNC?.loadStatus(true);
         }
         window.render();

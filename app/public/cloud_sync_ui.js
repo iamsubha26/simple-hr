@@ -1,8 +1,9 @@
 /* ============================================================================
-   Simple HR — Beginner-Friendly Google Drive & Cloud Sync UI
-   Two easy paths:
-     1) 1-Click Cloud Folder (Google Drive for Desktop / iCloud / OneDrive) — Zero setup
-     2) Direct Google Sign-In (Browser OAuth) — Guided 3-step wizard + Auto-Find JSON
+   Simple HR — Built-In Google Drive Sync & Other Backups UI
+   - Google Drive Sync tab (renderTab): 100% dedicated built-in Google Login &
+     Google Drive Sync — clean, no-code, beginner friendly.
+   - Other Backups tab section (renderOtherBackupsSection): Offline Cloud Folders
+     (Google Drive Desktop / iCloud / OneDrive / Dropbox / USB).
    Zero external libraries · Zero inline HTML handlers · Zero native dialogs
    ============================================================================ */
 (function initCloudSyncUI() {
@@ -12,7 +13,6 @@
     config: null,
     detectedFolders: [],
     redirectUri: '',
-    showSetupWizard: false,
     showManualCreds: false,
     dragOverDropzone: false,
     lastMessage: '',
@@ -121,10 +121,10 @@
         csState.detectedFolders = Array.isArray(res.data.detected_folders) ? res.data.detected_folders : [];
         csState.redirectUri = res.data.redirect_uri || `${window.location.origin}/api/cloud-sync/google/callback`;
       } else if (!silent) {
-        notify(res.data.error || 'Unable to load Cloud Sync status.', 'error');
+        notify(res.data.error || 'Unable to load Google Drive Sync status.', 'error');
       }
     } catch (err) {
-      if (!silent) notify(err.message || 'Failed to load Cloud Sync status.', 'error');
+      if (!silent) notify(err.message || 'Failed to load Google Drive Sync status.', 'error');
     } finally {
       csState.loading = false;
       window.render?.();
@@ -158,7 +158,6 @@
     if (ev.origin !== window.location.origin) return;
     if (!ev.data || ev.data.type !== 'simplehr_google_oauth') return;
     if (ev.data.ok) {
-      csState.showSetupWizard = false;
       notify(`Connected to Google Drive (${ev.data.email || 'Google Account'}). Auto-Sync is ON!`, 'success');
       await loadStatus(true);
       await runSmartGoogleSync(true);
@@ -260,7 +259,7 @@
         if (res.data.action === 'pulled' && typeof window.boot === 'function') {
           await window.boot();
         }
-        notify(res.data.message || 'Synced with your Cloud Folder.', 'success');
+        notify(res.data.message || 'Synced with your Backup Folder.', 'success');
       } else {
         notify(res.data.error || 'Folder sync failed.', 'error');
       }
@@ -284,8 +283,7 @@
       });
       if (res.ok && res.data.ok) {
         csState.config = res.data.config || csState.config;
-        csState.showSetupWizard = false;
-        notify('Google key file connected! Opening Sign in with Google…', 'success');
+        notify('Built-in Google Drive activated! Opening Sign in with Google…', 'success');
         window.render?.();
         await triggerGoogleSignIn();
       } else {
@@ -309,8 +307,7 @@
       });
       if (res.ok && res.data.ok && res.data.imported) {
         csState.config = res.data.config || csState.config;
-        csState.showSetupWizard = false;
-        notify(`Found "${res.data.filename}" in ${res.data.dir_label}! Opening Sign in with Google…`, 'success');
+        notify(`Built-in Google Drive activated from "${res.data.filename}"! Opening Sign in with Google…`, 'success');
         window.render?.();
         await triggerGoogleSignIn();
       } else if (res.ok && res.data.ok && !res.data.found) {
@@ -328,7 +325,7 @@
 
   async function oneClickConnectFolder(folderPath, label) {
     if (!folderPath) {
-      notify('Could not detect folder path. Please try Re-Scan Folders or enter a path in Advanced Options.', 'error');
+      notify('Could not detect folder path. Please click Re-Scan Folders or enter a path below.', 'error');
       return;
     }
     csState.busyAction = 'folder_connect';
@@ -355,7 +352,7 @@
           const p = await api('/api/cloud-sync/folder/pull', { method: 'POST', body: { folder_path: folderPath, force: true } });
           if (p.ok && p.data.ok) {
             csState.config = p.data.config || csState.config;
-            notify(`Connected & restored from ${label || 'Cloud Folder'}!`, 'success');
+            notify(`Connected & restored from ${label || 'Backup Folder'}!`, 'success');
             if (typeof window.boot === 'function') await window.boot();
           } else {
             notify(p.data.error || 'Download failed.', 'error');
@@ -364,14 +361,14 @@
           const f = await api('/api/cloud-sync/folder/push', { method: 'POST', body: { folder_path: folderPath, force: true } });
           if (f.ok && f.data.ok) {
             csState.config = f.data.config || csState.config;
-            notify(`Connected & backed up to ${label || 'Cloud Folder'}! Auto-Sync is ON.`, 'success');
+            notify(`Connected & backed up to ${label || 'Backup Folder'}! Auto-Sync is ON.`, 'success');
           } else {
             notify(f.data.error || 'Backup upload failed.', 'error');
           }
         }
       } else if (pushRes.ok && pushRes.data.ok) {
         csState.config = pushRes.data.config || csState.config;
-        notify(`Connected to ${label || 'Cloud Folder'}! Auto-Sync is ON.`, 'success');
+        notify(`Connected to ${label || 'Backup Folder'}! Auto-Sync is ON.`, 'success');
       } else {
         notify(pushRes.data.error || 'Initial folder sync failed.', 'error');
       }
@@ -387,6 +384,22 @@
     return `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`;
   }
 
+  function getCfg() {
+    return csState.config || {
+      device_name: 'This Computer',
+      local_revision: 0,
+      last_synced_revision: 0,
+      last_synced_at: null,
+      has_saved_passphrase: false,
+      folder_sync: { enabled: false, folder_path: '', auto_sync_on_save: false },
+      google_drive: { connected: false, is_ready: false, using_builtin_app: false, account_email: '', client_id: '', auto_sync_on_save: true },
+      history: []
+    };
+  }
+
+  // ==========================================================================
+  // TAB 1: DEDICATED BUILT-IN GOOGLE DRIVE SYNC TAB (Pure Google Drive Only)
+  // ==========================================================================
   function renderTab() {
     const user = window.HRMS_V2?.v2State?.user;
     if (user && user.role !== 'super_admin') {
@@ -402,253 +415,137 @@
       return `<div class="card cs-simple-card" style="margin-top:14px"><p class="sub">Loading Google Drive Sync…</p></div>`;
     }
 
-    const cfg = csState.config || {
-      device_name: 'This Computer',
-      local_revision: 0,
-      last_synced_revision: 0,
-      last_synced_at: null,
-      has_saved_passphrase: false,
-      folder_sync: { enabled: false, folder_path: '', auto_sync_on_save: false },
-      google_drive: { connected: false, is_ready: false, account_email: '', client_id: '', auto_sync_on_save: true },
-      history: []
-    };
-
+    const cfg = getCfg();
     const g = cfg.google_drive || {};
-    const f = cfg.folder_sync || {};
     const busy = Boolean(csState.busyAction);
     const unsyncedCount = Math.max(0, Number(cfg.local_revision || 0) - Number(cfg.last_synced_revision || 0));
-    const isFolderConnected = Boolean(f.enabled && f.folder_path);
-    const isGoogleConnected = Boolean(g.connected);
-    const isAnyConnected = isGoogleConnected || isFolderConnected;
-    const hasGDriveFolder = csState.detectedFolders.some((d) => /google/i.test(folderLabelOf(d)));
+    const googleHistory = (cfg.history || []).filter((h) => h.provider === 'google_drive');
 
     return `
       <div class="cs-wrap">
-        ${isAnyConnected ? `
-          <!-- CONNECTED STATUS CARD -->
-          <div class="card cs-simple-card">
-            ${isGoogleConnected ? `
-              <div class="cs-connected-banner">
-                <div>
-                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                    <span class="badge badge-pass">Google Drive Connected</span>
-                    <strong style="font-size:15px">${esc(g.account_email || 'Google Account')}</strong>
-                    <span class="badge ${unsyncedCount === 0 ? 'badge-pass' : 'badge-warn'}">${unsyncedCount === 0 ? 'All Changes Synced' : `${unsyncedCount} Unsynced Change${unsyncedCount === 1 ? '' : 's'}`}</span>
-                  </div>
-                  <div class="sub" style="margin-top:4px">
-                    Encrypted folder: <code>Simple HR Sync</code> · Last synced: <strong>${esc(fmtDate(cfg.last_synced_at))}</strong>
-                  </div>
+        <div class="card cs-simple-card">
+          ${g.connected ? `
+            <!-- CONNECTED TO GOOGLE DRIVE -->
+            <div class="cs-connected-banner">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <span class="badge badge-pass">Google Drive Connected</span>
+                  <strong style="font-size:15px">${esc(g.account_email || 'Google Account')}</strong>
+                  <span class="badge ${unsyncedCount === 0 ? 'badge-pass' : 'badge-warn'}">${unsyncedCount === 0 ? 'All Changes Synced' : `${unsyncedCount} Unsynced Change${unsyncedCount === 1 ? '' : 's'}`}</span>
                 </div>
-                <label class="cs-toggle-row">
-                  <input type="checkbox" id="cs-google-autosync" ${g.auto_sync_on_save ? 'checked' : ''} />
-                  <span>Auto-Sync on Save</span>
-                </label>
-              </div>
-              <div class="cs-simple-actions">
-                <button type="button" class="btn btn-primary" id="cs-google-smart-sync" ${busy ? 'disabled' : ''}>
-                  ${csState.busyAction === 'google_sync' ? 'Syncing…' : 'Sync Now'}
-                </button>
-                <button type="button" class="btn btn-ghost" id="cs-google-disconnect" ${busy ? 'disabled' : ''}>Disconnect Google Account</button>
-              </div>
-            ` : ''}
-
-            ${isFolderConnected ? `
-              <div class="cs-connected-banner" style="${isGoogleConnected ? 'margin-top:14px' : ''}">
-                <div>
-                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                    <span class="badge badge-pass">Cloud Folder Sync Active</span>
-                    <span class="badge ${unsyncedCount === 0 ? 'badge-pass' : 'badge-warn'}">${unsyncedCount === 0 ? 'All Changes Synced' : `${unsyncedCount} Unsynced Change${unsyncedCount === 1 ? '' : 's'}`}</span>
-                  </div>
-                  <div class="sub" style="margin-top:4px">
-                    Folder: <code class="mono">${esc(f.folder_path)}</code> · Last synced: <strong>${esc(fmtDate(cfg.last_synced_at))}</strong>
-                  </div>
-                </div>
-                <label class="cs-toggle-row">
-                  <input type="checkbox" id="cs-folder-autosync-top" ${f.auto_sync_on_save ? 'checked' : ''} />
-                  <span>Auto-Sync on Save</span>
-                </label>
-              </div>
-              <div class="cs-simple-actions">
-                <button type="button" class="btn btn-primary" id="cs-folder-smart-sync" ${busy ? 'disabled' : ''}>
-                  ${csState.busyAction === 'folder_sync' ? 'Syncing…' : 'Sync Now'}
-                </button>
-                <button type="button" class="btn btn-ghost" id="cs-folder-disconnect" ${busy ? 'disabled' : ''}>Disconnect Folder</button>
-              </div>
-            ` : ''}
-          </div>
-        ` : `
-          <!-- BEGINNER-FRIENDLY 2-OPTION SETUP -->
-          <div class="card cs-simple-card">
-            <div class="cs-simple-hero" style="padding-bottom:6px">
-              <div class="cs-simple-icon">${googleIconSvg()}</div>
-              <h2 style="margin:0;font-size:20px">Back Up &amp; Sync with Google Drive</h2>
-              <p class="sub" style="max-width:540px;margin:6px auto 0">
-                Keep your entire payroll &amp; employee data automatically encrypted and synced across your Mac and Windows PCs. Pick the option that feels easiest:
-              </p>
-            </div>
-
-            <div class="cs-method-grid">
-              <!-- OPTION 1: EASIEST 1-CLICK CLOUD FOLDER -->
-              <div class="cs-method-card cs-method-recommended">
-                <div class="cs-method-head">
-                  <span class="badge badge-pass">Easiest · 1-Click · No Setup</span>
-                  <h3>Google Drive Desktop / Cloud Folder</h3>
-                  <p class="sub">Uses the Google Drive (or iCloud / OneDrive) app already on your computer. No developer console or keys needed.</p>
-                </div>
-
-                ${csState.detectedFolders.length ? `
-                  <div class="cs-detected-list">
-                    ${csState.detectedFolders.map((d) => {
-                      const fp = folderPathOf(d);
-                      const lbl = folderLabelOf(d);
-                      return `
-                        <button type="button" class="btn ${/google/i.test(lbl) ? 'btn-primary' : ''} cs-folder-connect-btn" data-connect-path="${esc(fp)}" data-connect-label="${esc(lbl)}" ${busy ? 'disabled' : ''}>
-                          <span>${csState.busyAction === 'folder_connect' ? 'Connecting…' : `Connect ${esc(lbl)}`}</span>
-                          ${d.vault_exists ? '<span class="badge badge-pass" style="margin-left:auto">Existing Backup Found</span>' : '<span style="margin-left:auto;opacity:0.8">1-Click →</span>'}
-                        </button>
-                      `;
-                    }).join('')}
-                  </div>
-                ` : `
-                  <div class="cs-empty-folder-tip">
-                    <strong>No cloud drive folder detected yet.</strong>
-                    <p class="sub" style="margin:4px 0 10px">Install the free <strong>Google Drive for Desktop</strong> app, sign in once, then click Re-Scan below.</p>
-                  </div>
-                `}
-
-                <div class="cs-method-footer">
-                  ${!hasGDriveFolder ? `
-                    <a class="btn btn-sm" href="https://www.google.com/drive/download/" target="_blank" rel="noopener noreferrer">Get Google Drive for Desktop ↗</a>
-                  ` : ''}
-                  <button type="button" class="btn btn-sm btn-ghost" id="cs-rescan-folders" ${busy ? 'disabled' : ''}>Re-Scan Folders</button>
+                <div class="sub" style="margin-top:4px">
+                  Encrypted Google Drive folder: <code>Simple HR Sync</code> · Last synced: <strong>${esc(fmtDate(cfg.last_synced_at))}</strong>
                 </div>
               </div>
-
-              <!-- OPTION 2: DIRECT GOOGLE SIGN-IN -->
-              <div class="cs-method-card">
-                <div class="cs-method-head">
-                  <span class="badge badge-info">Direct Browser Login</span>
-                  <h3>Sign in with Google Account</h3>
-                  <p class="sub">Sync directly to Google Drive in your browser without installing any desktop app.</p>
-                </div>
-
-                <div class="cs-method-body">
-                  ${g.is_ready ? `
-                    <button type="button" class="btn btn-primary cs-google-btn cs-google-btn-lg" id="cs-google-signin" ${busy ? 'disabled' : ''} style="width:100%">
-                      ${googleIconSvg()}
-                      <span>${csState.busyAction === 'google_auth' ? 'Opening Google…' : 'Sign in with Google'}</span>
-                    </button>
-                    <p class="sub" style="margin:10px 0 0;font-size:12px">Google app key is ready — just click above to sign in.</p>
-                  ` : `
-                    <button type="button" class="btn btn-primary cs-google-btn cs-google-btn-lg" id="cs-google-signin-setup" ${busy ? 'disabled' : ''} style="width:100%">
-                      ${googleIconSvg()}
-                      <span>${csState.showSetupWizard ? 'Hide Setup Steps' : 'Set Up Google Login (3 Easy Steps)'}</span>
-                    </button>
-                    <p class="sub" style="margin:10px 0 0;font-size:12px">One-time 60-second setup because Simple HR is 100% private with no middleman server.</p>
-                  `}
-                </div>
-              </div>
-            </div>
-
-            ${!g.is_ready && csState.showSetupWizard ? `
-              <!-- 3-STEP BEGINNER WIZARD -->
-              <div class="cs-wizard-box">
-                <div class="cs-wizard-title">3 Easy Steps to Connect Direct Google Login (One-Time Only)</div>
-
-                <div class="cs-wizard-step">
-                  <div class="cs-step-num">1</div>
-                  <div class="cs-step-body">
-                    <div class="cs-step-heading">Download your free Google Desktop Key file</div>
-                    <p class="sub" style="margin:2px 0 8px">
-                      Open Google Cloud Credentials → click <strong>+ Create Credentials</strong> → <strong>OAuth client ID</strong> → choose <strong>Desktop app</strong> → click <strong>Create</strong> → click <strong>Download JSON</strong>.
-                    </p>
-                    <div class="cs-actions-row">
-                      <a class="btn btn-sm btn-primary" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Open Google Cloud Credentials ↗</a>
-                      <button type="button" class="btn btn-sm btn-ghost" id="cs-copy-redirect">Copy Redirect URI</button>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="cs-wizard-step">
-                  <div class="cs-step-num">2</div>
-                  <div class="cs-step-body">
-                    <div class="cs-step-heading">Import the downloaded file in 1 click</div>
-                    <div class="cs-actions-row" style="margin-top:6px">
-                      <button type="button" class="btn btn-primary btn-sm" id="cs-auto-find-cred" ${busy ? 'disabled' : ''}>
-                        ${csState.busyAction === 'scan_cred' ? 'Searching Downloads…' : 'Auto-Find Downloaded Key File'}
-                      </button>
-                      <label class="btn btn-sm" for="cs-cred-file-input" style="cursor:pointer">
-                        ${csState.busyAction === 'import_cred' ? 'Importing…' : 'Choose JSON File…'}
-                      </label>
-                      <input type="file" id="cs-cred-file-input" accept=".json,application/json" style="display:none" />
-                    </div>
-                    <div id="cs-cred-dropzone" class="cs-dropzone ${csState.dragOverDropzone ? 'drag-over' : ''}">
-                      Or drag &amp; drop your <code>client_secret_….json</code> / <code>credentials.json</code> file right here
-                    </div>
-                    <div style="margin-top:8px">
-                      <button type="button" class="btn btn-sm btn-ghost" id="cs-toggle-manual-creds">
-                        ${csState.showManualCreds ? 'Hide Manual Client ID Fields' : 'Or paste Client ID manually'}
-                      </button>
-                    </div>
-                    ${csState.showManualCreds ? `
-                      <form id="cs-google-cred-form" class="cs-inline-creds" style="margin-top:8px">
-                        <input type="text" id="cs-google-client-id" class="input" value="${esc(g.client_id || '')}" placeholder="Google Client ID (….apps.googleusercontent.com)" />
-                        <input type="password" id="cs-google-client-secret" class="input" placeholder="Client Secret (optional)" />
-                        <button type="submit" class="btn btn-sm btn-primary" ${busy ? 'disabled' : ''}>Save &amp; Sign In</button>
-                      </form>
-                    ` : ''}
-                  </div>
-                </div>
-
-                <div class="cs-wizard-step">
-                  <div class="cs-step-num">3</div>
-                  <div class="cs-step-body">
-                    <div class="cs-step-heading">Sign in &amp; forget it</div>
-                    <p class="sub" style="margin:2px 0 0">
-                      As soon as the file is imported, Google Sign-In opens automatically, turns <strong>Auto-Sync ON</strong>, and saves your encrypted payroll backup to <code>Simple HR Sync</code>.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            ` : ''}
-          </div>
-        `}
-
-        <!-- COLLAPSED ADVANCED OPTIONS -->
-        <details class="card cs-advanced">
-          <summary class="cs-advanced-summary">
-            <span>Advanced Options (Custom Folder Path, Lock Password &amp; Sync History)</span>
-            <span class="badge badge-info">${(cfg.history || []).length} events</span>
-          </summary>
-
-          <div class="cs-advanced-body">
-            <!-- Custom Sync Folder -->
-            <div class="cs-adv-section">
-              <h3 style="margin:0 0 6px;font-size:14px">Custom Sync Folder (Google Drive Desktop / OneDrive / iCloud / Dropbox / USB)</h3>
-              ${csState.detectedFolders.length ? `
-                <div class="cs-chip-list" style="margin-bottom:8px">
-                  ${csState.detectedFolders.map((d) => `
-                    <button type="button" class="btn btn-sm cs-pick-folder" data-path="${esc(folderPathOf(d))}">${esc(folderLabelOf(d))}</button>
-                  `).join('')}
-                </div>
-              ` : ''}
-              <form id="cs-folder-form" class="cs-actions-row">
-                <input type="text" id="cs-folder-path" class="input" style="flex:1;min-width:220px" value="${esc(f.folder_path || '')}" placeholder="Folder path (e.g. Google Drive/Simple HR Sync)" />
-                <button type="submit" class="btn btn-sm" ${busy ? 'disabled' : ''}>Save Folder</button>
-                <button type="button" class="btn btn-sm btn-primary" id="cs-folder-push" ${busy || !f.folder_path ? 'disabled' : ''}>Force Push</button>
-                <button type="button" class="btn btn-sm" id="cs-folder-pull" ${busy || !f.folder_path ? 'disabled' : ''}>Force Pull</button>
-              </form>
-              <label class="cs-toggle-row" style="margin-top:8px">
-                <input type="checkbox" id="cs-folder-autosync" ${f.auto_sync_on_save ? 'checked' : ''} ${!f.folder_path ? 'disabled' : ''} />
-                <span>Auto-sync to folder on save</span>
+              <label class="cs-toggle-row">
+                <input type="checkbox" id="cs-google-autosync" ${g.auto_sync_on_save ? 'checked' : ''} />
+                <span>Auto-Sync on Save</span>
               </label>
             </div>
 
-            <!-- Optional Custom Encryption Passphrase & Device Name -->
+            <div class="cs-simple-actions">
+              <button type="button" class="btn btn-primary" id="cs-google-smart-sync" ${busy ? 'disabled' : ''}>
+                ${csState.busyAction === 'google_sync' ? 'Syncing with Google Drive…' : 'Sync Now'}
+              </button>
+              <button type="button" class="btn btn-ghost" id="cs-google-disconnect" ${busy ? 'disabled' : ''}>Disconnect Google Account</button>
+            </div>
+          ` : g.is_ready ? `
+            <!-- BUILT-IN GOOGLE SIGN-IN READY (PURE 1-CLICK) -->
+            <div class="cs-simple-hero">
+              <div class="cs-simple-icon">${googleIconSvg()}</div>
+              <span class="badge badge-pass" style="margin-bottom:8px">Built-In Google Sign-In Ready</span>
+              <h2 style="margin:0;font-size:21px">Sign in with Google Drive</h2>
+              <p class="sub" style="max-width:480px;margin:8px auto 0">
+                Click once to connect your Google account. Simple HR automatically encrypts and syncs your entire payroll data to a private <code>Simple HR Sync</code> folder on Google Drive.
+              </p>
+              <div class="cs-simple-cta">
+                <button type="button" class="btn btn-primary cs-google-btn cs-google-btn-lg" id="cs-google-signin" ${busy ? 'disabled' : ''}>
+                  ${googleIconSvg()}
+                  <span>${csState.busyAction === 'google_auth' ? 'Opening Google Sign-In…' : 'Sign in with Google'}</span>
+                </button>
+              </div>
+            </div>
+          ` : `
+            <!-- ONE-TIME BUILT-IN ACTIVATION (NO CODE, 3 EASY STEPS) -->
+            <div class="cs-simple-hero" style="padding-bottom:4px">
+              <div class="cs-simple-icon">${googleIconSvg()}</div>
+              <h2 style="margin:0;font-size:21px">Activate Built-In Google Drive Sync</h2>
+              <p class="sub" style="max-width:540px;margin:8px auto 0">
+                Because Simple HR runs privately on your computer with zero middleman servers, connect a free Google key <strong>once</strong>. It saves right inside Simple HR so every future login on any Mac or Windows PC is just <strong>1-click Sign in with Google</strong>.
+              </p>
+            </div>
+
+            <div class="cs-wizard-box">
+              <div class="cs-wizard-step">
+                <div class="cs-step-num">1</div>
+                <div class="cs-step-body">
+                  <div class="cs-step-heading">Download your free Google Desktop Key (takes 60 seconds, one-time)</div>
+                  <p class="sub" style="margin:2px 0 8px">
+                    Click below → click <strong>+ Create Credentials</strong> → <strong>OAuth client ID</strong> → choose <strong>Desktop app</strong> → click <strong>Create</strong> → click <strong>Download JSON</strong>.
+                  </p>
+                  <div class="cs-actions-row">
+                    <a class="btn btn-sm btn-primary" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Open Google Cloud Credentials ↗</a>
+                    <button type="button" class="btn btn-sm btn-ghost" id="cs-copy-redirect">Copy Redirect URI</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="cs-wizard-step">
+                <div class="cs-step-num">2</div>
+                <div class="cs-step-body">
+                  <div class="cs-step-heading">Save it into Simple HR in 1 click (No coding needed)</div>
+                  <div class="cs-actions-row" style="margin-top:6px">
+                    <button type="button" class="btn btn-primary btn-sm" id="cs-auto-find-cred" ${busy ? 'disabled' : ''}>
+                      ${csState.busyAction === 'scan_cred' ? 'Searching Downloads…' : 'Auto-Find Downloaded Key File'}
+                    </button>
+                    <label class="btn btn-sm" for="cs-cred-file-input" style="cursor:pointer">
+                      ${csState.busyAction === 'import_cred' ? 'Saving…' : 'Choose JSON File…'}
+                    </label>
+                    <input type="file" id="cs-cred-file-input" accept=".json,application/json" style="display:none" />
+                  </div>
+                  <div id="cs-cred-dropzone" class="cs-dropzone ${csState.dragOverDropzone ? 'drag-over' : ''}">
+                    Or drag &amp; drop your downloaded <code>client_secret_….json</code> file right here
+                  </div>
+                  <div style="margin-top:8px">
+                    <button type="button" class="btn btn-sm btn-ghost" id="cs-toggle-manual-creds">
+                      ${csState.showManualCreds ? 'Hide Manual Client ID Fields' : 'Or paste Client ID manually'}
+                    </button>
+                  </div>
+                  ${csState.showManualCreds ? `
+                    <form id="cs-google-cred-form" class="cs-inline-creds" style="margin-top:8px">
+                      <input type="text" id="cs-google-client-id" class="input" value="${esc(g.client_id || '')}" placeholder="Google Client ID (….apps.googleusercontent.com)" />
+                      <input type="password" id="cs-google-client-secret" class="input" placeholder="Client Secret (optional)" />
+                      <button type="submit" class="btn btn-sm btn-primary" ${busy ? 'disabled' : ''}>Save &amp; Sign In</button>
+                    </form>
+                  ` : ''}
+                </div>
+              </div>
+
+              <div class="cs-wizard-step">
+                <div class="cs-step-num">3</div>
+                <div class="cs-step-body">
+                  <div class="cs-step-heading">1-Click Google Login &amp; Auto-Sync Forever</div>
+                  <p class="sub" style="margin:2px 0 0">
+                    Sign in with Google opens automatically right after Step 2, turns <strong>Auto-Sync ON</strong>, and backs up your payroll to Google Drive. Need a zero-setup local folder instead? Check the <strong>Other Backups</strong> tab.
+                  </p>
+                </div>
+              </div>
+            </div>
+          `}
+        </div>
+
+        <!-- COLLAPSED GOOGLE DRIVE ADVANCED OPTIONS & HISTORY -->
+        <details class="card cs-advanced">
+          <summary class="cs-advanced-summary">
+            <span>Google Drive Settings, Encryption &amp; Sync History</span>
+            <span class="badge badge-info">${googleHistory.length} events</span>
+          </summary>
+
+          <div class="cs-advanced-body">
             <div class="cs-adv-section">
-              <h3 style="margin:0 0 6px;font-size:14px">Encryption &amp; Device Name (Optional)</h3>
+              <h3 style="margin:0 0 6px;font-size:14px">Device Name &amp; Optional Lock Password</h3>
               <p class="sub" style="margin:0 0 8px">
-                Your data is already encrypted automatically with <strong>AES-256-GCM</strong>. Set a custom password below only if you want an extra lock password.
+                Your Google Drive backup is already encrypted automatically with <strong>AES-256-GCM</strong>. Set a custom password below only if you want an extra lock password.
               </p>
               <form id="cs-vault-form" class="cs-actions-row">
                 <input type="text" id="cs-device-name" class="input" style="flex:1;min-width:160px" value="${esc(cfg.device_name || '')}" placeholder="Device Name (e.g. Office Mac)" />
@@ -657,7 +554,7 @@
               </form>
             </div>
 
-            ${isGoogleConnected ? `
+            ${g.connected ? `
               <div class="cs-adv-section">
                 <h3 style="margin:0 0 6px;font-size:14px">Manual Google Drive Controls</h3>
                 <div class="cs-actions-row">
@@ -667,22 +564,20 @@
               </div>
             ` : ''}
 
-            <!-- Sync History -->
             <div class="cs-adv-section">
-              <h3 style="margin:0 0 6px;font-size:14px">Recent Sync History</h3>
-              ${(cfg.history || []).length === 0 ? `
-                <p class="sub" style="margin:0">No sync events yet.</p>
+              <h3 style="margin:0 0 6px;font-size:14px">Google Drive Sync History</h3>
+              ${googleHistory.length === 0 ? `
+                <p class="sub" style="margin:0">No Google Drive sync events yet.</p>
               ` : `
                 <div class="table-wrap">
                   <table>
-                    <thead><tr><th>Time</th><th>Provider</th><th>Action</th><th>Device</th><th>Size</th></tr></thead>
+                    <thead><tr><th>Time</th><th>Action</th><th>Device</th><th>Size</th></tr></thead>
                     <tbody>
-                      ${(cfg.history || []).slice(0, 12).map((h) => `
+                      ${googleHistory.slice(0, 12).map((h) => `
                         <tr>
                           <td class="mono">${esc(fmtDate(h.ts))}</td>
-                          <td><span class="badge badge-info">${esc(h.provider === 'google_drive' ? 'Google Drive' : 'Sync Folder')}</span></td>
-                          <td><span class="badge ${h.status === 'ok' ? 'badge-pass' : 'badge-warn'}">${esc(h.action || '')}</span></td>
-                          <td>${esc(h.device_name || '-')}</td>
+                          <td><span class="badge ${h.status === 'ok' || h.status === 'success' ? 'badge-pass' : 'badge-warn'}">${esc(h.action || h.direction || '')}</span></td>
+                          <td>${esc(h.device_name || h.actor || '-')}</td>
                           <td class="mono">${esc(fmtBytes(h.bytes))}</td>
                         </tr>
                       `).join('')}
@@ -697,18 +592,84 @@
     `;
   }
 
+  // ==========================================================================
+  // TAB 2 SECTION: OTHER BACKUPS (Offline Cloud Folders / iCloud / OneDrive / USB)
+  // ==========================================================================
+  function renderOtherBackupsSection() {
+    const user = window.HRMS_V2?.v2State?.user;
+    if (user && user.role !== 'super_admin') return '';
+
+    const cfg = getCfg();
+    const f = cfg.folder_sync || {};
+    const busy = Boolean(csState.busyAction);
+    const isFolderConnected = Boolean(f.enabled && f.folder_path);
+    const unsyncedCount = Math.max(0, Number(cfg.local_revision || 0) - Number(cfg.last_synced_revision || 0));
+
+    return `
+      <div class="card" style="margin-top:14px">
+        <div class="toolbar" style="margin-bottom:10px">
+          <div>
+            <h2 style="margin:0">Offline Cloud &amp; Folder Sync (Desktop Drive / iCloud / OneDrive / USB)</h2>
+            <p class="sub" style="margin:2px 0 0">Automatically mirror encrypted payroll backups to any local cloud drive folder or external drive — zero account setup required.</p>
+          </div>
+          <button type="button" class="btn btn-sm btn-ghost" id="cs-rescan-folders" ${busy ? 'disabled' : ''}>Re-Scan Folders</button>
+        </div>
+
+        ${isFolderConnected ? `
+          <div class="cs-connected-banner">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <span class="badge badge-pass">Folder Sync Active</span>
+                <span class="badge ${unsyncedCount === 0 ? 'badge-pass' : 'badge-warn'}">${unsyncedCount === 0 ? 'All Changes Synced' : `${unsyncedCount} Unsynced Change${unsyncedCount === 1 ? '' : 's'}`}</span>
+              </div>
+              <div class="sub" style="margin-top:4px">
+                Folder: <code class="mono">${esc(f.folder_path)}</code> · Last synced: <strong>${esc(fmtDate(cfg.last_synced_at))}</strong>
+              </div>
+            </div>
+            <label class="cs-toggle-row">
+              <input type="checkbox" id="cs-folder-autosync-top" ${f.auto_sync_on_save ? 'checked' : ''} />
+              <span>Auto-Sync on Save</span>
+            </label>
+          </div>
+          <div class="cs-simple-actions" style="justify-content:flex-start;margin-top:10px">
+            <button type="button" class="btn btn-primary btn-sm" id="cs-folder-smart-sync" ${busy ? 'disabled' : ''}>
+              ${csState.busyAction === 'folder_sync' ? 'Syncing…' : 'Sync Folder Now'}
+            </button>
+            <button type="button" class="btn btn-sm" id="cs-folder-push" ${busy ? 'disabled' : ''}>Force Push</button>
+            <button type="button" class="btn btn-sm" id="cs-folder-pull" ${busy ? 'disabled' : ''}>Force Pull</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="cs-folder-disconnect" ${busy ? 'disabled' : ''}>Disconnect Folder</button>
+          </div>
+        ` : `
+          ${csState.detectedFolders.length ? `
+            <div class="cs-detected-list" style="margin-bottom:12px">
+              ${csState.detectedFolders.map((d) => {
+                const fp = folderPathOf(d);
+                const lbl = folderLabelOf(d);
+                return `
+                  <button type="button" class="btn cs-folder-connect-btn" data-connect-path="${esc(fp)}" data-connect-label="${esc(lbl)}" ${busy ? 'disabled' : ''}>
+                    <span>${csState.busyAction === 'folder_connect' ? 'Connecting…' : `1-Click Connect ${esc(lbl)}`}</span>
+                    ${d.vault_exists ? '<span class="badge badge-pass" style="margin-left:auto">Existing Backup Found</span>' : '<span style="margin-left:auto;opacity:0.8">Connect →</span>'}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          ` : `
+            <p class="sub" style="margin:0 0 10px">No desktop cloud folders (Google Drive Desktop, iCloud, OneDrive, Dropbox) were detected automatically. Enter any folder or USB path below:</p>
+          `}
+
+          <form id="cs-folder-form" class="cs-actions-row">
+            <input type="text" id="cs-folder-path" class="input" style="flex:1;min-width:220px" value="${esc(f.folder_path || '')}" placeholder="Custom folder path (e.g. /Volumes/USB/SimpleHR_Sync)" />
+            <button type="submit" class="btn btn-sm btn-primary" ${busy ? 'disabled' : ''}>Connect Folder</button>
+          </form>
+        `}
+      </div>
+    `;
+  }
+
   function bindEvents() {
     const signInBtn = document.getElementById('cs-google-signin');
     if (signInBtn) {
       signInBtn.onclick = () => triggerGoogleSignIn();
-    }
-
-    const setupBtn = document.getElementById('cs-google-signin-setup');
-    if (setupBtn) {
-      setupBtn.onclick = () => {
-        csState.showSetupWizard = !csState.showSetupWizard;
-        window.render?.();
-      };
     }
 
     const rescanBtn = document.getElementById('cs-rescan-folders');
@@ -781,12 +742,13 @@
           notify('Please paste your Google Client ID or upload the JSON file.', 'error');
           return;
         }
-        const patch = { google_drive: { client_id: clientId } };
-        if (clientSecret) patch.google_drive.client_secret = clientSecret;
-        const res = await api('/api/cloud-sync/settings', { method: 'POST', body: patch });
+        const res = await api('/api/cloud-sync/google/import-credentials', {
+          method: 'POST',
+          body: { credentials: { installed: { client_id: clientId, client_secret: clientSecret } } }
+        });
         if (res.ok && res.data.ok) {
           csState.config = res.data.config || csState.config;
-          csState.showSetupWizard = false;
+          notify('Built-in Google Drive activated! Opening Sign in with Google…', 'success');
           window.render?.();
           await triggerGoogleSignIn();
         } else {
@@ -844,7 +806,7 @@
     if (folderDisconnect) {
       folderDisconnect.onclick = async () => {
         const ok = await window.uiConfirm?.({
-          title: 'Disconnect Cloud Sync Folder?',
+          title: 'Disconnect Backup Folder?',
           message: 'Your local data and backup files inside the folder will remain untouched.',
           confirmText: 'Disconnect',
           cancelText: 'Cancel'
@@ -856,7 +818,7 @@
         });
         if (res.ok && res.data.ok) {
           csState.config = res.data.config || csState.config;
-          notify('Disconnected Cloud Sync Folder.', 'info');
+          notify('Disconnected Backup Folder.', 'info');
           window.render?.();
         } else {
           notify(res.data.error || 'Could not disconnect folder.', 'error');
@@ -864,36 +826,22 @@
       };
     }
 
-    document.querySelectorAll('.cs-pick-folder').forEach((btn) => {
-      btn.onclick = () => {
-        const inp = document.getElementById('cs-folder-path');
-        if (inp) inp.value = btn.dataset.path || '';
-      };
-    });
-
     const folderForm = document.getElementById('cs-folder-form');
     if (folderForm) {
       folderForm.onsubmit = async (e) => {
         e.preventDefault();
         const fp = document.getElementById('cs-folder-path')?.value.trim() || '';
-        const res = await api('/api/cloud-sync/settings', {
-          method: 'POST',
-          body: { folder_sync: { folder_path: fp, enabled: Boolean(fp), auto_sync_on_save: Boolean(fp) } }
-        });
-        if (res.ok && res.data.ok) {
-          csState.config = res.data.config || csState.config;
-          notify(fp ? 'Sync folder saved.' : 'Sync folder cleared.', 'success');
-          window.render?.();
-        } else {
-          notify(res.data.error || 'Could not save folder.', 'error');
+        if (!fp) {
+          notify('Please enter a folder path.', 'error');
+          return;
         }
+        await oneClickConnectFolder(fp, fp);
       };
     }
 
-    const bindFolderAutoToggle = (id) => {
-      const el = document.getElementById(id);
-      if (!el) return;
-      el.onchange = async (e) => {
+    const folderAutoTop = document.getElementById('cs-folder-autosync-top');
+    if (folderAutoTop) {
+      folderAutoTop.onchange = async (e) => {
         const res = await api('/api/cloud-sync/settings', {
           method: 'POST',
           body: { folder_sync: { auto_sync_on_save: Boolean(e.target.checked) } }
@@ -904,14 +852,12 @@
           window.render?.();
         }
       };
-    };
-    bindFolderAutoToggle('cs-folder-autosync');
-    bindFolderAutoToggle('cs-folder-autosync-top');
+    }
 
     const folderPushBtn = document.getElementById('cs-folder-push');
     if (folderPushBtn) {
       folderPushBtn.onclick = async () => {
-        const fp = document.getElementById('cs-folder-path')?.value.trim() || csState.config?.folder_sync?.folder_path || '';
+        const fp = csState.config?.folder_sync?.folder_path || '';
         const res = await api('/api/cloud-sync/folder/push', { method: 'POST', body: { folder_path: fp, force: true } });
         if (res.ok && res.data.ok) {
           csState.config = res.data.config || csState.config;
@@ -933,7 +879,7 @@
           cancelText: 'Cancel'
         });
         if (!ok) return;
-        const fp = document.getElementById('cs-folder-path')?.value.trim() || csState.config?.folder_sync?.folder_path || '';
+        const fp = csState.config?.folder_sync?.folder_path || '';
         const res = await api('/api/cloud-sync/folder/pull', { method: 'POST', body: { folder_path: fp, force: true } });
         if (res.ok && res.data.ok) {
           csState.config = res.data.config || csState.config;
@@ -1004,6 +950,7 @@
   window.HRMS_CLOUD_SYNC = {
     loadStatus,
     renderTab,
+    renderOtherBackupsSection,
     bindEvents
   };
 })();

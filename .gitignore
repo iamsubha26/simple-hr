@@ -12,6 +12,7 @@ data/
 users_auth.json
 hrms_store.json
 audit_log.jsonl
+app/config/google_oauth_client.json
 
 # 2. PORTABLE RUNTIME, CACHES & LOCAL IMPORTS
 vendor/
