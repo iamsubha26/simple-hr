@@ -42,6 +42,7 @@ window.HRMS_V2 = (() => {
     newDeviceToken: null,
     aiStatus: null,
     bulkPreview: null,
+    bulkUpdateExistingOnly: true,
     bulkUseLlm: false,
     bulkProvider: '',
     bulkModel: '',
@@ -327,17 +328,20 @@ window.HRMS_V2 = (() => {
     const onlineProviders = (ai.providers || []).filter((p) => p.online);
     const activeProv = onlineProviders.find((p) => p.id === v2State.bulkProvider) || onlineProviders[0] || null;
     const prev = v2State.bulkPreview;
+    const canUnmask = v2State.user?.role === 'super_admin' || v2State.user?.role === 'hr_admin';
+    const empCount = (window.state?.store?.employees || []).length;
+    const applyBlocked = !prev || prev.valid_count === 0 || prev.error_count > 0;
 
-    window.openDrawer('Employee Bulk Engine & On-Device AI Data Fixer', `
-      <div class="card" style="padding:13px;border-left:4px solid #0f766e;background:var(--bg-soft)">
+    window.openDrawer('Bulk Update Existing Employees & Export All Columns', `
+      <div class="card" style="padding:13px;border-left:4px solid #1d4ed8;background:var(--bg-soft)">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <div>
-            <strong style="font-size:13.5px">100% On-Device AI Data Protection (127.0.0.1 Only)</strong>
-            <div style="font-size:12px;color:var(--muted);margin-top:2px">Zero cloud API calls. Employee PAN, Bank A/C, UAN &amp; salaries never leave your Mac or external SSD.</div>
+            <strong style="font-size:13.5px">Easy 3-Step Existing Staff Bulk Update (All 27 Columns + Employee Code Renaming)</strong>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px">Export all ${empCount} existing employee(s) to Excel, edit any field including <strong>Employee Code</strong>, Salary, Branch, Dept, Bank, PAN, Aadhaar, UAN, ESIC IP, or Biometric PIN, and re-upload. <strong>Keep Column A (System Employee ID) untouched</strong> so existing records update in place without creating duplicates.</div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <span class="badge badge-pass">Tier 1 Rules: ACTIVE</span>
-            <span class="badge ${ai.llm_available ? 'badge-pass' : 'badge-info'}">Tier 2 Local LLM: ${ai.llm_available ? `${onlineProviders.map((p) => p.name).join(', ')} Online` : 'Offline (Tier 1 Ready)'}</span>
+            <span class="badge badge-pass">100% On-Device</span>
+            <span class="badge ${ai.llm_available ? 'badge-pass' : 'badge-info'}">AI Rules: ACTIVE${ai.llm_available ? ` · ${onlineProviders.map((p) => p.name).join(', ')}` : ''}</span>
           </div>
         </div>
         ${onlineProviders.length > 0 ? `
@@ -357,25 +361,31 @@ window.HRMS_V2 = (() => {
       </div>
 
       <div class="card" style="padding:13px">
-        <h3 style="margin:0 0 8px">Step 1 — Sample Excel &amp; Bulk Export (.xlsx)</h3>
-        <p class="sub" style="margin:0 0 10px">Download the pre-formatted Sample Excel (includes <code>Employees_Template</code> + <code>Field_Guide</code>) or export your current staff directory to edit in Excel and re-upload.</p>
+        <h3 style="margin:0 0 6px">Step 1 — Export All Existing Employees (All 27 Columns .xlsx)</h3>
+        <p class="sub" style="margin:0 0 10px">Downloads every existing employee with all 27 columns (<code>Employees_All_Data</code> + <code>Field_Guide</code>). Edit anything in Excel — including replacing sample <strong>Employee Codes</strong> with real codes — while leaving Column A (<code>System Employee ID</code>) unchanged.</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <a class="btn btn-primary btn-sm" href="/api/employees/bulk/sample-xlsx" download>Download Sample Excel (.xlsx)</a>
-          <a class="btn btn-sm" href="/api/employees/bulk/export-xlsx?unmask=0" download>Bulk Export Masked (.xlsx)</a>
-          <a class="btn btn-sm" href="/api/employees/bulk/export-xlsx?unmask=1" download>Bulk Export Full Unmasked (.xlsx)</a>
+          ${canUnmask ? `<a class="btn btn-primary btn-sm" href="/api/employees/bulk/export-xlsx?unmask=1" download>Export All Existing Employees — Full Data (.xlsx, 27 Cols)</a>` : ''}
+          <a class="btn ${canUnmask ? 'btn-sm' : 'btn-primary btn-sm'}" href="/api/employees/bulk/export-xlsx?unmask=0" download>Export All Columns — Masked PII (.xlsx)</a>
+          <a class="btn btn-sm" href="/api/employees/bulk/sample-xlsx" download>Blank Sample Excel (.xlsx)</a>
         </div>
       </div>
 
       <div class="card" style="padding:13px">
-        <h3 style="margin:0 0 8px">Step 2 — Bulk Upload / Bulk Update Excel</h3>
-        <p class="sub" style="margin:0 0 10px">Supports <code>.xlsx</code>, <code>.xls</code>, <code>.csv</code>, and <code>.tsv</code>. Matching Employee Codes are updated; new Codes are inserted automatically.</p>
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <h3 style="margin:0 0 6px">Step 2 — Upload Your Updated Excel / CSV</h3>
+        <p class="sub" style="margin:0 0 10px">Supports <code>.xlsx</code>, <code>.xls</code>, <code>.csv</code>, and <code>.tsv</code>. Matches existing staff by <strong>System Employee ID</strong> first (so Employee Code renames &amp; swaps work safely), then falls back to Employee Code.</p>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
           <input type="file" id="bulk-emp-file" accept=".xlsx,.xls,.csv,.tsv" style="max-width:260px" />
-          <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
-            <input type="checkbox" id="bulk-auto-ai" checked />
-            Auto-Fix messy data with On-Device AI
+          <button type="button" class="btn btn-primary btn-sm" id="btn-bulk-parse">Parse &amp; Preview Changes</button>
+        </div>
+        <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;font-size:12px">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" id="bulk-update-existing-only" ${v2State.bulkUpdateExistingOnly ? 'checked' : ''} />
+            <strong>Update Existing Employees Only</strong> <span style="color:var(--muted)">(blocks accidental new inserts)</span>
           </label>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-bulk-parse">Parse &amp; Preview</button>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" id="bulk-auto-ai" checked />
+            Auto-Fix messy formatting with On-Device AI
+          </label>
         </div>
       </div>
 
@@ -383,26 +393,27 @@ window.HRMS_V2 = (() => {
         <div class="card" style="padding:13px">
           <div class="toolbar" style="margin-bottom:10px">
             <div>
-              <h3 style="margin:0">Step 3 — Preview, AI Fixes &amp; Atomic Apply</h3>
-              <div style="font-size:12px;color:var(--muted)">Format: <strong>${esc(prev.file_format)}</strong> · Sheet: <strong>${esc(prev.sheet_name || 'Sheet1')}</strong></div>
+              <h3 style="margin:0">Step 3 — Review Changes &amp; Apply Atomically</h3>
+              <div style="font-size:12px;color:var(--muted)">Format: <strong>${esc(prev.file_format || 'xlsx')}</strong> · Sheet: <strong>${esc(prev.sheet_name || 'Employees_All_Data')}</strong> · Mode: <strong>${prev.update_existing_only ? 'Update Existing Only' : 'Update + Insert New'}</strong></div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button type="button" class="btn btn-sm" id="btn-bulk-run-ai" style="background:#0f766e;color:#fff;border-color:#0f766e">Run On-Device AI Fixer</button>
-              <button type="button" class="btn btn-primary btn-sm" id="btn-bulk-apply" ${prev.valid_count === 0 ? 'disabled' : ''}>Apply ${prev.valid_count} Valid Row(s) Atomically</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-bulk-apply" ${applyBlocked ? 'disabled' : ''}>${prev.error_count > 0 ? `Fix ${prev.error_count} Error(s) Before Apply` : `Apply ${prev.valid_count} Row(s) Atomically`}</button>
             </div>
           </div>
 
           <div class="summary-strip" style="margin-bottom:12px">
             <div><div class="summary-item-label">Total Rows</div><div class="summary-item-val">${prev.total_rows}</div></div>
-            <div><div class="summary-item-label">New Inserts</div><div class="summary-item-val accent">${prev.insert_count}</div></div>
-            <div><div class="summary-item-label">Updates</div><div class="summary-item-val">${prev.update_count}</div></div>
+            <div><div class="summary-item-label">Updates</div><div class="summary-item-val accent">${prev.update_count}</div></div>
+            <div><div class="summary-item-label">Code Renames</div><div class="summary-item-val" style="color:#1d4ed8">${prev.code_rename_count || 0}</div></div>
+            <div><div class="summary-item-label">New Inserts</div><div class="summary-item-val">${prev.insert_count}</div></div>
             <div><div class="summary-item-label">Valid Ready</div><div class="summary-item-val accent">${prev.valid_count}</div></div>
             <div><div class="summary-item-label">Errors / Warnings</div><div class="summary-item-val" style="color:${prev.error_count > 0 ? 'var(--risk-ink)' : 'var(--warn-ink)'}">${prev.error_count} / ${prev.warning_count}</div></div>
             <div><div class="summary-item-label">AI Fixes</div><div class="summary-item-val" style="color:#0f766e">${prev.ai_report?.fixes_count || 0}</div></div>
           </div>
 
           ${prev.ai_report && prev.ai_report.fixes_count > 0 ? `
-            <details open style="margin-bottom:12px">
+            <details style="margin-bottom:12px">
               <summary style="cursor:pointer;font-weight:600;font-size:12.5px;color:#0f766e">On-Device AI Auto-Fixes (${prev.ai_report.fixes_count} change(s) — ${esc(prev.ai_report.engine_note || 'On-Device')})</summary>
               <div class="table-wrap" style="max-height:180px;overflow-y:auto;margin-top:6px">
                 <table>
@@ -424,25 +435,38 @@ window.HRMS_V2 = (() => {
             </details>
           ` : ''}
 
-          <div class="table-wrap" style="max-height:260px;overflow-y:auto">
+          <div class="table-wrap" style="max-height:280px;overflow-y:auto">
             <table>
-              <thead><tr><th>Row</th><th>Action</th><th>Code</th><th>Name</th><th>Branch / Dept</th><th class="num">Gross / CTC</th><th>Validation</th></tr></thead>
+              <thead><tr><th>Row</th><th>Action</th><th>Employee Code</th><th>Name</th><th>Branch / Dept</th><th class="num">Gross / CTC</th><th>Changed Fields &amp; Validation</th></tr></thead>
               <tbody>
-                ${(prev.rows || []).slice(0, 80).map((r) => `
+                ${(prev.rows || []).slice(0, 120).map((r) => {
+                  const chk = r._check || {};
+                  const act = chk.action || 'update';
+                  const renamed = chk.code_renamed;
+                  const issues = chk.issues || [];
+                  const warnings = chk.warnings || [];
+                  const changed = chk.changed_fields || [];
+                  return `
                   <tr>
-                    <td class="mono">${r.row_num}</td>
-                    <td><span class="badge ${r.action === 'insert' ? 'badge-pass' : 'badge-info'}">${esc(String(r.action || '').toUpperCase())}</span></td>
-                    <td class="mono">${esc(r.data?.code || '—')}</td>
-                    <td><strong>${esc(r.data?.name || '—')}</strong></td>
-                    <td>${esc(r.data?.branch || '—')} · ${esc(r.data?.department || '—')}</td>
-                    <td class="num">${fmtINR(r.data?.base_gross || r.data?.fixed_ctc || 0)}</td>
+                    <td class="mono">${r._row ?? '—'}</td>
+                    <td><span class="badge ${act === 'insert' ? 'badge-pass' : (act === 'blocked_insert' ? 'badge-risk' : 'badge-info')}">${esc(act === 'blocked_insert' ? 'BLOCKED' : act.toUpperCase())}</span></td>
+                    <td class="mono">
+                      ${renamed
+                        ? `<span style="color:var(--muted);text-decoration:line-through">${esc(renamed.from)}</span> → <strong style="color:#1d4ed8">${esc(renamed.to)}</strong>`
+                        : esc(r.code || '—')}
+                    </td>
+                    <td><strong>${esc(r.name || '—')}</strong></td>
+                    <td>${esc(r.branch || '—')} · ${esc(r.department || '—')}</td>
+                    <td class="num">${fmtINR(r.base_gross || 0)}</td>
                     <td style="font-size:11.5px">
-                      ${(r.errors || []).length > 0 ? `<span class="badge badge-risk">${esc(r.errors.join('; '))}</span>`
-                        : (r.warnings || []).length > 0 ? `<span class="badge badge-warn">${esc(r.warnings.join('; '))}</span>`
-                        : '<span class="badge badge-pass">Valid</span>'}
+                      ${issues.length > 0 ? `<span class="badge badge-risk">${esc(issues.join('; '))}</span>`
+                        : warnings.length > 0 ? `<span class="badge badge-warn">${esc(warnings.join('; '))}</span>`
+                        : changed.length > 0 ? `<span class="badge badge-pass">${changed.length} field(s): ${esc(changed.slice(0, 4).map((c) => (typeof c === 'string' ? c : c.field)).join(', '))}${changed.length > 4 ? '…' : ''}</span>`
+                        : (act === 'insert' ? '<span class="badge badge-pass">New Employee Ready</span>' : '<span class="badge badge-info">No Changes</span>')}
                     </td>
                   </tr>
-                `).join('')}
+                `;
+                }).join('')}
               </tbody>
             </table>
           </div>
@@ -461,6 +485,8 @@ window.HRMS_V2 = (() => {
     };
     const modSel = document.getElementById('bulk-llm-model');
     if (modSel) modSel.onchange = () => { v2State.bulkModel = modSel.value; };
+    const updOnlyChk = document.getElementById('bulk-update-existing-only');
+    if (updOnlyChk) updOnlyChk.onchange = () => { v2State.bulkUpdateExistingOnly = updOnlyChk.checked; };
 
     const parseBtn = document.getElementById('btn-bulk-parse');
     if (parseBtn) {
@@ -479,6 +505,7 @@ window.HRMS_V2 = (() => {
               file_base64: b64,
               filename: file.name,
               auto_fix_ai: autoFix,
+              update_existing_only: v2State.bulkUpdateExistingOnly,
               ai_options: {
                 use_llm: v2State.bulkUseLlm,
                 provider_id: v2State.bulkProvider,
@@ -488,13 +515,13 @@ window.HRMS_V2 = (() => {
           });
           if (!r.data.ok) return showToast(r.data.error || 'Parse failed');
           v2State.bulkPreview = r.data;
-          showToast(`Parsed ${r.data.total_rows} rows (${r.data.ai_report?.fixes_count || 0} on-device AI fixes)`);
+          showToast(`Parsed ${r.data.total_rows} row(s): ${r.data.update_count} update(s), ${r.data.code_rename_count || 0} code rename(s)`);
           renderEmployeeBulkHubDrawer();
         } catch (err) {
           showToast(err.message);
         } finally {
           parseBtn.disabled = false;
-          parseBtn.textContent = 'Parse & Preview';
+          parseBtn.textContent = 'Parse & Preview Changes';
         }
       };
     }
@@ -505,11 +532,11 @@ window.HRMS_V2 = (() => {
         try {
           aiBtn.disabled = true;
           aiBtn.textContent = 'Fixing on-device...';
-          const rawRows = (prev.rows || []).map((x) => x.data || x);
           const r = await apiFetch('/api/employees/bulk/ai-fix', {
             method: 'POST',
             body: {
-              rows: rawRows,
+              rows: prev.rows || [],
+              update_existing_only: v2State.bulkUpdateExistingOnly,
               use_llm: v2State.bulkUseLlm,
               provider_id: v2State.bulkProvider,
               model: v2State.bulkModel
@@ -531,15 +558,24 @@ window.HRMS_V2 = (() => {
     const applyBtn = document.getElementById('btn-bulk-apply');
     if (applyBtn && prev) {
       applyBtn.onclick = async () => {
+        if (prev.error_count > 0) return showToast('Please fix validation errors in your file before applying');
         try {
           applyBtn.disabled = true;
           applyBtn.textContent = 'Applying...';
           const r = await apiFetch('/api/employees/bulk/apply', {
             method: 'POST',
-            body: { rows: prev.rows || [] }
+            body: {
+              rows: prev.rows || [],
+              update_existing_only: v2State.bulkUpdateExistingOnly
+            }
           });
           if (!r.data.ok) return showToast(r.data.error || 'Apply failed');
-          showToast(`Bulk Apply complete: ${r.data.inserted} inserted, ${r.data.updated} updated`);
+          const syncedCount = Array.isArray(r.data.synced_months) ? r.data.synced_months.length : Number(r.data.synced_months || 0);
+          const parts = [`${r.data.updated} updated`];
+          if (r.data.renamed_codes > 0) parts.push(`${r.data.renamed_codes} code(s) renamed`);
+          if (r.data.inserted > 0) parts.push(`${r.data.inserted} inserted`);
+          if (syncedCount > 0) parts.push(`${syncedCount} draft payroll month(s) synced`);
+          showToast(`Bulk Update complete: ${parts.join(', ')}`);
           v2State.bulkPreview = null;
           window.closeDrawer();
           await window.HRMS_LOAD_STORE();
@@ -586,8 +622,8 @@ window.HRMS_V2 = (() => {
           <label>Salary Mode</label>
           <select name="salary_mode">
             <option value="">— No Change —</option>
-            <option value="fixed_gross">Fixed Gross</option>
-            <option value="reverse_ctc">Reverse All-Inclusive CTC</option>
+            <option value="gross">Fixed Gross</option>
+            <option value="ctc_reverse">Reverse All-Inclusive CTC</option>
           </select>
         </div>
         <div class="field">

@@ -295,30 +295,46 @@ async function fixEmployeeRowsWithLocalAi(rows, { allowedBranches = ['Tamluk', '
       }
     };
 
+    if (orig.id !== undefined && orig.id !== '') {
+      const trimmedId = String(orig.id).trim();
+      if (String(orig.id) !== trimmedId) applyFix('id', trimmedId, 'Trimmed whitespace from System Employee ID');
+    }
     if (orig.name) applyFix('name', toTitleCase(orig.name), 'Normalized name casing & whitespace');
     if (orig.code) applyFix('code', String(orig.code).trim().toUpperCase().replace(/\s+/g, '-'), 'Standardized employee code format');
-    if (orig.branch !== undefined) applyFix('branch', normalizeBranch(orig.branch, allowedBranches), 'Matched to standard company branch');
-    if (orig.department !== undefined) applyFix('department', normalizeDepartment(orig.department), 'Matched to standard department');
-    if (orig.status !== undefined) applyFix('status', normalizeStatus(orig.status), 'Normalized employment status');
-    if (orig.salary_mode !== undefined) applyFix('salary_mode', normalizeSalaryMode(orig.salary_mode), 'Normalized salary calculation mode');
+    if (orig.branch !== undefined && orig.branch !== '') applyFix('branch', normalizeBranch(orig.branch, allowedBranches), 'Matched to standard company branch');
+    if (orig.department !== undefined && orig.department !== '') applyFix('department', normalizeDepartment(orig.department), 'Matched to standard department');
+    if (orig.status !== undefined && orig.status !== '') applyFix('status', normalizeStatus(orig.status), 'Normalized employment status');
+    if (orig.salary_mode !== undefined && orig.salary_mode !== '') applyFix('salary_mode', normalizeSalaryMode(orig.salary_mode), 'Normalized salary calculation mode');
+    if (orig.payment_mode !== undefined && orig.payment_mode !== '') {
+      const pm = String(orig.payment_mode).trim().toLowerCase();
+      const normPm = /cash/.test(pm) ? 'cash' : (/cheq|chq/.test(pm) ? 'cheque' : 'bank');
+      if (String(orig.payment_mode) !== normPm) applyFix('payment_mode', normPm, 'Normalized payment mode (bank/cash/cheque)');
+    }
     if (orig.doj) applyFix('doj', normalizeDate(orig.doj), 'Converted DOJ to ISO YYYY-MM-DD');
     if (orig.dol) applyFix('dol', normalizeDate(orig.dol), 'Converted DOL to ISO YYYY-MM-DD');
     if (orig.base_gross !== undefined && orig.base_gross !== '') {
       const num = normalizeNumber(orig.base_gross);
       if (String(orig.base_gross) !== String(num)) applyFix('base_gross', num, 'Cleaned currency formatting to numeric INR');
     }
+    for (const nf of ['basic_fixed', 'esi_wages_fixed', 'inc_25_26', 'inc_26_27']) {
+      if (orig[nf] !== undefined && orig[nf] !== '') {
+        const num = normalizeNumber(orig[nf]);
+        if (String(orig[nf]) !== String(num)) applyFix(nf, num, `Cleaned numeric formatting for ${nf}`);
+      }
+    }
     if (orig.balance_cl !== undefined && orig.balance_cl !== '') {
       const cl = Math.max(0, Number(String(orig.balance_cl).replace(/[^0-9.]/g, '')) || 0);
       if (String(orig.balance_cl) !== String(cl)) applyFix('balance_cl', cl, 'Cleaned CL balance number');
     }
     if (orig.ifsc) applyFix('ifsc', normalizeIfsc(orig.ifsc), 'Normalized 11-char IFSC (uppercase & 5th char 0)');
-    if (orig.pan) applyFix('pan', String(orig.pan).replace(/[^A-Za-z0-9]/g, '').toUpperCase(), 'Normalized PAN format');
-    if (orig.bank_account) applyFix('bank_account', normalizeDigits(orig.bank_account), 'Stripped spaces/dashes from Bank A/C');
-    if (orig.uan) applyFix('uan', normalizeDigits(orig.uan), 'Cleaned 12-digit UAN');
-    if (orig.esic_ip) applyFix('esic_ip', normalizeDigits(orig.esic_ip), 'Cleaned 10-digit ESIC IP');
+    if (orig.pan && !/^X{2,}/i.test(String(orig.pan).trim())) applyFix('pan', String(orig.pan).replace(/[^A-Za-z0-9]/g, '').toUpperCase(), 'Normalized PAN format');
+    if (orig.aadhaar && !/^X{2,}/i.test(String(orig.aadhaar).trim())) applyFix('aadhaar', normalizeDigits(orig.aadhaar), 'Cleaned 12-digit Aadhaar');
+    if (orig.bank_account && !/^X{2,}/i.test(String(orig.bank_account).trim())) applyFix('bank_account', normalizeDigits(orig.bank_account), 'Stripped spaces/dashes from Bank A/C');
+    if (orig.uan && !/^X{2,}/i.test(String(orig.uan).trim())) applyFix('uan', normalizeDigits(orig.uan), 'Cleaned 12-digit UAN');
+    if (orig.esic_ip && !/^X{2,}/i.test(String(orig.esic_ip).trim())) applyFix('esic_ip', normalizeDigits(orig.esic_ip), 'Cleaned 10-digit ESIC IP');
 
     for (const bf of ['pf_enabled', 'esi_enabled', 'ptax_enabled']) {
-      if (orig[bf] !== undefined && typeof orig[bf] !== 'boolean') {
+      if (orig[bf] !== undefined && orig[bf] !== '' && typeof orig[bf] !== 'boolean') {
         applyFix(bf, normalizeBoolean(orig[bf]), `Converted '${orig[bf]}' to boolean`);
       }
     }

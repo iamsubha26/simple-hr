@@ -338,8 +338,141 @@ test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and exp
   assert.equal(typeof sandbox.render, 'function', 'render must be defined');
 });
 
+// 18b. Employee Bulk Export All 27 Columns & Existing Staff Bulk Update (Code Rename, Swap, Masked PII, Payroll Sync)
+async function testEmployeeBulkEngine() {
+  const bulk = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'employee_bulk_engine'));
+  const aiFixer = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'local_ai_fixer'));
+
+  const store = {
+    meta: { active_company_id: 'cmp_1', setup_completed: true },
+    companies: [{
+      id: 'cmp_1',
+      name: 'Test Co',
+      branches: [{ id: 'b1', name: 'Kolkata', is_hq: true }, { id: 'b2', name: 'Tamluk', is_hq: false }],
+      departments: [{ id: 'd1', name: 'Sales' }, { id: 'd2', name: 'Service' }]
+    }],
+    policies: { branches: [{ name: 'Kolkata', extra_work_cap: 2, cap_enabled: true }, { name: 'Tamluk', extra_work_cap: 2, cap_enabled: true }] },
+    employees: [
+      {
+        id: 'emp_a', code: 'TMP-001', name: 'Asha Sen', branch: 'Kolkata', department: 'Sales',
+        status: 'active', doj: '2024-01-10', dol: '', salary_mode: 'gross', base_gross: 22000,
+        basic_fixed: 11000, esi_wages_fixed: 0, balance_cl: 6, payment_mode: 'bank',
+        pf_enabled: true, esi_enabled: false, ptax_enabled: true,
+        bank_account: sec.encryptPII('123456789012'), ifsc: 'SBIN0001234',
+        pan: sec.encryptPII('ABCDE1234F'), aadhaar: sec.encryptPII('234567890123'),
+        uan: sec.encryptPII('100123456789'), esic_ip: sec.encryptPII('1234567890'),
+        biometric_pin: '101', inc_25_26: 1000, inc_26_27: 1500, notes: 'Old note A'
+      },
+      {
+        id: 'emp_b', code: 'TMP-002', name: 'Rohan Das', branch: 'Tamluk', department: 'Service',
+        status: 'active', doj: '2024-03-15', dol: '', salary_mode: 'ctc_reverse', base_gross: 28000,
+        basic_fixed: 14000, esi_wages_fixed: 0, balance_cl: 4, payment_mode: 'bank',
+        pf_enabled: true, esi_enabled: false, ptax_enabled: true,
+        bank_account: sec.encryptPII('987654321098'), ifsc: 'HDFC0001234',
+        pan: sec.encryptPII('FGHIJ5678K'), aadhaar: sec.encryptPII('345678901234'),
+        uan: sec.encryptPII('100987654321'), esic_ip: '', biometric_pin: '102',
+        inc_25_26: 500, inc_26_27: 1200, notes: 'Old note B'
+      }
+    ],
+    fnf_settlements: [{ id: 'fnf_1', employee_id: 'emp_a', employee_code: 'TMP-001', net_payable: 15000 }],
+    payroll_months: {
+      '2026-11': {
+        status: 'locked',
+        records: [{ employee_id: 'emp_a', branch: 'Kolkata', department: 'Sales', base_gross: 22000, salary_mode: 'gross' }]
+      },
+      '2026-12': {
+        status: 'draft',
+        records: [{ employee_id: 'emp_a', branch: 'Kolkata', department: 'Sales', base_gross: 22000, salary_mode: 'gross' }]
+      }
+    }
+  };
+
+  // 1. Export all 27 columns (both masked & unmasked) and verify round-trip parse
+  assert.equal(bulk.BULK_COLUMNS.length, 27, 'BULK_COLUMNS must include immutable id + 26 employee fields');
+  assert.equal(bulk.BULK_COLUMNS[0].key, 'id');
+  const expMasked = bulk.exportEmployeesXlsx(store, { unmaskPii: false });
+  assert.equal(expMasked.ok, true);
+  assert.equal(expMasked.count, 2);
+  assert.equal(expMasked.columns_count, 27);
+  const expFull = bulk.exportEmployeesXlsx(store, { unmaskPii: true });
+  assert.equal(expFull.ok, true);
+
+  // Parse masked export back -> verify masked PII is preserved through AI fixer + apply
+  const parsedMasked = await bulk.parseEmployeeBulkExcel({
+    buffer: expMasked.buffer,
+    filename: 'employees_masked.xlsx',
+    store,
+    autoFixAi: true,
+    updateExistingOnly: true
+  });
+  assert.equal(parsedMasked.ok, true);
+  assert.equal(parsedMasked.rows.length, 2);
+  assert.equal(parsedMasked.rows[0].id, 'emp_a');
+  assert.ok(/^X{2,}/i.test(parsedMasked.rows[0].pan), 'Masked export must keep masked PAN placeholder');
+
+  // Edit exported rows: rename TMP-001 -> REAL-001, update profile fields, keep masked PAN intact
+  const editedRows = parsedMasked.rows.map((r) => ({ ...r }));
+  editedRows[0].code = 'REAL-001';
+  editedRows[0].name = 'Asha Sen Gupta';
+  editedRows[0].branch = 'Tamluk';
+  editedRows[0].department = 'Service';
+  editedRows[0].base_gross = 26000;
+  editedRows[0].notes = 'Updated real data';
+
+  // Run on-device AI fixer on edited rows -> masked PAN/Aadhaar/Bank must NOT be corrupted
+  const aiRes = await aiFixer.fixEmployeeRowsWithLocalAi(editedRows, { allowedBranches: ['Kolkata', 'Tamluk'], useLlm: false });
+  assert.ok(/^X{2,}/i.test(aiRes.rows[0].pan), 'Local AI fixer must never corrupt masked PAN placeholder');
+
+  const evalRes = bulk.evaluateBulkRows(aiRes.rows, store, { updateExistingOnly: true });
+  assert.equal(evalRes.error_count, 0);
+  assert.equal(evalRes.update_count, 2);
+  assert.equal(evalRes.code_rename_count, 1);
+  assert.deepEqual(evalRes.rows[0]._check.code_renamed, { from: 'TMP-001', to: 'REAL-001' });
+
+  const applied = bulk.applyEmployeeBulkImport(store, evalRes.rows, { updateExistingOnly: true });
+  assert.equal(applied.ok, true);
+  assert.equal(applied.updated, 2);
+  assert.equal(applied.renamed_codes, 1);
+  assert.equal(applied.inserted, 0);
+  assert.deepEqual(applied.synced_months, ['2026-12']);
+  assert.equal(store.employees[0].code, 'REAL-001');
+  assert.equal(store.employees[0].name, 'Asha Sen Gupta');
+  assert.equal(store.employees[0].base_gross, 26000);
+  assert.equal(sec.decryptPII(store.employees[0].pan), 'ABCDE1234F', 'Real encrypted PAN must be preserved when masked value is re-uploaded');
+  assert.equal(store.fnf_settlements[0].employee_code, 'REAL-001', 'FnF settlement code must cascade on code rename');
+  assert.equal(store.payroll_months['2026-12'].records[0].base_gross, 26000, 'Draft payroll month must sync updated gross');
+  assert.equal(store.payroll_months['2026-11'].records[0].base_gross, 22000, 'Locked payroll month must remain untouched');
+
+  // 2. Safe A<->B employee code swap succeeds; duplicate final code is rejected
+  const swapRows = [
+    { _row: 2, id: 'emp_a', code: 'TMP-002', name: 'Asha Sen Gupta', branch: 'Tamluk', department: 'Service', base_gross: 26000 },
+    { _row: 3, id: 'emp_b', code: 'REAL-001', name: 'Rohan Das', branch: 'Tamluk', department: 'Service', base_gross: 28000 }
+  ];
+  const swapEval = bulk.evaluateBulkRows(swapRows, store, { updateExistingOnly: true });
+  assert.equal(swapEval.error_count, 0, 'Safe A<->B code swap must pass validation');
+  assert.equal(swapEval.code_rename_count, 2);
+
+  const dupRows = [
+    { _row: 2, id: 'emp_a', code: 'TMP-002', name: 'Asha Sen Gupta', branch: 'Tamluk', department: 'Service', base_gross: 26000 }
+  ];
+  const dupEval = bulk.evaluateBulkRows(dupRows, store, { updateExistingOnly: true });
+  assert.equal(dupEval.error_count, 1, 'Renaming emp_a to emp_b code without moving emp_b must fail uniqueness check');
+
+  // 3. updateExistingOnly blocks accidental new inserts
+  const newRowEval = bulk.evaluateBulkRows(
+    [{ _row: 2, id: '', code: 'NEW-999', name: 'Unknown Staff', branch: 'Kolkata', department: 'Sales', base_gross: 20000 }],
+    store,
+    { updateExistingOnly: true }
+  );
+  assert.equal(newRowEval.error_count, 1);
+  assert.equal(newRowEval.rows[0]._check.valid, false);
+  passed += 1;
+  console.log('  [PASS] employee_bulk_engine: export all 27 cols, update existing incl. code rename & swap, masked PII guard, and non-locked payroll sync');
+}
+
 // 19. Gemini API Assistant, Encrypted Key Storage, Constant Branch Rules & Excel Applier
 (async () => {
+  await testEmployeeBulkEngine();
   const gemini = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'gemini_assistant_engine'));
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'simplehr-gem-'));
   const cfgPath = path.join(tmpDir, 'ai_gemini_config.json');

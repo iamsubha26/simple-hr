@@ -1174,11 +1174,11 @@ const server = http.createServer(async (req, res) => {
         action: 'employees_bulk_exported_xlsx',
         entity_type: 'employee',
         entity_id: `count:${out.count}`,
-        details: { unmasked: wantUnmask }
+        details: { unmasked: wantUnmask, columns: out.columns_count }
       });
       res.writeHead(200, applySecurityHeaders({
         'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename="HRMS_Employees_Bulk_${new Date().toISOString().slice(0, 10)}.xlsx"`,
+        'Content-Disposition': `attachment; filename="HRMS_Employees_All_Columns_${new Date().toISOString().slice(0, 10)}.xlsx"`,
         'Content-Length': out.buffer.length
       }));
       return res.end(out.buffer);
@@ -1196,7 +1196,8 @@ const server = http.createServer(async (req, res) => {
         filename: body.filename || 'employees.xlsx',
         store: readRawStore(),
         autoFixAi: Boolean(body.auto_fix_ai),
-        aiOptions: body.ai_options || {}
+        aiOptions: body.ai_options || {},
+        updateExistingOnly: Boolean(body.update_existing_only)
       });
       return sendJson(res, result.ok ? 200 : 400, result);
     }
@@ -1213,7 +1214,7 @@ const server = http.createServer(async (req, res) => {
         providerId: body.provider_id || '',
         model: body.model || ''
       });
-      const evalRes = evaluateBulkRows(aiRes.rows, store);
+      const evalRes = evaluateBulkRows(aiRes.rows, store, { updateExistingOnly: Boolean(body.update_existing_only) });
       return sendJson(res, 200, {
         ok: true,
         ai_report: {
@@ -1232,13 +1233,16 @@ const server = http.createServer(async (req, res) => {
       if (!sess) return;
       const body = await readBody(req);
       const store = readRawStore();
-      const applied = applyEmployeeBulkImport(store, body.rows || []);
+      const applied = applyEmployeeBulkImport(store, body.rows || [], {
+        updateExistingOnly: Boolean(body.update_existing_only)
+      });
       if (!applied.ok) return sendJson(res, 400, applied);
       saveStoreACID(store, sess.user.username, sess.user.role, {
         bypassLockCheck: true,
         auditAction: 'employees_bulk_import_applied',
-        auditReason: `Bulk Excel import: ${applied.inserted} inserted, ${applied.updated} updated, ${applied.skipped} skipped`
+        auditReason: `Bulk Excel import: ${applied.inserted} inserted, ${applied.updated} updated (${applied.renamed_codes || 0} code renamed), ${applied.skipped} skipped`
       });
+      notifyLocalDataChanged(sess.user.username);
       return sendJson(res, 200, applied);
     }
 
@@ -1254,6 +1258,7 @@ const server = http.createServer(async (req, res) => {
         auditAction: 'employees_bulk_edited',
         auditReason: `In-app bulk edit applied to ${resEdit.modified_count} employee(s)`
       });
+      notifyLocalDataChanged(sess.user.username);
       return sendJson(res, 200, resEdit);
     }
 

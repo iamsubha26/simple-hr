@@ -1459,8 +1459,8 @@ function renderEmployees() {
           <div class="toolbar-group">
             ${activeFilterCount > 0 ? `<button type="button" class="btn btn-sm" id="btn-emp-reset">Reset Filters (${activeFilterCount})</button>` : ''}
             ${(state.selectedEmpIds || []).length > 0 ? `<button type="button" class="btn btn-sm" id="btn-emp-bulk-edit" style="background:#0f766e;color:#fff;border-color:#0f766e">Bulk Edit Selected (${state.selectedEmpIds.length})</button>` : ''}
-            <button type="button" class="btn btn-sm" id="btn-emp-bulk-hub" style="background:#1d4ed8;color:#fff;border-color:#1d4ed8">Bulk Upload &amp; AI Fixer</button>
-            <a class="btn btn-sm" href="/api/employees/bulk/export-xlsx" download>Bulk Export .xlsx</a>
+            <button type="button" class="btn btn-sm" id="btn-emp-bulk-hub" style="background:#1d4ed8;color:#fff;border-color:#1d4ed8">Bulk Update Existing Staff</button>
+            <a class="btn btn-sm" href="/api/employees/bulk/export-xlsx${(window.HRMS_V2?.state?.user?.role === 'super_admin' || window.HRMS_V2?.state?.user?.role === 'hr_admin') ? '?unmask=1' : '?unmask=0'}" download>Export All Columns (.xlsx)</a>
             <a class="btn btn-sm" href="/api/employees/bulk/sample-xlsx" download>Sample Excel</a>
             <button type="button" class="btn btn-primary btn-sm" id="btn-add-emp">+ Add Employee</button>
           </div>
