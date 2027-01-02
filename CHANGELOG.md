@@ -2,6 +2,20 @@
 
 All notable releases of **Simple HR** (by **Subhabrata Maity**) are documented here. Every release passes `node tests/full_enterprise_audit.js` at **100 / 100 PASS (0 P0/P1 defects)**.
 
+## [v3.7 Final Build — Desktop & Mobile Liquid Glass + Local Share Refresh] — 2027-01-02
+
+### Highlights
+- **Colorful Desktop Command Center & Aurora Loader (`?v=85`):**
+  - Added multi-accent WCAG 2.2 AA Light & Dark palette (Emerald, Indigo, Violet, Cyan, Amber, Rose), semantic sidebar icon badges, frosted Liquid Glass sticky topbar/table headers, vibrant emerald-teal-indigo Dashboard Command Center hero, gradient SVG payout trend chart, and colorful per-branch progress bars.
+  - Upgraded `window.UI_LOADER` with GPU-only aurora top progress bar (`110ms` anti-flash delay + `.finishing` burst), branded spinning-ring boot splash, layout-matched contextual skeletons (`dashboard` | `table` | `cards`), and `withButton()` inline spinner double-submit guard.
+- **Mobile Liquid Glass UX Overhaul:**
+  - Added floating iOS-style Liquid Glass bottom tab dock (`#mobile-bottom-dock`), 3-layer employee cards, dock-safe circular AI orb, bottom-sheet drawers, and iOS safe-area inset support.
+- **Zero-Config Local Share (`hr.local:4343`) & Employee 360° Fix:**
+  - Added 1-click Local Share with HTTPS TLS, Bonjour + UDP 5353 mDNS responder across all active LAN subnets, iOS 365-day Root CA profile, and live activity monitor.
+  - Fixed `data-emp-360` and `data-mcard-360` DOM attribute lookup so Employee 360° Inspector opens reliably on both desktop and mobile.
+- **GitHub Documentation & Visual Showcase:**
+  - Updated `README.md` with new desktop/mobile/architecture showcase images in `docs/assets/`, complete feature matrix, and step-by-step installation guide.
+
 ## [v3.7 Final Build] — 2026-12-30
 
 ### Highlights
