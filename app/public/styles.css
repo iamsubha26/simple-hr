@@ -7089,3 +7089,147 @@ nav button.nav-btn.active .nav-ic {
   border-color: var(--accent);
   color: #6FD1AC;
 }
+
+/* ---------- Employees Master Editor Tab (Drag & Drop + Auto-Serial + PF/ESI/PTax + CTC) ---------- */
+.emp-master-gate {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  margin-bottom: 14px;
+}
+.emp-master-gate.enabled {
+  border-color: var(--accent);
+  background: rgba(15, 118, 110, 0.08);
+}
+.master-serial-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  margin-bottom: 12px;
+  align-items: end;
+}
+.master-locked-wrap {
+  opacity: 0.72;
+}
+.master-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -1px;
+  user-select: none;
+  cursor: grab;
+}
+.master-drag-handle:active {
+  cursor: grabbing;
+}
+.master-drag-handle.disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+tr.master-dragging {
+  opacity: 0.42;
+}
+tr.master-drag-over {
+  outline: 2px solid var(--accent);
+  background: rgba(15, 118, 110, 0.1) !important;
+}
+.master-code-input {
+  width: 112px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.master-ctc-input {
+  width: 108px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.master-code-diff {
+  font-size: 10.5px;
+  color: var(--accent);
+  font-weight: 600;
+  margin-top: 2px;
+}
+.master-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 12px;
+  font-weight: 600;
+}
+.master-switch input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.master-switch input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+}
+.master-save-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--accent);
+  background: rgba(15, 118, 110, 0.1);
+  margin-bottom: 12px;
+}
+.master-move-btns {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: 4px;
+}
+.master-move-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 11px;
+  cursor: pointer;
+  line-height: 20px;
+}
+.master-move-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.master-move-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}

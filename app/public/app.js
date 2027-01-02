@@ -74,6 +74,20 @@ const state = {
     sortBy: 'name',
     sortDir: 'asc'
   },
+  empTab: 'directory',
+  empMaster: {
+    enabled: false,
+    serialMode: 'branch_prefix',
+    customPrefix: 'EMP-',
+    startNum: 1,
+    padLen: 3,
+    autoRenumberOnDrop: true,
+    status: 'active',
+    branch: 'ALL',
+    search: '',
+    draftOrder: null,
+    draftEdits: {}
+  },
   incState: {
     fy: 'FY 2026-27',
     tab: 'register', // 'register' | 'yoy'
@@ -1454,6 +1468,348 @@ function getFilteredSortedEmployees() {
   return { all, filtered };
 }
 
+function initEmpMasterDraft() {
+  state.empMaster.draftOrder = (state.store?.employees || []).map((e) => e.id);
+  state.empMaster.draftEdits = {};
+}
+
+function getEmpMasterEffective(e) {
+  const patch = state.empMaster.draftEdits?.[e.id];
+  return patch ? { ...e, ...patch } : e;
+}
+
+function deriveBranchPrefix(emp) {
+  const code = String(emp?.code || '').trim().toUpperCase();
+  const m = code.match(/^([A-Z]+[-_]?)/);
+  if (m && m[1]) return m[1].endsWith('-') || m[1].endsWith('_') ? m[1] : `${m[1]}-`;
+  const br = String(emp?.branch || 'EMP').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 3) || 'EMP';
+  return `${br}-`;
+}
+
+function getEmpMasterOrderedAll() {
+  const all = state.store?.employees || [];
+  const map = new Map(all.map((e) => [e.id, e]));
+  const order = Array.isArray(state.empMaster.draftOrder) && state.empMaster.draftOrder.length
+    ? state.empMaster.draftOrder
+    : all.map((e) => e.id);
+  const seen = new Set();
+  const list = [];
+  for (const id of order) {
+    const e = map.get(id);
+    if (e && !seen.has(id)) { seen.add(id); list.push(e); }
+  }
+  for (const e of all) {
+    if (!seen.has(e.id)) { seen.add(e.id); list.push(e); }
+  }
+  return list;
+}
+
+function getEmpMasterVisibleList() {
+  const ms = state.empMaster;
+  const tokens = String(ms.search || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return getEmpMasterOrderedAll().filter((raw) => {
+    const e = getEmpMasterEffective(raw);
+    if (ms.status === 'active' && e.status !== 'active') return false;
+    if (ms.status === 'left' && e.status !== 'left') return false;
+    if (ms.status === 'inactive' && e.status === 'active') return false;
+    if (ms.branch !== 'ALL' && e.branch !== ms.branch) return false;
+    if (tokens.length > 0) {
+      const hay = `${e.name || ''} ${e.code || ''} ${e.branch || ''} ${e.department || ''}`.toLowerCase();
+      for (const t of tokens) { if (!hay.includes(t)) return false; }
+    }
+    return true;
+  });
+}
+
+function setEmpMasterField(empId, field, value) {
+  if (!state.empMaster.enabled) return;
+  if (!state.empMaster.draftEdits[empId]) state.empMaster.draftEdits[empId] = {};
+  state.empMaster.draftEdits[empId][field] = value;
+}
+
+function runEmpMasterAutoSerial() {
+  if (!state.empMaster.enabled) return 0;
+  const ms = state.empMaster;
+  const visible = getEmpMasterVisibleList();
+  const start = Math.max(1, Math.round(Number(ms.startNum) || 1));
+  const pad = Math.min(6, Math.max(1, Math.round(Number(ms.padLen) || 3)));
+  const counters = new Map();
+  let changed = 0;
+  visible.forEach((raw) => {
+    const eff = getEmpMasterEffective(raw);
+    const prefix = ms.serialMode === 'custom_prefix'
+      ? (String(ms.customPrefix || 'EMP-').trim() || 'EMP-')
+      : deriveBranchPrefix(eff);
+    const cur = counters.has(prefix) ? counters.get(prefix) : start;
+    counters.set(prefix, cur + 1);
+    const nextCode = `${prefix}${String(cur).padStart(pad, '0')}`;
+    if (nextCode !== eff.code) {
+      setEmpMasterField(raw.id, 'code', nextCode);
+      changed += 1;
+    }
+  });
+  return changed;
+}
+
+function countEmpMasterChanges() {
+  const all = state.store?.employees || [];
+  const origOrder = all.map((e) => e.id);
+  const curOrder = getEmpMasterOrderedAll().map((e) => e.id);
+  const orderChanged = origOrder.some((id, i) => curOrder[i] !== id);
+  let editedCount = 0;
+  for (const raw of all) {
+    const p = state.empMaster.draftEdits?.[raw.id];
+    if (!p) continue;
+    const diff = (p.code !== undefined && p.code !== raw.code)
+      || (p.pf_enabled !== undefined && Boolean(p.pf_enabled) !== Boolean(raw.pf_enabled))
+      || (p.esi_enabled !== undefined && Boolean(p.esi_enabled) !== Boolean(raw.esi_enabled))
+      || (p.ptax_enabled !== undefined && Boolean(p.ptax_enabled) !== Boolean(raw.ptax_enabled))
+      || (p.base_gross !== undefined && Number(p.base_gross) !== Number(raw.base_gross));
+    if (diff) editedCount += 1;
+  }
+  return { editedCount, orderChanged, totalChanges: editedCount + (orderChanged ? 1 : 0) };
+}
+
+function saveEmpMasterChanges() {
+  if (!state.empMaster.enabled) return;
+  const ordered = getEmpMasterOrderedAll();
+  const seenCodes = new Map();
+  for (const raw of ordered) {
+    const eff = getEmpMasterEffective(raw);
+    const code = String(eff.code || '').trim();
+    if (!code) {
+      showToast(`Employee "${raw.name}" cannot have a blank Emp Code.`, { type: 'error' });
+      return;
+    }
+    const key = code.toLowerCase();
+    if (seenCodes.has(key)) {
+      showToast(`Duplicate Emp Code "${code}" found (${seenCodes.get(key)} and ${raw.name}). Fix duplicates before saving.`, { type: 'error' });
+      return;
+    }
+    seenCodes.set(key, raw.name);
+  }
+
+  const changedEmpIds = new Set();
+  const nextEmployees = ordered.map((raw, idx) => {
+    const p = state.empMaster.draftEdits?.[raw.id] || {};
+    const oldCode = raw.code;
+    const nextCode = p.code !== undefined ? String(p.code).trim() : raw.code;
+    const nextPf = p.pf_enabled !== undefined ? Boolean(p.pf_enabled) : Boolean(raw.pf_enabled);
+    const nextEsi = p.esi_enabled !== undefined ? Boolean(p.esi_enabled) : Boolean(raw.esi_enabled);
+    const nextPtax = p.ptax_enabled !== undefined ? Boolean(p.ptax_enabled) : Boolean(raw.ptax_enabled);
+    const nextBase = p.base_gross !== undefined ? Math.max(0, Number(p.base_gross) || 0) : Number(raw.base_gross || 0);
+    const touched = nextCode !== oldCode || nextPf !== Boolean(raw.pf_enabled) || nextEsi !== Boolean(raw.esi_enabled) || nextPtax !== Boolean(raw.ptax_enabled) || nextBase !== Number(raw.base_gross || 0);
+    raw.code = nextCode;
+    raw.pf_enabled = nextPf;
+    raw.esi_enabled = nextEsi;
+    raw.ptax_enabled = nextPtax;
+    raw.base_gross = nextBase;
+    raw.sort_order = idx + 1;
+    if (touched) changedEmpIds.add(raw.id);
+    if (nextCode !== oldCode) {
+      for (const fnf of (state.store.fnf_settlements || [])) {
+        if (fnf.employee_id === raw.id) fnf.employee_code = nextCode;
+      }
+    }
+    return raw;
+  });
+  state.store.employees = nextEmployees;
+
+  // Sync updated CTC / PF / ESI / P.Tax into open (non-locked) payroll months only
+  let syncedMonths = 0;
+  if (changedEmpIds.size > 0) {
+    const emap = getEmpMap();
+    for (const mobj of Object.values(state.store.payroll_months || {})) {
+      if (!mobj || isMonthLocked(mobj)) continue;
+      let monthTouched = false;
+      for (const rec of (mobj.records || [])) {
+        if (!changedEmpIds.has(rec.employee_id)) continue;
+        const emp = emap.get(rec.employee_id);
+        if (!emp) continue;
+        rec.base_gross = emp.base_gross;
+        rec.salary_mode = emp.salary_mode;
+        recalcRecord(rec, mobj, emp, false);
+        monthTouched = true;
+      }
+      if (monthTouched) syncedMonths += 1;
+    }
+  }
+
+  initEmpMasterDraft();
+  render();
+  const syncNote = syncedMonths > 0 ? ` & synced ${syncedMonths} open payroll month(s)` : '';
+  scheduleAutosave(`Master edits saved (${changedEmpIds.size} staff updated${syncNote})`);
+}
+
+function renderEmployeesMasterTab(counts, branches) {
+  const ms = state.empMaster;
+  const enabled = Boolean(ms.enabled);
+  const visible = getEmpMasterVisibleList();
+  const { editedCount, orderChanged, totalChanges } = countEmpMasterChanges();
+  const dis = enabled ? '' : 'disabled';
+  return `
+    <div class="emp-master-gate ${enabled ? 'enabled' : ''}">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="badge ${enabled ? 'badge-pass' : 'badge-warn'}">${enabled ? 'MASTER EDIT ENABLED' : 'MASTER EDIT LOCKED'}</span>
+          <strong style="font-size:14px">Employee Master Editor — Auto-Serial Codes, Drag &amp; Drop Order, PF / ESI / P.Tax &amp; Total CTC</strong>
+        </div>
+        <div style="font-size:12.5px;color:var(--muted);margin-top:4px">
+          ${enabled
+            ? 'Drag rows to reorder, auto-serialize Emp Codes, toggle PF / ESI / P.Tax, or edit Total CTC below. Click Save All Master Changes when ready.'
+            : 'Master editing is currently disabled for safety. Turn on Master Edit Mode to drag &amp; drop order, auto-number Emp Codes, toggle PF / ESI / P.Tax, or edit Total CTC.'}
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button type="button" class="btn ${enabled ? 'btn-sm' : 'btn-primary btn-sm'}" id="btn-master-toggle">
+          ${enabled ? 'Disable Master Edit' : 'Enable Master Edit'}
+        </button>
+      </div>
+    </div>
+
+    ${enabled && totalChanges > 0 ? `
+      <div class="master-save-bar">
+        <div style="font-size:13px;font-weight:600">
+          Unsaved Master Changes: <strong>${editedCount}</strong> staff edited${orderChanged ? ' · <strong>Row order updated</strong>' : ''}
+        </div>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn btn-sm" id="btn-master-discard">Discard</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-master-save">Save All Master Changes</button>
+        </div>
+      </div>
+    ` : ''}
+
+    <div class="${enabled ? '' : 'master-locked-wrap'}">
+      <div class="master-serial-bar">
+        <div class="filter-item">
+          <label for="master-status-filter">Show Staff</label>
+          <select id="master-status-filter">
+            <option value="active" ${ms.status === 'active' ? 'selected' : ''}>Active Only (${counts.active})</option>
+            <option value="ALL" ${ms.status === 'ALL' ? 'selected' : ''}>All Staff (${counts.all})</option>
+            <option value="left" ${ms.status === 'left' ? 'selected' : ''}>Left Only (${counts.left})</option>
+          </select>
+        </div>
+        <div class="filter-item">
+          <label for="master-branch-filter">Branch</label>
+          <select id="master-branch-filter">
+            <option value="ALL">All Branches</option>
+            ${branches.map((b) => `<option value="${esc(b)}" ${ms.branch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="filter-item">
+          <label for="master-search">Quick Filter</label>
+          <input type="text" id="master-search" placeholder="Filter name or code…" value="${esc(ms.search)}" />
+        </div>
+        <div class="filter-item">
+          <label for="master-serial-mode">Auto-Serial Mode</label>
+          <select id="master-serial-mode" ${dis}>
+            <option value="branch_prefix" ${ms.serialMode === 'branch_prefix' ? 'selected' : ''}>Keep Branch Prefix (e.g. TML-001, KOL-001)</option>
+            <option value="custom_prefix" ${ms.serialMode === 'custom_prefix' ? 'selected' : ''}>Custom Prefix (Single Sequence)</option>
+          </select>
+        </div>
+        ${ms.serialMode === 'custom_prefix' ? `
+          <div class="filter-item">
+            <label for="master-custom-prefix">Custom Prefix</label>
+            <input type="text" id="master-custom-prefix" value="${esc(ms.customPrefix)}" placeholder="EMP-" ${dis} />
+          </div>
+        ` : ''}
+        <div class="filter-item">
+          <label for="master-start-num">Start # / Digits</label>
+          <div style="display:flex;gap:6px">
+            <input type="number" id="master-start-num" min="1" value="${Number(ms.startNum) || 1}" style="width:70px" title="Starting serial number" ${dis} />
+            <input type="number" id="master-pad-len" min="1" max="6" value="${Number(ms.padLen) || 3}" style="width:62px" title="Zero-padding digits (e.g. 3 -> 001)" ${dis} />
+          </div>
+        </div>
+        <div class="filter-item">
+          <label style="display:flex;align-items:center;gap:6px;cursor:${enabled ? 'pointer' : 'not-allowed'};margin-bottom:6px">
+            <input type="checkbox" id="master-auto-renumber" ${ms.autoRenumberOnDrop ? 'checked' : ''} ${dis} />
+            <span>Auto-Serial on Drag &amp; Drop</span>
+          </label>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-master-run-serial" ${dis}>Run Auto-Serial (${visible.length})</button>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;font-size:12px;color:var(--muted)">
+        <span>Showing <strong>${visible.length}</strong> staff in current order${enabled ? ' · Drag ⋮⋮ rows or click ↑/↓ to reorder' : ' · Enable Master Edit above to modify'}</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn btn-sm" data-master-bulk-stat="pf_enabled:1" ${dis}>All PF On</button>
+          <button type="button" class="btn btn-sm" data-master-bulk-stat="pf_enabled:0" ${dis}>All PF Off</button>
+          <button type="button" class="btn btn-sm" data-master-bulk-stat="esi_enabled:1" ${dis}>All ESI On</button>
+          <button type="button" class="btn btn-sm" data-master-bulk-stat="esi_enabled:0" ${dis}>All ESI Off</button>
+          <button type="button" class="btn btn-sm" data-master-bulk-stat="ptax_enabled:1" ${dis}>All P.Tax On</button>
+          <button type="button" class="btn btn-sm" data-master-bulk-stat="ptax_enabled:0" ${dis}>All P.Tax Off</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table aria-label="Employee Master Editor Table">
+          <thead>
+            <tr>
+              <th style="width:76px">Order</th>
+              <th>Emp Code</th>
+              <th>Employee</th>
+              <th>Branch / Dept</th>
+              <th style="text-align:center">PF</th>
+              <th style="text-align:center">ESI</th>
+              <th style="text-align:center">P.Tax</th>
+              <th class="num">Base / Fixed CTC (₹)</th>
+              <th class="num">Est. In-Hand</th>
+              <th class="num">Total CTC</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${visible.length === 0 ? `
+              <tr><td colspan="10" style="text-align:center;padding:24px;color:var(--muted)">No employees match the current Master Editor filter.</td></tr>
+            ` : visible.map((raw, idx) => {
+              const eff = getEmpMasterEffective(raw);
+              const comp = getEmployeeComp(eff);
+              const isCtc = comp.mode === 'ctc_reverse';
+              const codeChanged = eff.code !== raw.code;
+              return `
+                <tr data-master-row="${esc(raw.id)}" ${enabled ? 'draggable="true"' : ''}>
+                  <td style="white-space:nowrap">
+                    <span class="master-drag-handle ${enabled ? '' : 'disabled'}" title="${enabled ? 'Drag to reorder' : 'Enable Master Edit to reorder'}">⋮⋮</span>
+                    <span class="master-move-btns">
+                      <button type="button" class="master-move-btn" data-master-move="up:${esc(raw.id)}" ${!enabled || idx === 0 ? 'disabled' : ''} title="Move Up">↑</button>
+                      <button type="button" class="master-move-btn" data-master-move="down:${esc(raw.id)}" ${!enabled || idx === visible.length - 1 ? 'disabled' : ''} title="Move Down">↓</button>
+                    </span>
+                  </td>
+                  <td>
+                    <input type="text" class="master-code-input" data-master-code="${esc(raw.id)}" value="${esc(eff.code || '')}" ${dis} />
+                    ${codeChanged ? `<div class="master-code-diff">${esc(raw.code)} → ${esc(eff.code)}</div>` : ''}
+                  </td>
+                  <td>
+                    <div class="emp-name">${esc(eff.name)}</div>
+                    <div class="emp-sub">${isCtc ? 'CTC Band' : 'Standard Gross'} · ${esc(eff.status)}</div>
+                  </td>
+                  <td>
+                    <div class="dept-main">${esc(eff.branch)}</div>
+                    <div class="dept-sub">${esc(eff.department)}</div>
+                  </td>
+                  <td style="text-align:center">
+                    <label class="master-switch"><input type="checkbox" data-master-stat="pf_enabled:${esc(raw.id)}" ${eff.pf_enabled ? 'checked' : ''} ${dis} /><span>${eff.pf_enabled ? 'ON' : 'OFF'}</span></label>
+                  </td>
+                  <td style="text-align:center">
+                    <label class="master-switch"><input type="checkbox" data-master-stat="esi_enabled:${esc(raw.id)}" ${eff.esi_enabled ? 'checked' : ''} ${dis} /><span>${eff.esi_enabled ? 'ON' : 'OFF'}</span></label>
+                  </td>
+                  <td style="text-align:center">
+                    <label class="master-switch"><input type="checkbox" data-master-stat="ptax_enabled:${esc(raw.id)}" ${eff.ptax_enabled ? 'checked' : ''} ${dis} /><span>${eff.ptax_enabled ? 'ON' : 'OFF'}</span></label>
+                  </td>
+                  <td class="num">
+                    <input type="number" class="master-ctc-input" step="100" min="0" data-master-ctc="${esc(raw.id)}" value="${Number(eff.base_gross || 0)}" ${dis} />
+                  </td>
+                  <td class="num" style="font-weight:600">${fmtINR(comp.net_pay)}</td>
+                  <td class="num col-ctc" style="font-weight:700">${fmtINR(comp.ctc)}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
 function renderEmployees() {
   const f = state.empFilter;
   const { all, filtered } = getFilteredSortedEmployees();
@@ -1517,6 +1873,13 @@ function renderEmployees() {
         </div>
       </section>
       <div class="card">
+        <div class="toolbar" style="margin-bottom:12px;border-bottom:1px solid var(--border);padding-bottom:10px">
+          <div class="tab-bar" role="tablist" aria-label="Employees Sections">
+            <button type="button" class="tab-btn ${state.empTab !== 'master' ? 'active' : ''}" data-emp-tab="directory">Directory</button>
+            <button type="button" class="tab-btn ${state.empTab === 'master' ? 'active' : ''}" data-emp-tab="master">Master Editor (Auto-Serial · PF/ESI/P.Tax · CTC)${state.empMaster.enabled ? ' ●' : ''}</button>
+          </div>
+        </div>
+        ${state.empTab === 'master' ? renderEmployeesMasterTab(counts, branches) : `
         <!-- Quick Status Pills + Add Employee -->
         <div class="toolbar" style="margin-bottom:10px">
           <div class="status-pills" role="group" aria-label="Filter by employee status">
@@ -1726,6 +2089,7 @@ function renderEmployees() {
             </tfoot>
           ` : ''}
         </table>
+        `}
       </div>
     </div>
   `;
@@ -4870,6 +5234,140 @@ function bindEvents() {
       render();
     };
   }
+  // Employees top tab switcher (Directory vs Master Editor)
+  document.querySelectorAll('[data-emp-tab]').forEach((btn) => {
+    btn.onclick = () => {
+      const nextTab = btn.dataset.empTab;
+      state.empTab = nextTab;
+      if (nextTab === 'master' && !Array.isArray(state.empMaster.draftOrder)) {
+        initEmpMasterDraft();
+      }
+      render();
+    };
+  });
+
+  // Employees Master Editor handlers (active ONLY when Master Edit Mode is enabled)
+  bind('btn-master-toggle', 'onclick', () => {
+    state.empMaster.enabled = !state.empMaster.enabled;
+    if (state.empMaster.enabled) {
+      initEmpMasterDraft();
+      showToast('Master Edit Mode enabled — drag rows, auto-serial codes, toggle PF/ESI/P.Tax, or edit CTC.');
+    } else {
+      initEmpMasterDraft();
+      showToast('Master Edit Mode disabled (read-only).');
+    }
+    render();
+  });
+  bind('master-status-filter', 'onchange', (e) => { state.empMaster.status = e.target.value; render(); });
+  bind('master-branch-filter', 'onchange', (e) => { state.empMaster.branch = e.target.value; render(); });
+  bind('master-search', 'oninput', (e) => {
+    const pos = e.target.selectionStart;
+    state.empMaster.search = e.target.value;
+    render();
+    const s = document.getElementById('master-search');
+    if (s) { s.focus(); s.setSelectionRange(pos, pos); }
+  });
+  bind('master-serial-mode', 'onchange', (e) => { if (!state.empMaster.enabled) return; state.empMaster.serialMode = e.target.value; render(); });
+  bind('master-custom-prefix', 'oninput', (e) => { if (!state.empMaster.enabled) return; state.empMaster.customPrefix = e.target.value; });
+  bind('master-start-num', 'onchange', (e) => { if (!state.empMaster.enabled) return; state.empMaster.startNum = Math.max(1, Number(e.target.value) || 1); });
+  bind('master-pad-len', 'onchange', (e) => { if (!state.empMaster.enabled) return; state.empMaster.padLen = Math.min(6, Math.max(1, Number(e.target.value) || 3)); });
+  bind('master-auto-renumber', 'onchange', (e) => { if (!state.empMaster.enabled) return; state.empMaster.autoRenumberOnDrop = Boolean(e.target.checked); });
+  bind('btn-master-run-serial', 'onclick', () => {
+    if (!state.empMaster.enabled) return;
+    const n = runEmpMasterAutoSerial();
+    render();
+    showToast(n > 0 ? `Auto-serialized ${n} Emp Code(s) — click Save All Master Changes to apply.` : 'All visible Emp Codes are already in serial order.');
+  });
+  document.querySelectorAll('[data-master-bulk-stat]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!state.empMaster.enabled) return;
+      const [field, valStr] = btn.dataset.masterBulkStat.split(':');
+      const val = valStr === '1';
+      getEmpMasterVisibleList().forEach((raw) => setEmpMasterField(raw.id, field, val));
+      render();
+    };
+  });
+  document.querySelectorAll('[data-master-code]').forEach((inp) => {
+    inp.onchange = (ev) => {
+      if (!state.empMaster.enabled) return;
+      setEmpMasterField(inp.dataset.masterCode, 'code', ev.target.value.trim());
+      render();
+    };
+  });
+  document.querySelectorAll('[data-master-stat]').forEach((chk) => {
+    chk.onchange = (ev) => {
+      if (!state.empMaster.enabled) return;
+      const [field, empId] = chk.dataset.masterStat.split(':');
+      setEmpMasterField(empId, field, Boolean(ev.target.checked));
+      render();
+    };
+  });
+  document.querySelectorAll('[data-master-ctc]').forEach((inp) => {
+    inp.onchange = (ev) => {
+      if (!state.empMaster.enabled) return;
+      setEmpMasterField(inp.dataset.masterCtc, 'base_gross', Math.max(0, Number(ev.target.value) || 0));
+      render();
+    };
+  });
+  const reorderMasterRows = (fromId, toId) => {
+    if (!state.empMaster.enabled || !fromId || !toId || fromId === toId) return;
+    const order = getEmpMasterOrderedAll().map((e) => e.id);
+    const fromIdx = order.indexOf(fromId);
+    const toIdx = order.indexOf(toId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const [moved] = order.splice(fromIdx, 1);
+    order.splice(toIdx, 0, moved);
+    state.empMaster.draftOrder = order;
+    if (state.empMaster.autoRenumberOnDrop) runEmpMasterAutoSerial();
+    render();
+  };
+  document.querySelectorAll('[data-master-move]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!state.empMaster.enabled) return;
+      const [dir, empId] = btn.dataset.masterMove.split(':');
+      const visIds = getEmpMasterVisibleList().map((e) => e.id);
+      const pos = visIds.indexOf(empId);
+      if (dir === 'up' && pos > 0) reorderMasterRows(empId, visIds[pos - 1]);
+      if (dir === 'down' && pos >= 0 && pos < visIds.length - 1) reorderMasterRows(empId, visIds[pos + 1]);
+    };
+  });
+  if (state.empTab === 'master' && state.empMaster.enabled) {
+    let dragEmpId = null;
+    document.querySelectorAll('[data-master-row]').forEach((row) => {
+      row.ondragstart = (ev) => {
+        dragEmpId = row.dataset.masterRow;
+        row.classList.add('master-dragging');
+        if (ev.dataTransfer) {
+          ev.dataTransfer.effectAllowed = 'move';
+          ev.dataTransfer.setData('text/plain', dragEmpId);
+        }
+      };
+      row.ondragover = (ev) => {
+        ev.preventDefault();
+        if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+        if (row.dataset.masterRow !== dragEmpId) row.classList.add('master-drag-over');
+      };
+      row.ondragleave = () => row.classList.remove('master-drag-over');
+      row.ondrop = (ev) => {
+        ev.preventDefault();
+        row.classList.remove('master-drag-over');
+        const srcId = dragEmpId || (ev.dataTransfer ? ev.dataTransfer.getData('text/plain') : '');
+        reorderMasterRows(srcId, row.dataset.masterRow);
+      };
+      row.ondragend = () => {
+        row.classList.remove('master-dragging');
+        document.querySelectorAll('.master-drag-over').forEach((r) => r.classList.remove('master-drag-over'));
+        dragEmpId = null;
+      };
+    });
+  }
+  bind('btn-master-save', 'onclick', saveEmpMasterChanges);
+  bind('btn-master-discard', 'onclick', () => {
+    initEmpMasterDraft();
+    render();
+    showToast('Master edits discarded.');
+  });
+
   document.querySelectorAll('[data-emp-chk]').forEach((chk) => {
     chk.onchange = () => {
       const id = chk.dataset.empChk;
@@ -5373,6 +5871,8 @@ window.resetCompanyTransientState = () => {
   state.search = '';
   state.selectedEmpIds = [];
   if (state.empFilter) { state.empFilter.status = 'active'; state.empFilter.branch = 'ALL'; state.empFilter.dept = 'ALL'; state.empFilter.search = ''; }
+  state.empTab = 'directory';
+  if (state.empMaster) { state.empMaster.enabled = false; state.empMaster.branch = 'ALL'; state.empMaster.search = ''; state.empMaster.draftOrder = null; state.empMaster.draftEdits = {}; }
   if (state.incState) { state.incState.branch = 'ALL'; state.incState.dept = 'ALL'; state.incState.search = ''; }
   if (state.attState) { state.attState.branch = 'ALL'; state.attState.dept = 'ALL'; state.attState.search = ''; }
 };
