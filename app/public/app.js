@@ -407,8 +407,9 @@ function enhanceWideTables(container) {
 
     const syncMetrics = () => {
       const overflow = wrap.scrollWidth > wrap.clientWidth + 4;
+      const noPan = wrap.hasAttribute('data-no-pan');
       bar.classList.toggle('tw-hidden', !overflow);
-      wrap.classList.toggle('tw-pannable', overflow);
+      wrap.classList.toggle('tw-pannable', overflow && !noPan);
       if (overflow) {
         const trackW = topScroll.clientWidth || wrap.clientWidth;
         const ratio = wrap.clientWidth > 0 ? (trackW / wrap.clientWidth) : 1;
@@ -502,8 +503,8 @@ function enhanceWideTables(container) {
     let dragStartX = 0;
     let dragStartScroll = 0;
     wrap.addEventListener('mousedown', (e) => {
-      if (e.button !== 0 || wrap.scrollWidth <= wrap.clientWidth + 4) return;
-      if (e.target && e.target.closest('input, select, textarea, button, a, label, [contenteditable]')) return;
+      if (e.button !== 0 || wrap.hasAttribute('data-no-pan') || wrap.scrollWidth <= wrap.clientWidth + 4) return;
+      if (e.target && e.target.closest('input, select, textarea, button, a, label, [contenteditable], [data-master-row], .master-drag-handle')) return;
       dragActive = true;
       dragMoved = false;
       dragStartX = e.clientX;
@@ -1801,11 +1802,11 @@ function renderEmployeesMasterTab(counts, branches, depts) {
         </div>
       </div>
 
-      <div class="table-wrap">
-        <table aria-label="Employee Master Editor Table">
+      <div class="table-wrap master-table-wrap" data-no-pan="1">
+        <table class="master-editor-table ${enabled ? 'master-edit-active' : ''}" aria-label="Employee Master Editor Table">
           <thead>
             <tr>
-              <th style="width:76px">Order</th>
+              <th style="width:118px">Order</th>
               ${mSortTh('code', 'Emp Code')}
               ${mSortTh('name', 'Employee')}
               ${mSortTh('branch', 'Branch / Dept')}
@@ -1825,14 +1826,19 @@ function renderEmployeesMasterTab(counts, branches, depts) {
               const comp = getEmployeeComp(eff);
               const isCtc = comp.mode === 'ctc_reverse';
               const codeChanged = eff.code !== raw.code;
+              const justMoved = ms.lastMovedId === raw.id;
+              const dragLabel = `${eff.code ? `${eff.code} · ` : ''}${eff.name || ''}`;
               return `
-                <tr data-master-row="${esc(raw.id)}" ${enabled ? 'draggable="true"' : ''}>
+                <tr class="master-row ${justMoved ? 'master-row-dropped' : ''}" data-master-row="${esc(raw.id)}" data-master-label="${esc(dragLabel)}">
                   <td style="white-space:nowrap">
-                    <span class="master-drag-handle ${enabled ? '' : 'disabled'}" title="${enabled ? 'Drag to reorder' : 'Enable Master Edit to reorder'}">⋮⋮</span>
-                    <span class="master-move-btns">
-                      <button type="button" class="master-move-btn" data-master-move="up:${esc(raw.id)}" ${!enabled || idx === 0 ? 'disabled' : ''} title="Move Up">↑</button>
-                      <button type="button" class="master-move-btn" data-master-move="down:${esc(raw.id)}" ${!enabled || idx === visible.length - 1 ? 'disabled' : ''} title="Move Down">↓</button>
-                    </span>
+                    <div class="master-order-cell">
+                      <span class="master-row-num">${idx + 1}</span>
+                      <span class="master-drag-handle ${enabled ? '' : 'disabled'}" data-master-handle="${esc(raw.id)}" title="${enabled ? 'Drag handle to reorder' : 'Enable Master Edit to reorder'}" aria-label="Drag row to reorder">⋮⋮</span>
+                      <span class="master-move-btns">
+                        <button type="button" class="master-move-btn" data-master-move="up:${esc(raw.id)}" ${!enabled || idx === 0 ? 'disabled' : ''} title="Move Up">↑</button>
+                        <button type="button" class="master-move-btn" data-master-move="down:${esc(raw.id)}" ${!enabled || idx === visible.length - 1 ? 'disabled' : ''} title="Move Down">↓</button>
+                      </span>
+                    </div>
                   </td>
                   <td>
                     <input type="text" class="master-code-input" data-master-code="${esc(raw.id)}" value="${esc(eff.code || '')}" ${dis} />
@@ -5376,16 +5382,22 @@ function bindEvents() {
       render();
     };
   });
-  const reorderMasterRows = (fromId, toId) => {
+  if (state.empMaster.lastMovedId) {
+    state.empMaster.lastMovedId = null;
+  }
+  const reorderMasterRows = (fromId, toId, position = 'before') => {
     if (!state.empMaster.enabled || !fromId || !toId || fromId === toId) return;
     const order = getEmpMasterOrderedAll().map((e) => e.id);
     const fromIdx = order.indexOf(fromId);
-    const toIdx = order.indexOf(toId);
-    if (fromIdx === -1 || toIdx === -1) return;
+    if (fromIdx === -1 || order.indexOf(toId) === -1) return;
     const [moved] = order.splice(fromIdx, 1);
-    order.splice(toIdx, 0, moved);
+    const targetIdx = order.indexOf(toId);
+    if (targetIdx === -1) return;
+    const insertIdx = position === 'after' ? targetIdx + 1 : targetIdx;
+    order.splice(insertIdx, 0, moved);
     state.empMaster.draftOrder = order;
     state.empMaster.sortBy = 'manual';
+    state.empMaster.lastMovedId = fromId;
     if (state.empMaster.autoRenumberOnDrop) runEmpMasterAutoSerial();
     render();
   };
@@ -5395,36 +5407,79 @@ function bindEvents() {
       const [dir, empId] = btn.dataset.masterMove.split(':');
       const visIds = getEmpMasterVisibleList().map((e) => e.id);
       const pos = visIds.indexOf(empId);
-      if (dir === 'up' && pos > 0) reorderMasterRows(empId, visIds[pos - 1]);
-      if (dir === 'down' && pos >= 0 && pos < visIds.length - 1) reorderMasterRows(empId, visIds[pos + 1]);
+      if (dir === 'up' && pos > 0) reorderMasterRows(empId, visIds[pos - 1], 'before');
+      if (dir === 'down' && pos >= 0 && pos < visIds.length - 1) reorderMasterRows(empId, visIds[pos + 1], 'after');
     };
   });
   if (state.empTab === 'master' && state.empMaster.enabled) {
     let dragEmpId = null;
+    let dragDropPos = 'before';
+    const masterTable = document.querySelector('.master-editor-table');
+    const clearDropIndicators = () => {
+      document.querySelectorAll('.master-drop-before, .master-drop-after').forEach((r) => {
+        r.classList.remove('master-drop-before', 'master-drop-after');
+      });
+    };
     document.querySelectorAll('[data-master-row]').forEach((row) => {
+      const handle = row.querySelector('[data-master-handle]');
+      if (handle) {
+        handle.onmousedown = () => { row.draggable = true; };
+        handle.onmouseup = () => { if (!dragEmpId) row.draggable = false; };
+      }
       row.ondragstart = (ev) => {
+        if (!row.draggable) {
+          ev.preventDefault();
+          return;
+        }
         dragEmpId = row.dataset.masterRow;
         row.classList.add('master-dragging');
+        if (masterTable) masterTable.classList.add('master-is-dragging');
         if (ev.dataTransfer) {
           ev.dataTransfer.effectAllowed = 'move';
           ev.dataTransfer.setData('text/plain', dragEmpId);
+          const label = row.dataset.masterLabel || dragEmpId;
+          const ghost = document.createElement('div');
+          ghost.className = 'master-drag-ghost';
+          ghost.textContent = `⋮⋮  ${label}`;
+          document.body.appendChild(ghost);
+          ev.dataTransfer.setDragImage(ghost, 22, 18);
+          requestAnimationFrame(() => ghost.remove());
         }
       };
       row.ondragover = (ev) => {
+        if (!dragEmpId) return;
         ev.preventDefault();
         if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
-        if (row.dataset.masterRow !== dragEmpId) row.classList.add('master-drag-over');
+        if (row.dataset.masterRow === dragEmpId) {
+          clearDropIndicators();
+          return;
+        }
+        const rect = row.getBoundingClientRect();
+        const placeAfter = (ev.clientY - rect.top) > (rect.height / 2);
+        dragDropPos = placeAfter ? 'after' : 'before';
+        clearDropIndicators();
+        row.classList.add(placeAfter ? 'master-drop-after' : 'master-drop-before');
       };
-      row.ondragleave = () => row.classList.remove('master-drag-over');
+      row.ondragleave = (ev) => {
+        if (!row.contains(ev.relatedTarget)) {
+          row.classList.remove('master-drop-before', 'master-drop-after');
+        }
+      };
       row.ondrop = (ev) => {
         ev.preventDefault();
-        row.classList.remove('master-drag-over');
+        const pos = row.classList.contains('master-drop-after') ? 'after' : dragDropPos;
+        clearDropIndicators();
         const srcId = dragEmpId || (ev.dataTransfer ? ev.dataTransfer.getData('text/plain') : '');
-        reorderMasterRows(srcId, row.dataset.masterRow);
+        row.draggable = false;
+        if (masterTable) masterTable.classList.remove('master-is-dragging');
+        dragEmpId = null;
+        reorderMasterRows(srcId, row.dataset.masterRow, pos);
       };
       row.ondragend = () => {
+        row.draggable = false;
         row.classList.remove('master-dragging');
-        document.querySelectorAll('.master-drag-over').forEach((r) => r.classList.remove('master-drag-over'));
+        if (masterTable) masterTable.classList.remove('master-is-dragging');
+        clearDropIndicators();
         dragEmpId = null;
       };
     });

@@ -7121,33 +7121,117 @@ nav button.nav-btn.active .nav-ic {
 .master-locked-wrap {
   opacity: 0.72;
 }
+.master-table-wrap,
+.master-table-wrap.tw-pannable {
+  cursor: default !important;
+}
+.master-editor-table td {
+  cursor: default;
+}
+.master-editor-table.master-edit-active tbody tr.master-row {
+  transition: background-color 0.14s ease, box-shadow 0.14s ease, opacity 0.14s ease;
+}
+.master-editor-table.master-edit-active tbody tr.master-row:hover {
+  background: rgba(15, 118, 110, 0.04);
+}
+.master-editor-table.master-edit-active tbody tr.master-row:hover .master-drag-handle:not(.disabled) {
+  border-color: rgba(15, 118, 110, 0.45);
+  background: rgba(15, 118, 110, 0.08);
+  color: var(--accent);
+}
+.master-editor-table.master-is-dragging,
+.master-editor-table.master-is-dragging * {
+  cursor: grabbing !important;
+}
+.master-order-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.master-row-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface-2, rgba(15, 23, 42, 0.05));
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+}
 .master-drag-handle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
   color: var(--muted);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   letter-spacing: -1px;
   user-select: none;
   cursor: grab;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
 }
-.master-drag-handle:active {
+.master-drag-handle:hover:not(.disabled) {
+  border-color: var(--accent);
+  background: rgba(15, 118, 110, 0.12);
+  color: var(--accent);
+  transform: scale(1.04);
+}
+.master-drag-handle:active:not(.disabled) {
   cursor: grabbing;
+  transform: scale(0.97);
 }
 .master-drag-handle.disabled {
   cursor: not-allowed;
-  opacity: 0.4;
+  opacity: 0.38;
+  background: transparent;
 }
 tr.master-dragging {
-  opacity: 0.42;
+  opacity: 0.38;
+  background: rgba(15, 118, 110, 0.06) !important;
 }
-tr.master-drag-over {
-  outline: 2px solid var(--accent);
-  background: rgba(15, 118, 110, 0.1) !important;
+tr.master-dragging td {
+  border-top: 1px dashed var(--accent);
+  border-bottom: 1px dashed var(--accent);
+}
+tr.master-drop-before td {
+  box-shadow: inset 0 3px 0 0 var(--accent);
+  background: rgba(15, 118, 110, 0.08) !important;
+}
+tr.master-drop-after td {
+  box-shadow: inset 0 -3px 0 0 var(--accent);
+  background: rgba(15, 118, 110, 0.08) !important;
+}
+@keyframes masterRowFlash {
+  0% { background-color: rgba(15, 118, 110, 0.22); }
+  100% { background-color: transparent; }
+}
+tr.master-row-dropped {
+  animation: masterRowFlash 0.9s ease-out;
+}
+.master-drag-ghost {
+  position: fixed;
+  top: -1000px;
+  left: -1000px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: #0f766e;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.22);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 99999;
 }
 .master-code-input {
   width: 112px;
