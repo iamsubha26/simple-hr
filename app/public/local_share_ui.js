@@ -194,7 +194,7 @@
         <td>${categoryBadge(ev.category, ev.status)}</td>
         <td>
           <div class="ls-act-main">${esc(ev.action)}</div>
-          <div class="ls-dev-sub mono">${esc(ev.method)} ${esc(ev.path)}</div>
+          <div class="ls-dev-sub mono">${ev.protocol === 'https' ? '🔒 HTTPS · ' : ''}${esc(ev.method)} ${esc(ev.path)}</div>
         </td>
         <td class="num mono"><span class="ls-status-code ${ev.status >= 400 ? 'err' : 'ok'}">${esc(ev.status)}</span></td>
         <td class="num mono">${esc(ev.duration_ms)} ms</td>
@@ -330,31 +330,40 @@
           ${enabled ? `
             <div class="ls-url-strip">
               <div class="ls-url-box ls-url-primary">
-                <div class="ls-url-lbl">Friendly Network URL (Zero-Config mDNS)</div>
+                <div class="ls-url-lbl">${st.https_active ? '🔒 Encrypted HTTPS URL (Recommended)' : 'Friendly Network URL (Zero-Config mDNS)'}</div>
                 <div class="ls-url-row">
                   <a href="${esc(st.primary_url)}" target="_blank" rel="noopener noreferrer" class="ls-url-link mono">${esc(st.primary_url)}</a>
-                  <button type="button" class="btn btn-sm btn-primary" id="ls-btn-copy-primary">Copy URL</button>
+                  <div style="display:flex;gap:6px">
+                    <button type="button" class="btn btn-sm btn-primary" data-ls-copy="${esc(st.primary_url)}" data-ls-copy-label="HTTPS URL">Copy URL</button>
+                    ${st.https_active ? `<button type="button" class="btn btn-sm" id="ls-btn-download-ca" title="Optional: Install once on phone/PC for green padlock with zero warning">Trust CA (.crt)</button>` : ''}
+                  </div>
                 </div>
                 <div class="ls-url-meta">
-                  ${st.mdns_active ? `✓ ${esc(st.mdns_method)} active` : `⚠ ${esc(st.mdns_note || 'Use Direct IP URL below if router blocks .local')}`}
+                  ${st.https_active ? '🔒 TLS Encrypted · First time on mobile tap <strong>Advanced → Proceed</strong> (or install Trust CA once)' : ''}
+                  ${st.https_active ? '<br />' : ''}
+                  ${st.mdns_active ? `✓ ${esc(st.mdns_method)} active (${esc(st.lan_ip)} · ${esc(st.lan_interface)})` : `⚠ ${esc(st.mdns_note || 'Use Direct IP URL below if router blocks .local')}`}
+                  ${st.https_active && st.http_url ? ` · HTTP fallback: <span class="mono">${esc(st.http_url)}</span>` : ''}
                 </div>
               </div>
-              ${st.fallback_url ? `
+              ${(st.all_urls && st.all_urls.length ? st.all_urls : (st.fallback_url ? [{ iface: st.lan_interface || 'LAN', ip: st.lan_ip, is_default: true, https_url: st.https_active ? `https://${st.lan_ip}:${st.https_port}` : '', http_url: `http://${st.lan_ip}:${st.lan_port}` }] : [])).map((u) => `
                 <div class="ls-url-box">
-                  <div class="ls-url-lbl">Direct LAN IP Fallback (${esc(st.lan_interface || 'Wi-Fi / LAN')})</div>
+                  <div class="ls-url-lbl">Direct LAN IP — ${esc(u.iface)}${u.is_default ? ' (Active Router)' : ''}</div>
                   <div class="ls-url-row">
-                    <a href="${esc(st.fallback_url)}" target="_blank" rel="noopener noreferrer" class="ls-url-link mono">${esc(st.fallback_url)}</a>
-                    <button type="button" class="btn btn-sm" id="ls-btn-copy-fallback">Copy IP URL</button>
+                    <a href="${esc(st.https_active ? u.https_url : u.http_url)}" target="_blank" rel="noopener noreferrer" class="ls-url-link mono">${esc(st.https_active ? u.https_url : u.http_url)}</a>
+                    <button type="button" class="btn btn-sm" data-ls-copy="${esc(st.https_active ? u.https_url : u.http_url)}" data-ls-copy-label="LAN IP URL">Copy</button>
                   </div>
-                  <div class="ls-url-meta">Works on every phone, tablet &amp; PC even if router blocks .local</div>
+                  <div class="ls-url-meta">
+                    ${st.https_active ? `HTTP: <span class="mono">${esc(u.http_url)}</span> · ` : ''}Works on every Android/iPhone even if router blocks .local
+                  </div>
                 </div>
-              ` : ''}
+              `).join('')}
             </div>
           ` : `
             <div class="ls-ready-strip">
-              <span><strong>Detected Network:</strong> ${st.lan_ip ? `<span class="mono">${esc(st.lan_ip)}</span> (${esc(st.lan_interface || 'LAN')})` : 'Waiting for Wi-Fi / Ethernet'}</span>
-              <span><strong>Target Address:</strong> <span class="mono">http://hr.local:${esc(st.lan_port || 4321)}</span></span>
-              <span><strong>Security:</strong> Standard Simple HR login, RBAC &amp; CSRF protection stay enforced on every LAN device.</span>
+              <span><strong>Active Network:</strong> ${st.lan_ip ? `<span class="mono">${esc(st.lan_ip)}</span> (${esc(st.lan_interface || 'LAN')}${st.interfaces?.length > 1 ? ` + ${st.interfaces.length - 1} more` : ''})` : 'Waiting for Wi-Fi / Ethernet'}</span>
+              <span><strong>Target HTTPS:</strong> <span class="mono">https://hr.local:${esc(st.https_port || 4343)}</span></span>
+              <span><strong>Target HTTP:</strong> <span class="mono">http://hr.local:${esc(st.lan_port || 4321)}</span></span>
+              <span><strong>Security:</strong> Auto-generated local TLS encryption + full login, RBAC &amp; CSRF protection.</span>
             </div>
           `}
 
@@ -513,14 +522,16 @@
       };
     }
 
-    const copyPrimary = document.getElementById('ls-btn-copy-primary');
-    if (copyPrimary) {
-      copyPrimary.onclick = () => copyText(lsState.status?.primary_url || 'http://hr.local:4321', 'hr.local URL');
-    }
+    document.querySelectorAll('[data-ls-copy]').forEach((btn) => {
+      btn.onclick = () => copyText(btn.dataset.lsCopy || '', btn.dataset.lsCopyLabel || 'URL');
+    });
 
-    const copyFallback = document.getElementById('ls-btn-copy-fallback');
-    if (copyFallback) {
-      copyFallback.onclick = () => copyText(lsState.status?.fallback_url || '', 'LAN IP URL');
+    const caBtn = document.getElementById('ls-btn-download-ca');
+    if (caBtn) {
+      caBtn.onclick = () => {
+        window.open('/local-share/ca.crt', '_blank', 'noopener');
+        toast('Downloading SimpleHR-Local-CA.crt — install & trust once on your phone/PC for zero HTTPS warnings');
+      };
     }
 
     const pauseBtn = document.getElementById('ls-btn-pause');

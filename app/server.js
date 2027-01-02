@@ -88,6 +88,7 @@ const {
   getLocalShareLogs,
   clearLocalShareLogs,
   exportLocalShareLogsCsv,
+  getCaCertPath,
   shutdownLocalShare
 } = require('./lib/local_share_engine');
 
@@ -1801,6 +1802,21 @@ async function handleRequest(req, res) {
         'X-Content-Type-Options': 'nosniff'
       });
       return res.end(csv);
+    }
+
+    if (req.method === 'GET' && pathname === '/local-share/ca.crt') {
+      const certPath = getCaCertPath();
+      if (!certPath || !fs.existsSync(certPath)) {
+        return sendJson(res, 404, { ok: false, error: 'Local Share HTTPS certificate not generated yet' });
+      }
+      const pem = fs.readFileSync(certPath);
+      res.writeHead(200, {
+        'Content-Type': 'application/x-x509-ca-cert',
+        'Content-Disposition': 'attachment; filename="SimpleHR-Local-CA.crt"',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff'
+      });
+      return res.end(pem);
     }
 
     // 13. Guard against path traversal & unknown /api/* routes

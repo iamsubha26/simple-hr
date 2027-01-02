@@ -844,7 +844,7 @@ async function testEmployeeBulkEngine() {
     passed += 1;
     console.log('  [PASS] cloud_sync: beginner auto-scan credentials.json & smartSyncFolder roundtrip');
 
-    // 17. Local Share Engine: mDNS packet builder/parser, UA parser, classifier & CSV export
+    // 17. Local Share Engine: mDNS packet builder/parser, default-route detection, HTTPS cert gen, UA/request classifier & CSV export
     const lse = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'local_share_engine'));
     const mdnsPkt = lse.buildMdnsAResponse('hr.local', '192.168.1.50', 120);
     assert.ok(Buffer.isBuffer(mdnsPkt) && mdnsPkt.length > 20, 'mDNS A response buffer must build');
@@ -856,11 +856,15 @@ async function testEmployeeBulkEngine() {
     const lsStatus = lse.getLocalShareStatus();
     assert.equal(lsStatus.hostname, 'hr.local');
     assert.equal(lsStatus.enabled, false);
+    assert.equal(lsStatus.https_port, 4343);
+    const certTest = lse.ensureLocalShareCerts(['192.168.0.4', '192.168.1.11']);
+    assert.equal(certTest.ok, true, 'Local Share HTTPS SAN certificate must generate cleanly');
+    assert.ok(Buffer.isBuffer(certTest.key) && Buffer.isBuffer(certTest.cert), 'TLS key and cert buffers must be present');
     const csvOut = lse.exportLocalShareLogsCsv();
-    assert.ok(csvOut.includes('Timestamp,IP Address,Device,User,Role,Category,Action'), 'CSV header must exist');
+    assert.ok(csvOut.includes('Timestamp,Protocol,IP Address,Device,User,Role,Category,Action'), 'CSV header must exist');
 
     passed += 1;
-    console.log('  [PASS] local_share_engine: mDNS packet, UA/request classifier, status & CSV export');
+    console.log('  [PASS] local_share_engine: mDNS packet, HTTPS TLS cert gen, UA/request classifier, status & CSV export');
 
     console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);
   } finally {

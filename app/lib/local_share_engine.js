@@ -1,25 +1,35 @@
 'use strict';
 
-// Simple HR v3.7 Final Build — Zero-Config One-Click Local Network Share Engine
+// Simple HR v3.7 Final Build — Zero-Config One-Click Local Network Share Engine (HTTPS + HTTP)
 // 100% Zero External Dependencies · Cross-Platform (Windows 11 / macOS / Linux)
 // Features:
-//  - One-click LAN HTTP listener on the machine's active Wi-Fi/Ethernet IPv4 interface
-//  - Automatic mDNS advertisement for http://hr.local (Apple dns-sd on macOS, Avahi on Linux, pure-Node RFC 6762 UDP 5353 on Windows/fallback)
-//  - Opportunistic port-80 redirector (http://hr.local -> http://hr.local:<port>) when OS permits
+//  - Detects the true default-route LAN interface (macOS route / Linux ip route) AND binds ALL active LAN IPv4 interfaces
+//  - Zero-config Local Root CA + SAN TLS Certificate generator (via system OpenSSL) for https://hr.local:4343 & https://<LAN-IP>:4343
+//  - Simultaneous HTTP fallback listener on port 4321 across all active LAN interfaces
+//  - Automatic mDNS advertisement for hr.local (Apple dns-sd on macOS, Avahi on Linux, pure-Node RFC 6762 UDP 5353 on Windows/fallback)
 //  - Live activity monitoring, connected device tracker, persistent log history & CSV export in ./data/local_share_logs.json
-//  - Instant one-click disable that tears down LAN sockets & sends mDNS goodbye without interrupting 127.0.0.1
+//  - Instant one-click disable that tears down all LAN HTTP/HTTPS sockets & sends mDNS goodbye without interrupting 127.0.0.1
 
 const http = require('node:http');
+const https = require('node:https');
 const dgram = require('node:dgram');
 const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const { DATA_DIR } = require('./db');
 
 const LOGS_PATH = path.join(DATA_DIR, 'local_share_logs.json');
+const CERTS_DIR = path.join(DATA_DIR, 'local_share_certs');
+const CA_KEY_PATH = path.join(CERTS_DIR, 'simplehr-local-ca.key');
+const CA_CERT_PATH = path.join(CERTS_DIR, 'simplehr-local-ca.crt');
+const SRV_KEY_PATH = path.join(CERTS_DIR, 'server.key');
+const SRV_CERT_PATH = path.join(CERTS_DIR, 'server.crt');
+const SAN_META_PATH = path.join(CERTS_DIR, 'san_meta.json');
+
 const DEFAULT_HOSTNAME = 'hr.local';
+const DEFAULT_HTTPS_PORT = 4343;
 const MAX_EVENTS = 1500;
 const MAX_SESSIONS = 100;
 const MDNS_ADDR = '224.0.0.251';
@@ -31,10 +41,15 @@ const runtime = {
   lanIp: '',
   lanInterface: '',
   lanPort: 4321,
+  httpsPort: DEFAULT_HTTPS_PORT,
+  httpsActive: false,
+  httpsError: '',
   port80Active: false,
-  lanServer: null,
+  boundIps: [],
+  lanServers: [],
+  httpsServers: [],
   port80Server: null,
-  mdnsProc: null,
+  mdnsProcs: [],
   mdnsSocket: null,
   mdnsActive: false,
   mdnsMethod: 'none',
@@ -113,6 +128,7 @@ function appendEvent(evt, immediate = false) {
     session_id: evt.session_id || runtime.activeSessionId || null,
     ip: cleanIp(evt.ip || ''),
     device: evt.device || 'Unknown Device',
+    protocol: evt.protocol || 'http',
     method: evt.method || 'GET',
     path: evt.path || '/',
     category: evt.category || 'view',
@@ -137,7 +153,25 @@ function cleanIp(raw) {
   return s;
 }
 
+function detectDefaultRouteInterface() {
+  try {
+    if (process.platform === 'darwin') {
+      const out = execFileSync('/sbin/route', ['-n', 'get', 'default'], { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] });
+      const m = out.match(/interface:\s*(\S+)/i);
+      if (m && m[1]) return m[1].trim();
+    } else if (process.platform === 'linux') {
+      const out = execFileSync('ip', ['route', 'show', 'default'], { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] });
+      const m = out.match(/\bdev\s+(\S+)/i);
+      if (m && m[1]) return m[1].trim();
+    }
+  } catch (err) {
+    // Non-fatal fallback to interface heuristics
+  }
+  return '';
+}
+
 function detectLanInterfaces() {
+  const defaultIface = detectDefaultRouteInterface();
   const ifaces = os.networkInterfaces();
   const list = [];
   for (const [name, addrs] of Object.entries(ifaces)) {
@@ -146,16 +180,18 @@ function detectLanInterfaces() {
       const fam = typeof a.family === 'number' ? (a.family === 4 ? 'IPv4' : 'IPv6') : a.family;
       if (fam !== 'IPv4') continue;
       const ip = a.address;
-      if (!ip || ip.startsWith('169.254.')) continue; // skip link-local
-      let score = 10;
+      if (!ip || ip.startsWith('169.254.')) continue;
       const lower = name.toLowerCase();
+      if (/docker|br-|veth|utun|tun|tap|vmnet|vbox|lo|awdl|llw|bridge/.test(lower)) continue;
+      let score = 10;
+      const isDefault = Boolean(defaultIface && name === defaultIface);
+      if (isDefault) score += 100;
       if (/^(en0|wi-fi|wifi|wlan0|wlp)/.test(lower)) score += 40;
-      else if (/^(en1|eth0|ethernet|enp)/.test(lower)) score += 30;
-      if (/docker|br-|veth|utun|tun|tap|vmnet|vbox|lo|awdl|llw|bridge/.test(lower)) score -= 35;
+      else if (/^(en\d+|eth\d+|ethernet|enp)/.test(lower)) score += 30;
       if (ip.startsWith('192.168.')) score += 20;
       else if (ip.startsWith('10.')) score += 15;
       else if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) score += 10;
-      list.push({ name, address: ip, score });
+      list.push({ name, address: ip, score, is_default_route: isDefault });
     }
   }
   list.sort((a, b) => b.score - a.score);
@@ -193,10 +229,11 @@ function classifyRequest(method, pathname, status) {
     return { category: 'error', action: `Error ${status} on ${m} ${p}` };
   }
   if (p === '/' || p === '/index.html') return { category: 'view', action: 'Opened Simple HR App' };
+  if (p === '/local-share/ca.crt') return { category: 'system', action: 'Downloaded HTTPS Root Certificate' };
   if (p === '/api/auth/login') return { category: 'auth', action: 'Signed In' };
   if (p === '/api/auth/logout') return { category: 'auth', action: 'Signed Out' };
   if (p === '/api/auth/me') return { category: 'auth', action: 'Verified Session' };
-  if (p === '/api/bootstrap') return { category: 'view', action: 'Loaded Workspace Data' };
+  if (p === '/api/bootstrap' || p === '/api/store') return { category: 'view', action: 'Loaded Workspace Data' };
   if (p === '/api/save') return { category: 'write', action: 'Saved Payroll / HR Changes' };
   if (p.startsWith('/api/reports/export')) return { category: 'export', action: 'Exported Report File' };
   if (p.startsWith('/api/reports/preview')) return { category: 'view', action: 'Previewed Report' };
@@ -216,10 +253,121 @@ function classifyRequest(method, pathname, status) {
 
 function shouldSkipLogging(pathname) {
   const p = String(pathname || '');
-  // Skip noisy static assets and rapid live-log polling requests
   if (/\.(css|js|png|ico|svg|woff2?|jpg|jpeg|webp|json)$/i.test(p) && !p.startsWith('/api/')) return true;
   if (p === '/api/health' || p === '/api/local-share/status' || p === '/api/local-share/logs') return true;
   return false;
+}
+
+// =========================================================================
+// Zero-Config Local Root CA + SAN TLS Certificate Generator (HTTPS Support)
+// =========================================================================
+function findOpensslBinary() {
+  const candidates = process.platform === 'win32'
+    ? ['openssl.exe', 'C:\\Program Files\\Git\\usr\\bin\\openssl.exe', 'C:\\Program Files\\OpenSSL-Win64\\bin\\openssl.exe']
+    : ['/opt/homebrew/bin/openssl', '/usr/local/bin/openssl', '/usr/bin/openssl', 'openssl'];
+  for (const bin of candidates) {
+    try {
+      execFileSync(bin, ['version'], { stdio: 'ignore', timeout: 2000 });
+      return bin;
+    } catch (err) {
+      // Try next candidate
+    }
+  }
+  return null;
+}
+
+function ensureLocalShareCerts(lanIps = []) {
+  const openssl = findOpensslBinary();
+  if (!openssl) {
+    return { ok: false, error: 'OpenSSL not found on this machine (HTTPS requires OpenSSL; HTTP remains active)' };
+  }
+  if (!fs.existsSync(CERTS_DIR)) fs.mkdirSync(CERTS_DIR, { recursive: true });
+
+  const sortedIps = Array.from(new Set(['127.0.0.1', ...lanIps.filter(Boolean)])).sort();
+  const sanSignature = `${DEFAULT_HOSTNAME}|${sortedIps.join(',')}`;
+
+  // 1. Ensure persistent Local Root CA (valid 10 years)
+  if (!fs.existsSync(CA_KEY_PATH) || !fs.existsSync(CA_CERT_PATH)) {
+    const caConfPath = path.join(CERTS_DIR, 'ca.cnf');
+    const caConf = [
+      '[req]',
+      'distinguished_name = dn',
+      'x509_extensions = v3_ca',
+      'prompt = no',
+      '[dn]',
+      'CN = Simple HR Local Share Root CA',
+      'O = Simple HR',
+      '[v3_ca]',
+      'basicConstraints = critical,CA:TRUE',
+      'keyUsage = critical,digitalSignature,cRLSign,keyCertSign',
+      'subjectKeyIdentifier = hash'
+    ].join('\n');
+    fs.writeFileSync(caConfPath, caConf, 'utf8');
+    try {
+      execFileSync(openssl, ['genrsa', '-out', CA_KEY_PATH, '2048'], { stdio: 'ignore', timeout: 10000 });
+      execFileSync(openssl, ['req', '-x509', '-new', '-nodes', '-key', CA_KEY_PATH, '-sha256', '-days', '3650', '-out', CA_CERT_PATH, '-config', caConfPath], { stdio: 'ignore', timeout: 10000 });
+    } catch (err) {
+      return { ok: false, error: `Root CA generation failed: ${err.message}` };
+    } finally {
+      try { fs.unlinkSync(caConfPath); } catch (uErr) { console.warn('[LocalShare] caConf cleanup:', uErr.message); }
+    }
+  }
+
+  // 2. Check if server cert already covers current hostname + all active LAN IPs
+  let existingSig = '';
+  try {
+    if (fs.existsSync(SAN_META_PATH)) {
+      existingSig = JSON.parse(fs.readFileSync(SAN_META_PATH, 'utf8')).san_signature || '';
+    }
+  } catch (err) {
+    existingSig = '';
+  }
+
+  if (!fs.existsSync(SRV_KEY_PATH) || !fs.existsSync(SRV_CERT_PATH) || existingSig !== sanSignature) {
+    const extPath = path.join(CERTS_DIR, 'san.ext');
+    const csrPath = path.join(CERTS_DIR, 'server.csr');
+    const altNames = [`DNS.1 = ${DEFAULT_HOSTNAME}`, 'DNS.2 = localhost'];
+    sortedIps.forEach((ip, idx) => altNames.push(`IP.${idx + 1} = ${ip}`));
+    const extContent = [
+      'authorityKeyIdentifier=keyid,issuer',
+      'basicConstraints=CA:FALSE',
+      'keyUsage = digitalSignature, nonRepudiation, keyEncipherment, dataEncipherment',
+      'extendedKeyUsage = serverAuth',
+      'subjectAltName = @alt_names',
+      '[alt_names]',
+      ...altNames
+    ].join('\n');
+    fs.writeFileSync(extPath, extContent, 'utf8');
+    try {
+      execFileSync(openssl, ['genrsa', '-out', SRV_KEY_PATH, '2048'], { stdio: 'ignore', timeout: 10000 });
+      execFileSync(openssl, ['req', '-new', '-key', SRV_KEY_PATH, '-subj', `/CN=${DEFAULT_HOSTNAME}/O=Simple HR`, '-out', csrPath], { stdio: 'ignore', timeout: 10000 });
+      execFileSync(openssl, ['x509', '-req', '-in', csrPath, '-CA', CA_CERT_PATH, '-CAkey', CA_KEY_PATH, '-CAcreateserial', '-out', SRV_CERT_PATH, '-days', '825', '-sha256', '-extfile', extPath], { stdio: 'ignore', timeout: 10000 });
+      fs.writeFileSync(SAN_META_PATH, JSON.stringify({ san_signature: sanSignature, updated_at: new Date().toISOString() }, null, 2), 'utf8');
+    } catch (err) {
+      return { ok: false, error: `Server TLS cert generation failed: ${err.message}` };
+    } finally {
+      try { if (fs.existsSync(extPath)) fs.unlinkSync(extPath); } catch (uErr) { console.warn('[LocalShare] ext cleanup:', uErr.message); }
+      try { if (fs.existsSync(csrPath)) fs.unlinkSync(csrPath); } catch (uErr) { console.warn('[LocalShare] csr cleanup:', uErr.message); }
+    }
+  }
+
+  try {
+    return {
+      ok: true,
+      key: fs.readFileSync(SRV_KEY_PATH),
+      cert: fs.readFileSync(SRV_CERT_PATH),
+      caPath: CA_CERT_PATH
+    };
+  } catch (err) {
+    return { ok: false, error: `Unable to read generated certs: ${err.message}` };
+  }
+}
+
+function getCaCertPath() {
+  if (fs.existsSync(CA_CERT_PATH)) return CA_CERT_PATH;
+  const ifaces = detectLanInterfaces();
+  const res = ensureLocalShareCerts(ifaces.map((i) => i.address));
+  return res.ok ? CA_CERT_PATH : null;
 }
 
 // =========================================================================
@@ -240,19 +388,19 @@ function buildMdnsAResponse(hostname, ipv4, ttl = 120) {
   const octets = String(ipv4 || '').split('.').map((x) => Number(x) & 255);
   if (octets.length !== 4) return null;
   const header = Buffer.alloc(12);
-  header.writeUInt16BE(0, 0);      // ID = 0 (mDNS)
-  header.writeUInt16BE(0x8400, 2); // QR=1 (Response), AA=1 (Authoritative)
-  header.writeUInt16BE(0, 4);      // QDCOUNT = 0
-  header.writeUInt16BE(1, 6);      // ANCOUNT = 1
-  header.writeUInt16BE(0, 8);      // NSCOUNT = 0
-  header.writeUInt16BE(0, 10);     // ARCOUNT = 0
+  header.writeUInt16BE(0, 0);
+  header.writeUInt16BE(0x8400, 2);
+  header.writeUInt16BE(0, 4);
+  header.writeUInt16BE(1, 6);
+  header.writeUInt16BE(0, 8);
+  header.writeUInt16BE(0, 10);
 
   const nameBuf = encodeDnsName(hostname);
   const meta = Buffer.alloc(10);
-  meta.writeUInt16BE(1, 0);        // Type A
-  meta.writeUInt16BE(0x8001, 2);   // Class IN + cache-flush bit
+  meta.writeUInt16BE(1, 0);
+  meta.writeUInt16BE(0x8001, 2);
   meta.writeUInt32BE(ttl >>> 0, 4);
-  meta.writeUInt16BE(4, 8);        // RDLENGTH = 4
+  meta.writeUInt16BE(4, 8);
   const rdata = Buffer.from(octets);
   return Buffer.concat([header, nameBuf, meta, rdata]);
 }
@@ -261,7 +409,7 @@ function parseMdnsQuestions(msg) {
   const names = [];
   if (!Buffer.isBuffer(msg) || msg.length < 12) return names;
   const flags = msg.readUInt16BE(2);
-  if ((flags & 0x8000) !== 0) return names; // ignore responses
+  if ((flags & 0x8000) !== 0) return names;
   const qdcount = msg.readUInt16BE(4);
   let offset = 12;
   for (let i = 0; i < qdcount && offset < msg.length; i++) {
@@ -285,7 +433,7 @@ function parseMdnsQuestions(msg) {
     }
     if (offset + 4 > msg.length) break;
     const qtype = msg.readUInt16BE(offset);
-    offset += 4; // QTYPE + QCLASS
+    offset += 4;
     if (labels.length && (qtype === 1 || qtype === 255)) {
       names.push(labels.join('.').toLowerCase());
     }
@@ -293,7 +441,7 @@ function parseMdnsQuestions(msg) {
   return names;
 }
 
-function startPureNodeMdns(hostname, ipv4) {
+function startPureNodeMdns(hostname, primaryIp, allIps = []) {
   return new Promise((resolve) => {
     try {
       const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
@@ -313,7 +461,7 @@ function startPureNodeMdns(hostname, ipv4) {
         const questions = parseMdnsQuestions(msg);
         const target = hostname.toLowerCase();
         if (questions.includes(target)) {
-          const pkt = buildMdnsAResponse(hostname, ipv4, 120);
+          const pkt = buildMdnsAResponse(hostname, primaryIp, 120);
           if (pkt) {
             sock.send(pkt, 0, pkt.length, MDNS_PORT, MDNS_ADDR, (sendErr) => {
               if (sendErr) console.warn('[LocalShare] mDNS reply error:', sendErr.message);
@@ -325,8 +473,11 @@ function startPureNodeMdns(hostname, ipv4) {
         try {
           sock.setMulticastTTL(255);
           sock.setMulticastLoopback(true);
-          sock.addMembership(MDNS_ADDR, ipv4);
-          const announce = buildMdnsAResponse(hostname, ipv4, 120);
+          const ips = allIps.length ? allIps : [primaryIp];
+          for (const ip of ips) {
+            try { sock.addMembership(MDNS_ADDR, ip); } catch (mJoinErr) { console.warn('[LocalShare] mDNS join skip:', mJoinErr.message); }
+          }
+          const announce = buildMdnsAResponse(hostname, primaryIp, 120);
           if (announce) {
             sock.send(announce, 0, announce.length, MDNS_PORT, MDNS_ADDR, (err) => {
               if (err) console.warn('[LocalShare] mDNS announce warning:', err.message);
@@ -344,22 +495,8 @@ function startPureNodeMdns(hostname, ipv4) {
   });
 }
 
-function startNativeMdnsProcess(hostname, ipv4, port) {
+function spawnMdnsHelper(cmd, args, label) {
   return new Promise((resolve) => {
-    let cmd = null;
-    let args = [];
-    let label = '';
-    if (process.platform === 'darwin') {
-      cmd = '/usr/bin/dns-sd';
-      args = ['-P', 'Simple HR', '_http._tcp', 'local', String(port), hostname, ipv4, 'path=/'];
-      label = 'Apple Bonjour (dns-sd)';
-    } else if (process.platform === 'linux') {
-      cmd = 'avahi-publish';
-      args = ['-a', '-R', hostname, ipv4];
-      label = 'Avahi mDNS (avahi-publish)';
-    } else {
-      return resolve({ ok: false, proc: null, label: '' });
-    }
     try {
       const child = spawn(cmd, args, { stdio: 'ignore', windowsHide: true });
       let done = false;
@@ -368,7 +505,7 @@ function startNativeMdnsProcess(hostname, ipv4, port) {
           done = true;
           resolve({ ok: true, proc: child, label });
         }
-      }, 250);
+      }, 220);
       if (typeof timer.unref === 'function') timer.unref();
       child.on('error', () => {
         if (!done) {
@@ -390,11 +527,29 @@ function startNativeMdnsProcess(hostname, ipv4, port) {
   });
 }
 
-function stopMdns() {
-  if (runtime.mdnsProc) {
-    try { runtime.mdnsProc.kill('SIGTERM'); } catch (err) { console.warn('[LocalShare] mDNS proc stop:', err.message); }
-    runtime.mdnsProc = null;
+async function startNativeMdnsProcess(hostname, ipv4, httpPort, httpsPort, httpsActive) {
+  if (process.platform === 'darwin') {
+    const procs = [];
+    const primary = await spawnMdnsHelper(
+      '/usr/bin/dns-sd',
+      ['-P', 'Simple HR', httpsActive ? '_https._tcp' : '_http._tcp', 'local', String(httpsActive ? httpsPort : httpPort), hostname, ipv4, 'path=/'],
+      'Apple Bonjour (dns-sd)'
+    );
+    if (primary.ok && primary.proc) procs.push(primary.proc);
+    return { ok: procs.length > 0, procs, label: primary.label };
   }
+  if (process.platform === 'linux') {
+    const av = await spawnMdnsHelper('avahi-publish', ['-a', '-R', hostname, ipv4], 'Avahi mDNS (avahi-publish)');
+    return { ok: av.ok, procs: av.proc ? [av.proc] : [], label: av.label };
+  }
+  return { ok: false, procs: [], label: '' };
+}
+
+function stopMdns() {
+  for (const proc of runtime.mdnsProcs) {
+    try { proc.kill('SIGTERM'); } catch (err) { console.warn('[LocalShare] mDNS proc stop:', err.message); }
+  }
+  runtime.mdnsProcs = [];
   if (runtime.mdnsSocket) {
     try {
       if (runtime.lanIp) {
@@ -414,12 +569,12 @@ function stopMdns() {
   runtime.mdnsNote = '';
 }
 
-function tryStartPort80Redirector(lanIp, targetPort, hostname) {
+function tryStartPort80Redirector(lanIp, targetUrlBase) {
   return new Promise((resolve) => {
     try {
       const redir = http.createServer((req, res) => {
         const reqPath = req.url || '/';
-        const dest = `http://${hostname}:${targetPort}${reqPath}`;
+        const dest = `${targetUrlBase}${reqPath}`;
         res.writeHead(302, { Location: dest, 'Cache-Control': 'no-store' });
         res.end();
       });
@@ -431,13 +586,13 @@ function tryStartPort80Redirector(lanIp, targetPort, hostname) {
   });
 }
 
-function listenLanServer(srv, lanIp, preferredPort) {
+function listenOnIp(srv, ip, preferredPort) {
   return new Promise((resolve, reject) => {
-    const candidates = [preferredPort, preferredPort + 1, preferredPort + 2, preferredPort + 3, preferredPort + 4, preferredPort + 5];
+    const candidates = [preferredPort, preferredPort + 1, preferredPort + 2, preferredPort + 3];
     let idx = 0;
     const tryNext = () => {
       if (idx >= candidates.length) {
-        return reject(new Error(`Could not bind LAN port near ${preferredPort}`));
+        return reject(new Error(`Could not bind port near ${preferredPort} on ${ip}`));
       }
       const p = candidates[idx++];
       const onError = (err) => {
@@ -454,36 +609,19 @@ function listenLanServer(srv, lanIp, preferredPort) {
       };
       srv.once('error', onError);
       srv.once('listening', onListen);
-      srv.listen(p, lanIp);
+      srv.listen(p, ip);
     };
     tryNext();
   });
 }
 
-async function enableLocalShare({ requestHandler, primaryPort = 4321, actor = 'admin', role = 'super_admin', getSessionUser }) {
-  if (runtime.enabled && runtime.lanServer && runtime.lanServer.listening) {
-    return { ok: true, already_enabled: true, status: getLocalShareStatus() };
-  }
-
-  const ifaces = detectLanInterfaces();
-  runtime.allInterfaces = ifaces;
-  if (!ifaces.length) {
-    return {
-      ok: false,
-      error: 'No active Wi-Fi or Ethernet network detected on this computer. Connect to your local Wi-Fi/LAN and click Enable again.'
-    };
-  }
-
-  const chosen = ifaces[0];
-  const lanIp = chosen.address;
-  const hostname = DEFAULT_HOSTNAME;
-
-  const lanServer = http.createServer((req, res) => {
+function createInstrumentedHandler({ protocol, requestHandler, getSessionUser }) {
+  return (req, res) => {
     const startMs = Date.now();
     const rawUrl = req.url || '/';
     let pathname = '/';
     try {
-      pathname = new URL(rawUrl, `http://${hostname}:${runtime.lanPort}`).pathname;
+      pathname = new URL(rawUrl, `${protocol}://${runtime.hostname}:${protocol === 'https' ? runtime.httpsPort : runtime.lanPort}`).pathname;
     } catch (uErr) {
       pathname = rawUrl.split('?')[0] || '/';
     }
@@ -510,6 +648,7 @@ async function enableLocalShare({ requestHandler, primaryPort = 4321, actor = 'a
       appendEvent({
         ip: clientIp,
         device,
+        protocol,
         method: req.method,
         path: pathname,
         category: cls.category,
@@ -522,52 +661,133 @@ async function enableLocalShare({ requestHandler, primaryPort = 4321, actor = 'a
     });
 
     requestHandler(req, res);
-  });
+  };
+}
 
-  lanServer.headersTimeout = 15000;
-  lanServer.requestTimeout = 55000;
-  lanServer.keepAliveTimeout = 5000;
+function closeServerList(list) {
+  return Promise.all((list || []).map((srv) => new Promise((resolve) => {
+    try {
+      if (typeof srv.closeAllConnections === 'function') srv.closeAllConnections();
+      srv.close(() => resolve());
+      setTimeout(resolve, 500);
+    } catch (err) {
+      console.warn('[LocalShare] Server close:', err.message);
+      resolve();
+    }
+  })));
+}
 
-  let boundPort;
-  try {
-    boundPort = await listenLanServer(lanServer, lanIp, Number(primaryPort) || 4321);
-  } catch (err) {
-    return { ok: false, error: `Failed to start LAN listener on ${lanIp}: ${err.message}` };
+async function enableLocalShare({ requestHandler, primaryPort = 4321, actor = 'admin', role = 'super_admin', getSessionUser }) {
+  if (runtime.enabled && runtime.lanServers.length > 0) {
+    return { ok: true, already_enabled: true, status: getLocalShareStatus() };
   }
 
-  runtime.lanServer = lanServer;
+  const ifaces = detectLanInterfaces();
+  runtime.allInterfaces = ifaces;
+  if (!ifaces.length) {
+    return {
+      ok: false,
+      error: 'No active Wi-Fi or Ethernet network detected on this computer. Connect to your local Wi-Fi/LAN and click Enable again.'
+    };
+  }
+
+  const chosen = ifaces[0];
+  const lanIp = chosen.address;
+  const allIps = ifaces.map((i) => i.address);
+  const hostname = DEFAULT_HOSTNAME;
+
+  // 1. Bind HTTP listener on ALL active LAN IPv4 interfaces
+  const httpHandler = createInstrumentedHandler({ protocol: 'http', requestHandler, getSessionUser });
+  const httpServers = [];
+  const boundIps = [];
+  let boundHttpPort = Number(primaryPort) || 4321;
+
+  for (const iface of ifaces) {
+    const srv = http.createServer(httpHandler);
+    srv.headersTimeout = 15000;
+    srv.requestTimeout = 55000;
+    srv.keepAliveTimeout = 5000;
+    try {
+      const p = await listenOnIp(srv, iface.address, boundHttpPort);
+      if (iface.address === lanIp) boundHttpPort = p;
+      httpServers.push(srv);
+      boundIps.push(iface.address);
+    } catch (err) {
+      console.warn(`[LocalShare] HTTP bind skipped on ${iface.address}:`, err.message);
+    }
+  }
+
+  if (!httpServers.length) {
+    return { ok: false, error: `Failed to start LAN HTTP listener on ${lanIp}` };
+  }
+
+  // 2. Generate zero-config Local CA + SAN TLS cert and bind HTTPS on ALL active LAN IPv4 interfaces
+  const httpsServers = [];
+  let httpsActive = false;
+  let httpsError = '';
+  let boundHttpsPort = DEFAULT_HTTPS_PORT;
+
+  const certRes = ensureLocalShareCerts(boundIps);
+  if (certRes.ok) {
+    const httpsHandler = createInstrumentedHandler({ protocol: 'https', requestHandler, getSessionUser });
+    for (const ip of boundIps) {
+      try {
+        const tlsSrv = https.createServer({ key: certRes.key, cert: certRes.cert }, httpsHandler);
+        tlsSrv.headersTimeout = 15000;
+        tlsSrv.requestTimeout = 55000;
+        tlsSrv.keepAliveTimeout = 5000;
+        const hp = await listenOnIp(tlsSrv, ip, boundHttpsPort);
+        if (ip === lanIp) boundHttpsPort = hp;
+        httpsServers.push(tlsSrv);
+      } catch (err) {
+        console.warn(`[LocalShare] HTTPS bind skipped on ${ip}:`, err.message);
+      }
+    }
+    httpsActive = httpsServers.length > 0;
+    if (!httpsActive) httpsError = 'Could not bind HTTPS port 4343';
+  } else {
+    httpsError = certRes.error || 'TLS cert unavailable';
+  }
+
+  runtime.lanServers = httpServers;
+  runtime.httpsServers = httpsServers;
+  runtime.boundIps = boundIps;
   runtime.lanIp = lanIp;
   runtime.lanInterface = chosen.name;
-  runtime.lanPort = boundPort;
+  runtime.lanPort = boundHttpPort;
+  runtime.httpsPort = boundHttpsPort;
+  runtime.httpsActive = httpsActive;
+  runtime.httpsError = httpsError;
   runtime.hostname = hostname;
   runtime.enabled = true;
   runtime.startedAt = new Date().toISOString();
   runtime.startedBy = actor;
   runtime.requestCount = 0;
 
-  // Opportunistic port-80 redirector (so http://hr.local works without :4321 where OS allows)
-  const p80 = await tryStartPort80Redirector(lanIp, boundPort, hostname);
+  // 3. Opportunistic port-80 redirector (http://hr.local -> https://hr.local:4343 or http://hr.local:4321)
+  const preferredUrlBase = httpsActive ? `https://${hostname}:${boundHttpsPort}` : `http://${hostname}:${boundHttpPort}`;
+  const p80 = await tryStartPort80Redirector(lanIp, preferredUrlBase);
   runtime.port80Active = p80.ok;
   runtime.port80Server = p80.server;
 
-  // Start zero-config mDNS advertisement for hr.local
-  const nativeMdns = await startNativeMdnsProcess(hostname, lanIp, boundPort);
+  // 4. Start zero-config mDNS advertisement for hr.local -> true default-route LAN IP
+  const nativeMdns = await startNativeMdnsProcess(hostname, lanIp, boundHttpPort, boundHttpsPort, httpsActive);
   if (nativeMdns.ok) {
-    runtime.mdnsProc = nativeMdns.proc;
+    runtime.mdnsProcs = nativeMdns.procs;
     runtime.mdnsActive = true;
     runtime.mdnsMethod = nativeMdns.label;
-    runtime.mdnsNote = `Advertising ${hostname} → ${lanIp} via ${nativeMdns.label}`;
+    runtime.mdnsNote = `Advertising ${hostname} → ${lanIp} (${chosen.name}) via ${nativeMdns.label}`;
   } else {
-    const pureMdns = await startPureNodeMdns(hostname, lanIp);
+    const pureMdns = await startPureNodeMdns(hostname, lanIp, allIps);
     if (pureMdns.ok) {
       runtime.mdnsSocket = pureMdns.socket;
       runtime.mdnsActive = true;
       runtime.mdnsMethod = pureMdns.note;
-      runtime.mdnsNote = `Advertising ${hostname} → ${lanIp} via ${pureMdns.note}`;
+      runtime.mdnsNote = `Advertising ${hostname} → ${lanIp} (${chosen.name}) via ${pureMdns.note}`;
     } else {
       runtime.mdnsActive = false;
       runtime.mdnsMethod = 'Direct IP';
-      runtime.mdnsNote = `mDNS unavailable (${pureMdns.note || 'OS restricted'}); use direct LAN URL http://${lanIp}:${boundPort}`;
+      runtime.mdnsNote = `mDNS unavailable (${pureMdns.note || 'OS restricted'}); use direct LAN URL`;
     }
   }
 
@@ -582,10 +802,12 @@ async function enableLocalShare({ requestHandler, primaryPort = 4321, actor = 'a
     started_by: actor,
     ended_by: null,
     lan_ip: lanIp,
-    lan_port: boundPort,
+    lan_port: boundHttpPort,
+    https_port: httpsActive ? boundHttpsPort : null,
+    https_active: httpsActive,
     hostname,
-    primary_url: runtime.port80Active ? `http://${hostname}` : `http://${hostname}:${boundPort}`,
-    fallback_url: `http://${lanIp}:${boundPort}`,
+    primary_url: httpsActive ? `https://${hostname}:${boundHttpsPort}` : `http://${hostname}:${boundHttpPort}`,
+    fallback_url: httpsActive ? `https://${lanIp}:${boundHttpsPort}` : `http://${lanIp}:${boundHttpPort}`,
     mdns_method: runtime.mdnsMethod,
     requests: 0
   });
@@ -595,10 +817,11 @@ async function enableLocalShare({ requestHandler, primaryPort = 4321, actor = 'a
     session_id: sessionId,
     ip: lanIp,
     device: `${os.hostname()} (Host)`,
+    protocol: httpsActive ? 'https' : 'http',
     method: 'SYSTEM',
     path: '/local-share/enable',
     category: 'system',
-    action: `Local Share Enabled (${runtime.port80Active ? `http://${hostname}` : `http://${hostname}:${boundPort}`})`,
+    action: `Local Share Enabled (${httpsActive ? `HTTPS :${boundHttpsPort} + ` : ''}HTTP :${boundHttpPort} on ${boundIps.join(', ')})`,
     user: actor,
     role,
     status: 200,
@@ -616,29 +839,18 @@ async function disableLocalShare({ actor = 'admin', role = 'super_admin', silent
   stopMdns();
 
   if (runtime.port80Server) {
-    try {
-      if (typeof runtime.port80Server.closeAllConnections === 'function') runtime.port80Server.closeAllConnections();
-      runtime.port80Server.close();
-    } catch (err) {
-      console.warn('[LocalShare] Port 80 close:', err.message);
-    }
+    await closeServerList([runtime.port80Server]);
     runtime.port80Server = null;
     runtime.port80Active = false;
   }
 
-  if (runtime.lanServer) {
-    await new Promise((resolve) => {
-      try {
-        if (typeof runtime.lanServer.closeAllConnections === 'function') runtime.lanServer.closeAllConnections();
-        runtime.lanServer.close(() => resolve());
-        setTimeout(resolve, 600);
-      } catch (err) {
-        console.warn('[LocalShare] LAN server close:', err.message);
-        resolve();
-      }
-    });
-    runtime.lanServer = null;
-  }
+  await closeServerList(runtime.httpsServers);
+  runtime.httpsServers = [];
+  runtime.httpsActive = false;
+
+  await closeServerList(runtime.lanServers);
+  runtime.lanServers = [];
+  runtime.boundIps = [];
 
   runtime.enabled = false;
   runtime.activeSessionId = null;
@@ -656,10 +868,11 @@ async function disableLocalShare({ actor = 'admin', role = 'super_admin', silent
         session_id: prevSessionId,
         ip: prevIp || '127.0.0.1',
         device: `${os.hostname()} (Host)`,
+        protocol: 'system',
         method: 'SYSTEM',
         path: '/local-share/disable',
         category: 'system',
-        action: 'Local Share Disabled (Network Access Closed)',
+        action: 'Local Share Disabled (HTTP & HTTPS Network Access Closed)',
         user: actor,
         role,
         status: 200,
@@ -713,12 +926,25 @@ function getLocalShareStatus() {
   const ifaces = detectLanInterfaces();
   const activeIp = runtime.enabled ? runtime.lanIp : (ifaces[0]?.address || '');
   const activePort = runtime.enabled ? runtime.lanPort : 4321;
-  const primaryUrl = runtime.enabled
-    ? (runtime.port80Active ? `http://${runtime.hostname}` : `http://${runtime.hostname}:${activePort}`)
-    : `http://${runtime.hostname}:${activePort}`;
-  const fallbackUrl = activeIp ? `http://${activeIp}:${activePort}` : '';
+  const activeHttpsPort = runtime.enabled ? runtime.httpsPort : DEFAULT_HTTPS_PORT;
 
-  // Keep current session request count synced in memory
+  const httpsHostUrl = `https://${runtime.hostname}:${activeHttpsPort}`;
+  const httpHostUrl = `http://${runtime.hostname}:${activePort}`;
+  const primaryUrl = runtime.enabled
+    ? (runtime.httpsActive ? httpsHostUrl : httpHostUrl)
+    : httpsHostUrl;
+  const fallbackUrl = activeIp
+    ? (runtime.httpsActive ? `https://${activeIp}:${activeHttpsPort}` : `http://${activeIp}:${activePort}`)
+    : '';
+
+  const allUrls = ifaces.map((i) => ({
+    iface: i.name,
+    ip: i.address,
+    is_default: Boolean(i.is_default_route),
+    https_url: `https://${i.address}:${activeHttpsPort}`,
+    http_url: `http://${i.address}:${activePort}`
+  }));
+
   if (runtime.enabled && runtime.activeSessionId) {
     const curSess = store.sessions.find((s) => s.id === runtime.activeSessionId);
     if (curSess) curSess.requests = runtime.requestCount;
@@ -736,16 +962,24 @@ function getLocalShareStatus() {
     lan_ip: activeIp,
     lan_interface: runtime.enabled ? runtime.lanInterface : (ifaces[0]?.name || ''),
     lan_port: activePort,
+    https_port: activeHttpsPort,
+    https_active: runtime.httpsActive,
+    https_error: runtime.httpsError,
+    ca_cert_available: fs.existsSync(CA_CERT_PATH),
     port_80_active: runtime.port80Active,
     primary_url: primaryUrl,
+    https_url: httpsHostUrl,
+    http_url: httpHostUrl,
     fallback_url: fallbackUrl,
+    all_urls: allUrls,
+    bound_ips: runtime.boundIps,
     mdns_active: runtime.mdnsActive,
     mdns_method: runtime.mdnsMethod,
     mdns_note: runtime.mdnsNote,
     started_at: runtime.startedAt,
     started_by: runtime.startedBy,
     uptime_sec: runtime.enabled && runtime.startedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(runtime.startedAt)) / 1000)) : 0,
-    interfaces: ifaces.map((i) => ({ name: i.name, address: i.address })),
+    interfaces: ifaces.map((i) => ({ name: i.name, address: i.address, is_default: Boolean(i.is_default_route) })),
     connected_devices: connectedDevices,
     stats: {
       session_requests: runtime.requestCount,
@@ -791,6 +1025,7 @@ function clearLocalShareLogs({ actor = 'admin', role = 'super_admin' } = {}) {
   appendEvent({
     ip: '127.0.0.1',
     device: `${os.hostname()} (Host)`,
+    protocol: 'system',
     method: 'SYSTEM',
     path: '/local-share/logs/clear',
     category: 'system',
@@ -812,11 +1047,11 @@ function csvSafeCell(v) {
 
 function exportLocalShareLogsCsv() {
   const store = getLogStore();
-  const header = ['Timestamp', 'IP Address', 'Device', 'User', 'Role', 'Category', 'Action', 'Method', 'Path', 'Status', 'Duration (ms)'];
+  const header = ['Timestamp', 'Protocol', 'IP Address', 'Device', 'User', 'Role', 'Category', 'Action', 'Method', 'Path', 'Status', 'Duration (ms)'];
   const lines = [header.join(',')];
   for (const ev of store.events) {
     lines.push([
-      ev.ts, ev.ip, ev.device, ev.user, ev.role, ev.category, ev.action, ev.method, ev.path, ev.status, ev.duration_ms
+      ev.ts, ev.protocol || 'http', ev.ip, ev.device, ev.user, ev.role, ev.category, ev.action, ev.method, ev.path, ev.status, ev.duration_ms
     ].map(csvSafeCell).join(','));
   }
   return '\uFEFF' + lines.join('\r\n');
@@ -824,24 +1059,18 @@ function exportLocalShareLogsCsv() {
 
 function shutdownLocalShare() {
   stopMdns();
-  if (runtime.port80Server) {
+  for (const srv of [...runtime.httpsServers, ...runtime.lanServers, ...(runtime.port80Server ? [runtime.port80Server] : [])]) {
     try {
-      if (typeof runtime.port80Server.closeAllConnections === 'function') runtime.port80Server.closeAllConnections();
-      runtime.port80Server.close();
+      if (typeof srv.closeAllConnections === 'function') srv.closeAllConnections();
+      srv.close();
     } catch (err) {
-      console.warn('[LocalShare] Shutdown port 80:', err.message);
+      console.warn('[LocalShare] Shutdown close:', err.message);
     }
-    runtime.port80Server = null;
   }
-  if (runtime.lanServer) {
-    try {
-      if (typeof runtime.lanServer.closeAllConnections === 'function') runtime.lanServer.closeAllConnections();
-      runtime.lanServer.close();
-    } catch (err) {
-      console.warn('[LocalShare] Shutdown LAN server:', err.message);
-    }
-    runtime.lanServer = null;
-  }
+  runtime.httpsServers = [];
+  runtime.lanServers = [];
+  runtime.port80Server = null;
+  runtime.boundIps = [];
   if (runtime.enabled && runtime.activeSessionId) {
     const store = getLogStore();
     const sess = store.sessions.find((s) => s.id === runtime.activeSessionId);
@@ -853,13 +1082,19 @@ function shutdownLocalShare() {
     flushLogStoreNow();
   }
   runtime.enabled = false;
+  runtime.httpsActive = false;
   runtime.activeSessionId = null;
 }
 
 module.exports = {
   DEFAULT_HOSTNAME,
+  DEFAULT_HTTPS_PORT,
   LOGS_PATH,
+  CERTS_DIR,
+  detectDefaultRouteInterface,
   detectLanInterfaces,
+  ensureLocalShareCerts,
+  getCaCertPath,
   parseUserAgent,
   classifyRequest,
   buildMdnsAResponse,
