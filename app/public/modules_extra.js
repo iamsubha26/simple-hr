@@ -4320,18 +4320,19 @@ window.HRMS_V2 = (() => {
           </div>
 
           <div class="rep-order-box">
-            <div class="rep-order-label">Selected Column Order (left → right in your downloaded file):</div>
-            <div class="rep-selected-chips">
+            <div class="rep-order-label">Selected Column Order (drag &amp; drop to reorder · left → right in your downloaded file):</div>
+            <div class="rep-selected-chips" id="rep-selected-chips">
               ${selCols.map((k, idx) => {
                 const c = colByKey.get(k);
                 if (!c) return '';
                 return `
-                  <span class="rep-chip">
+                  <span class="rep-chip" draggable="true" data-rep-col-key="${esc(k)}" title="Drag to reorder column">
+                    <span class="rep-chip-grip" aria-hidden="true">⋮⋮</span>
                     <span class="rep-chip-idx">${idx + 1}</span>
                     <span class="rep-chip-name">${esc(c.label)}</span>
-                    <button type="button" class="rep-chip-btn" data-rep-move="${esc(k)}" data-dir="-1" title="Move Left" ${idx === 0 ? 'disabled' : ''}>←</button>
-                    <button type="button" class="rep-chip-btn" data-rep-move="${esc(k)}" data-dir="1" title="Move Right" ${idx === selCols.length - 1 ? 'disabled' : ''}>→</button>
-                    <button type="button" class="rep-chip-btn rep-chip-rm" data-rep-toggle="${esc(k)}" title="Remove Column" ${selCols.length <= 1 ? 'disabled' : ''}>×</button>
+                    <button type="button" class="rep-chip-btn" draggable="false" data-rep-move="${esc(k)}" data-dir="-1" title="Move Left" ${idx === 0 ? 'disabled' : ''}>←</button>
+                    <button type="button" class="rep-chip-btn" draggable="false" data-rep-move="${esc(k)}" data-dir="1" title="Move Right" ${idx === selCols.length - 1 ? 'disabled' : ''}>→</button>
+                    <button type="button" class="rep-chip-btn rep-chip-rm" draggable="false" data-rep-toggle="${esc(k)}" title="Remove Column" ${selCols.length <= 1 ? 'disabled' : ''}>×</button>
                   </span>
                 `;
               }).join('')}
@@ -4483,6 +4484,73 @@ window.HRMS_V2 = (() => {
         fetchReportPreview(true);
       };
     });
+
+    const chipsWrap = document.getElementById('rep-selected-chips');
+    if (chipsWrap && rep) {
+      let draggedKey = null;
+      let dropSide = 'before';
+      const clearDropHints = () => {
+        chipsWrap.querySelectorAll('.rep-chip.drag-over-before, .rep-chip.drag-over-after').forEach((el) => {
+          el.classList.remove('drag-over-before', 'drag-over-after');
+        });
+      };
+      chipsWrap.querySelectorAll('.rep-chip[data-rep-col-key]').forEach((chip) => {
+        chip.addEventListener('dragstart', (ev) => {
+          if (ev.target && ev.target.closest('button')) {
+            ev.preventDefault();
+            return;
+          }
+          draggedKey = chip.dataset.repColKey;
+          if (ev.dataTransfer) {
+            ev.dataTransfer.effectAllowed = 'move';
+            ev.dataTransfer.setData('text/plain', draggedKey);
+          }
+          chip.classList.add('dragging');
+          chipsWrap.classList.add('rep-dragging-active');
+        });
+        chip.addEventListener('dragover', (ev) => {
+          if (!draggedKey) return;
+          ev.preventDefault();
+          if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+          const targetKey = chip.dataset.repColKey;
+          if (!targetKey || targetKey === draggedKey) {
+            clearDropHints();
+            return;
+          }
+          const rect = chip.getBoundingClientRect();
+          dropSide = (ev.clientX - rect.left) < rect.width / 2 ? 'before' : 'after';
+          clearDropHints();
+          chip.classList.add(dropSide === 'before' ? 'drag-over-before' : 'drag-over-after');
+        });
+        chip.addEventListener('dragleave', () => {
+          chip.classList.remove('drag-over-before', 'drag-over-after');
+        });
+        chip.addEventListener('drop', (ev) => {
+          ev.preventDefault();
+          const srcKey = draggedKey || (ev.dataTransfer ? ev.dataTransfer.getData('text/plain') : '');
+          const targetKey = chip.dataset.repColKey;
+          clearDropHints();
+          chipsWrap.classList.remove('rep-dragging-active');
+          if (!srcKey || !targetKey || srcKey === targetKey) return;
+          const cols = getSelectedColumnsFor(rep);
+          const fromIdx = cols.indexOf(srcKey);
+          const rawToIdx = cols.indexOf(targetKey);
+          if (fromIdx < 0 || rawToIdx < 0) return;
+          const [moved] = cols.splice(fromIdx, 1);
+          let insertIdx = cols.indexOf(targetKey);
+          if (dropSide === 'after') insertIdx += 1;
+          cols.splice(insertIdx, 0, moved);
+          persistRepColumns(rep.id, cols);
+          fetchReportPreview(true);
+        });
+        chip.addEventListener('dragend', () => {
+          draggedKey = null;
+          chip.classList.remove('dragging');
+          clearDropHints();
+          chipsWrap.classList.remove('rep-dragging-active');
+        });
+      });
+    }
 
     const pRec = document.getElementById('rep-preset-rec');
     if (pRec) pRec.onclick = () => {
