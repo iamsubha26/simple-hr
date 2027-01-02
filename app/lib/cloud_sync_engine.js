@@ -209,6 +209,66 @@ function importGoogleCredentialsJson(rawInput, options = {}) {
   return updateSyncSettings({ google_drive: { client_id: clientId, client_secret: clientSecret } }, options);
 }
 
+function scanLocalGoogleCredentials(options = {}) {
+  const home = os.homedir();
+  const dirs = Array.isArray(options.searchDirs) && options.searchDirs.length
+    ? options.searchDirs.map((d) => ({ path: d, label: path.basename(d) || d }))
+    : [
+        { path: path.join(home, 'Downloads'), label: 'Downloads' },
+        { path: path.join(home, 'Desktop'), label: 'Desktop' },
+        { path: options.dataDir || DATA_DIR, label: 'Simple HR Data' }
+      ];
+  const matches = [];
+  for (const dir of dirs) {
+    try {
+      if (!dir.path || !fs.existsSync(dir.path)) continue;
+      const entries = fs.readdirSync(dir.path);
+      for (const name of entries) {
+        if (!name.toLowerCase().endsWith('.json')) continue;
+        const fullPath = path.join(dir.path, name);
+        let stat;
+        try {
+          stat = fs.statSync(fullPath);
+        } catch (_e) {
+          continue;
+        }
+        if (!stat.isFile() || stat.size === 0 || stat.size > 65536) continue;
+        let parsed;
+        try {
+          parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+        } catch (_e) {
+          continue;
+        }
+        const clientType = parsed?.installed ? 'desktop' : (parsed?.web ? 'web' : '');
+        const node = parsed?.installed || parsed?.web;
+        const cid = String(node?.client_id || '').trim();
+        if (!cid || !cid.includes('.apps.googleusercontent.com')) continue;
+        matches.push({
+          filename: name,
+          dir_label: dir.label,
+          full_path: fullPath,
+          modified_ms: stat.mtimeMs,
+          modified_at: new Date(stat.mtimeMs).toISOString(),
+          client_type: clientType,
+          client_id_preview: cid.slice(0, 14) + '…' + cid.slice(-26),
+          raw: parsed
+        });
+      }
+    } catch (_err) {
+      // Ignore unreadable directories
+    }
+  }
+  matches.sort((a, b) => b.modified_ms - a.modified_ms);
+  return {
+    found: matches.length > 0,
+    count: matches.length,
+    matches: matches.slice(0, 5).map(({ raw, full_path, modified_ms, ...safe }) => safe),
+    newest_raw: matches[0]?.raw || null,
+    newest_filename: matches[0]?.filename || '',
+    newest_dir: matches[0]?.dir_label || ''
+  };
+}
+
 function deriveAutoPassphrase(cfg) {
   const acct = String(cfg?.google_drive?.account_email || '').trim().toLowerCase();
   if (acct) {
@@ -510,7 +570,9 @@ function detectCloudSyncFolders() {
         const vaultExists = fs.existsSync(path.join(suggested, SYNC_VAULT_FILENAME));
         detected.push({
           provider,
+          label: provider,
           root_path: rootPath,
+          path: suggested,
           suggested_path: suggested,
           vault_exists: vaultExists
         });
@@ -725,6 +787,43 @@ function pullFromSyncFolder({ folderPath, passphrase, actor = 'admin', force = f
     provider: 'folder',
     meta,
     import_result: imported,
+    config: getSanitizedConfig({ dataDir })
+  };
+}
+
+function smartSyncFolder({ folderPath, passphrase, actor = 'admin', dataDir } = {}) {
+  const cfg = loadSyncConfig({ dataDir });
+  const targetFolder = String(folderPath || cfg.folder_sync?.folder_path || '').trim();
+  if (!targetFolder) throw new Error('Please connect a Sync Folder first.');
+  const inspected = inspectSyncFolder(targetFolder, { dataDir });
+  if (!inspected.exists) {
+    const res = pushToSyncFolder({ folderPath: targetFolder, passphrase, actor, force: true, dataDir });
+    return { ...res, action: 'pushed', message: 'Created first encrypted backup in your Sync Folder.' };
+  }
+  const remote = inspected.remote;
+  const localChanged = Number(cfg.local_revision || 0) > Number(cfg.last_synced_revision || 0);
+  const remoteChanged = Boolean(remote?.bundle_sha256 && remote.bundle_sha256 !== cfg.last_synced_sha256);
+  if (localChanged && remoteChanged) {
+    return {
+      ok: false,
+      conflict: true,
+      remote,
+      local_revision: cfg.local_revision,
+      last_synced_revision: cfg.last_synced_revision
+    };
+  }
+  if (remoteChanged && !localChanged) {
+    const res = pullFromSyncFolder({ folderPath: targetFolder, passphrase, actor, force: true, dataDir });
+    return { ...res, action: 'pulled', message: 'Downloaded latest company data from your Sync Folder.' };
+  }
+  if (localChanged) {
+    const res = pushToSyncFolder({ folderPath: targetFolder, passphrase, actor, force: true, dataDir });
+    return { ...res, action: 'pushed', message: 'Uploaded latest changes to your Sync Folder.' };
+  }
+  return {
+    ok: true,
+    action: 'noop',
+    message: 'Already up to date with your Sync Folder.',
     config: getSanitizedConfig({ dataDir })
   };
 }
@@ -1331,6 +1430,7 @@ module.exports = {
   inspectSyncFolder,
   pushToSyncFolder,
   pullFromSyncFolder,
+  smartSyncFolder,
   generatePkcePair,
   startGoogleOAuth,
   completeGoogleOAuth,
@@ -1338,6 +1438,7 @@ module.exports = {
   pushToGoogleDrive,
   pullFromGoogleDrive,
   importGoogleCredentialsJson,
+  scanLocalGoogleCredentials,
   smartSyncGoogleDrive,
   disconnectGoogleDrive,
   notifyLocalDataChanged

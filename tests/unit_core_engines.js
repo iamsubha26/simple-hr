@@ -816,6 +816,33 @@ async function testEmployeeBulkEngine() {
     passed += 1;
     console.log('  [PASS] db.validateLockedMonthsNotMutated & Left-employee live payroll exclusion');
 
+    // 16. Beginner Cloud Sync: scanLocalGoogleCredentials + smartSyncFolder + folder label/path
+    const scanDir = path.join(tmpDir, 'downloads_scan');
+    fs.mkdirSync(scanDir, { recursive: true });
+    fs.writeFileSync(path.join(scanDir, 'unrelated.json'), JSON.stringify({ hello: 'world' }));
+    fs.writeFileSync(path.join(scanDir, 'client_secret_demo.json'), JSON.stringify({
+      installed: { client_id: '123456789-abcdef.apps.googleusercontent.com', client_secret: 'GOCSPX-demo' }
+    }));
+    const scanRes = cs.scanLocalGoogleCredentials({ searchDirs: [scanDir] });
+    assert.equal(scanRes.found, true, 'scanLocalGoogleCredentials must find Google OAuth JSON');
+    assert.equal(scanRes.newest_filename, 'client_secret_demo.json');
+    assert.equal(scanRes.matches[0].client_type, 'desktop');
+
+    const syncDataDir = path.join(tmpDir, 'sync_data');
+    const syncFolderDir = path.join(tmpDir, 'sync_folder');
+    fs.mkdirSync(syncDataDir, { recursive: true });
+    fs.mkdirSync(syncFolderDir, { recursive: true });
+    fs.writeFileSync(path.join(syncDataDir, 'hrms_store.json'), JSON.stringify({ meta: { version: '3.7' }, employees: [], payroll_months: {} }));
+    const firstSync = cs.smartSyncFolder({ folderPath: syncFolderDir, passphrase: 'EasySync#2026!', actor: 'admin', dataDir: syncDataDir });
+    assert.equal(firstSync.ok, true);
+    assert.equal(firstSync.action, 'pushed');
+    const secondSync = cs.smartSyncFolder({ folderPath: syncFolderDir, passphrase: 'EasySync#2026!', actor: 'admin', dataDir: syncDataDir });
+    assert.equal(secondSync.ok, true);
+    assert.equal(secondSync.action, 'noop');
+
+    passed += 1;
+    console.log('  [PASS] cloud_sync: beginner auto-scan credentials.json & smartSyncFolder roundtrip');
+
     console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

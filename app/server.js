@@ -65,9 +65,10 @@ const {
 
 const {
   getSanitizedConfig, updateSyncSettings, detectCloudSyncFolders,
-  inspectSyncFolder, pushToSyncFolder, pullFromSyncFolder,
+  inspectSyncFolder, pushToSyncFolder, pullFromSyncFolder, smartSyncFolder,
   startGoogleOAuth, completeGoogleOAuth, inspectGoogleDriveRemote,
-  pushToGoogleDrive, pullFromGoogleDrive, disconnectGoogleDrive,
+  pushToGoogleDrive, pullFromGoogleDrive, importGoogleCredentialsJson,
+  scanLocalGoogleCredentials, smartSyncGoogleDrive, disconnectGoogleDrive,
   notifyLocalDataChanged
 } = require('./lib/cloud_sync_engine');
 
@@ -1541,6 +1542,29 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    if (req.method === 'POST' && pathname === '/api/cloud-sync/folder/sync') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      try {
+        const out = smartSyncFolder({
+          folderPath: body.folder_path,
+          passphrase: body.passphrase,
+          actor: sess.user.username
+        });
+        if (out.conflict) return sendJson(res, 409, out);
+        appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'cloud_sync_folder_smart_sync', entity_type: 'cloud_sync', details: out.message || out.action });
+        if (out.action === 'pulled') {
+          const activeUser = findUser(sess.user.username) || sess.user;
+          const { session, cookieHeader } = createSession(activeUser);
+          return sendJson(res, 200, { ...out, config: getSanitizedConfig(), csrfToken: session.csrfToken }, { 'Set-Cookie': cookieHeader });
+        }
+        return sendJson(res, 200, { ...out, config: getSanitizedConfig() });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
     if (req.method === 'POST' && pathname === '/api/cloud-sync/google/auth-url') {
       const sess = requireAuth(req, res, 'manage_backups', true);
       if (!sess) return;
@@ -1627,25 +1651,58 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/cloud-sync/google/import-credentials') {
       const sess = requireAuth(req, res, 'manage_backups', true);
       if (!sess) return;
-      const body = await readJsonBody(req);
-      const config = cloudSyncEngine.importGoogleCredentialsJson(body.credentials || body);
-      db.appendAudit(sess.user.username, sess.user.role, 'CLOUD_SYNC_IMPORT_GOOGLE_CREDENTIALS', 'cloud_sync', 'Imported Google OAuth credentials JSON');
-      return sendJson(res, 200, { ok: true, config });
+      const body = await readBody(req);
+      try {
+        const config = importGoogleCredentialsJson(body.credentials || body);
+        appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'cloud_sync_import_google_credentials', entity_type: 'cloud_sync', details: 'Imported Google OAuth credentials JSON' });
+        return sendJson(res, 200, { ok: true, config });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/cloud-sync/google/scan-downloads') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      try {
+        const scan = scanLocalGoogleCredentials();
+        if (!scan.found || !scan.newest_raw) {
+          return sendJson(res, 200, { ok: true, found: false, count: 0, matches: [] });
+        }
+        if (body.auto_import !== false) {
+          const config = importGoogleCredentialsJson(scan.newest_raw);
+          appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'cloud_sync_auto_imported_credentials', entity_type: 'cloud_sync', details: `Auto-imported ${scan.newest_filename} from ${scan.newest_dir}` });
+          return sendJson(res, 200, { ok: true, found: true, imported: true, filename: scan.newest_filename, dir_label: scan.newest_dir, count: scan.count, config });
+        }
+        return sendJson(res, 200, { ok: true, found: true, imported: false, count: scan.count, matches: scan.matches });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
     }
 
     if (req.method === 'POST' && pathname === '/api/cloud-sync/google/sync') {
       const sess = requireAuth(req, res, 'manage_backups', true);
       if (!sess) return;
-      const body = await readJsonBody(req);
-      const result = await cloudSyncEngine.smartSyncGoogleDrive({
-        passphrase: body.passphrase,
-        actor: sess.user.username
-      });
-      if (!result.ok && result.conflict) {
-        return sendJson(res, 409, result);
+      const body = await readBody(req);
+      try {
+        const result = await smartSyncGoogleDrive({
+          passphrase: body.passphrase,
+          actor: sess.user.username
+        });
+        if (!result.ok && result.conflict) {
+          return sendJson(res, 409, result);
+        }
+        appendAudit({ actor: sess.user.username, role: sess.user.role, action: 'cloud_sync_google_smart_sync', entity_type: 'cloud_sync', details: result.message || result.action || 'Synced' });
+        if (result.action === 'pulled') {
+          const activeUser = findUser(sess.user.username) || sess.user;
+          const { session, cookieHeader } = createSession(activeUser);
+          return sendJson(res, 200, { ...result, config: getSanitizedConfig(), csrfToken: session.csrfToken }, { 'Set-Cookie': cookieHeader });
+        }
+        return sendJson(res, 200, { ...result, config: getSanitizedConfig() });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
       }
-      db.appendAudit(sess.user.username, sess.user.role, 'CLOUD_SYNC_GOOGLE_SMART_SYNC', 'cloud_sync', result.message || result.action || 'Synced');
-      return sendJson(res, 200, { ...result, config: cloudSyncEngine.getSanitizedConfig() });
     }
 
     if (req.method === 'POST' && pathname === '/api/cloud-sync/google/disconnect') {
