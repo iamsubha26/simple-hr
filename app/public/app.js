@@ -128,13 +128,30 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-function showToast(msg) {
+function showToast(msg, opts = {}) {
   const el = document.getElementById('toast');
-  el.textContent = msg;
+  if (!el) return;
+  const text = String(msg || '');
+  const isError = opts.type === 'error' || /(?:^|\b)(?:error|failed|cannot|locked|invalid|missing|blocked|denied|forbidden|must)(?:\b|:)/i.test(text);
+  const duration = Number(opts.duration) > 0 ? Number(opts.duration) : (isError ? 8000 : 5000);
+  el.classList.toggle('toast-error', isError);
+  el.innerHTML = `<span class="toast-msg">${esc(text)}</span><button type="button" class="toast-close" aria-label="Dismiss notification">&times;</button>`;
+  const hide = () => {
+    clearTimeout(showToast._t);
+    el.classList.remove('show');
+  };
+  const scheduleHide = (ms) => {
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(hide, ms);
+  };
+  const closeBtn = el.querySelector('.toast-close');
+  if (closeBtn) closeBtn.onclick = hide;
+  el.onmouseenter = () => clearTimeout(showToast._t);
+  el.onmouseleave = () => scheduleHide(isError ? 3500 : 2000);
   el.classList.add('show');
-  clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.remove('show'), 2500);
+  scheduleHide(duration);
 }
+window.showToast = showToast;
 
 function setAutosavePill(mode, text) {
   const pill = document.getElementById('autosave-pill');
