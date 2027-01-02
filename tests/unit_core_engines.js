@@ -793,8 +793,28 @@ async function testEmployeeBulkEngine() {
     const mutRes = db.validateLockedMonthsNotMutated(baseExisting, mutatedLocked);
     assert.equal(mutRes.ok, false);
     assert.match(mutRes.error, /2026-04 is LOCKED/);
+
+    // Regression: Bulk-marking an employee as Left removes them from open/draft payroll months while preserving locked months
+    const bulkEngine = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'employee_bulk_engine'));
+    const leftTestStore = {
+      employees: [
+        { id: 'emp_1', code: 'TML-001', name: 'Asha', status: 'active', branch: 'Tamluk', department: 'Service', base_gross: 15000, salary_mode: 'gross' }
+      ],
+      payroll_months: {
+        '2026-04': { status: 'locked', records: [{ employee_id: 'emp_1', base_gross: 15000 }] },
+        '2026-12': { status: 'draft', records: [{ employee_id: 'emp_1', base_gross: 15000 }] }
+      }
+    };
+    const leftRes = bulkEngine.applyInAppBulkEdit(leftTestStore, {
+      employeeIds: ['emp_1'],
+      patch: { status: 'left', dol: '2026-12-15' }
+    });
+    assert.equal(leftRes.ok, true);
+    assert.equal(leftTestStore.payroll_months['2026-12'].records.length, 0, 'Left employee must be removed from open draft month');
+    assert.equal(leftTestStore.payroll_months['2026-04'].records.length, 1, 'Locked historical month must stay intact');
+
     passed += 1;
-    console.log('  [PASS] db.validateLockedMonthsNotMutated: strict lock guard, key-order safe, draft edits allowed');
+    console.log('  [PASS] db.validateLockedMonthsNotMutated & Left-employee live payroll exclusion');
 
     console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);
   } finally {

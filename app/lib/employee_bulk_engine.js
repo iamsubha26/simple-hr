@@ -506,21 +506,31 @@ function applyEmployeeBulkImport(store, rows = [], { updateExistingOnly = false 
   }
 
   // Safely sync non-locked payroll months (draft/reviewed/approved) with updated employee metadata
+  // and remove employees marked as Left from open payroll runs
   const syncedMonths = [];
   if (updatedEmployees.size > 0 && store.payroll_months) {
     for (const [ym, mobj] of Object.entries(store.payroll_months)) {
       if (!mobj || mobj.status === 'locked' || mobj.status === 'paid') continue;
       let monthTouched = false;
+      const kept = [];
       for (const rec of (mobj.records || [])) {
         const emp = updatedEmployees.get(rec.employee_id);
-        if (!emp) continue;
+        if (!emp) { kept.push(rec); continue; }
+        if (String(emp.status || '').toLowerCase() === 'left') {
+          monthTouched = true;
+          continue;
+        }
         rec.branch = emp.branch;
         rec.department = emp.department;
         rec.base_gross = emp.base_gross;
         rec.salary_mode = emp.salary_mode;
         monthTouched = true;
+        kept.push(rec);
       }
-      if (monthTouched) syncedMonths.push(ym);
+      if (monthTouched) {
+        mobj.records = kept;
+        syncedMonths.push(ym);
+      }
     }
   }
 
@@ -576,6 +586,21 @@ function applyInAppBulkEdit(store, { employeeIds = [], patch = {} }) {
       e.base_gross = Math.max(0, Math.round(Number(e.base_gross || 0) + Number(patch.salary_adjust_val)));
     }
     modified += 1;
+  }
+
+  // Remove any newly-Left employees from open (non-locked) payroll months
+  const leftIds = new Set(
+    (store.employees || [])
+      .filter((e) => idSet.has(e.id) && String(e.status || '').toLowerCase() === 'left')
+      .map((e) => e.id)
+  );
+  if (leftIds.size > 0 && store.payroll_months) {
+    for (const mobj of Object.values(store.payroll_months)) {
+      if (!mobj || mobj.status === 'locked' || mobj.status === 'paid') continue;
+      if (Array.isArray(mobj.records)) {
+        mobj.records = mobj.records.filter((r) => !leftIds.has(r.employee_id));
+      }
+    }
   }
 
   return { ok: true, modified_count: modified };

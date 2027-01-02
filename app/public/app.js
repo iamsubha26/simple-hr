@@ -765,8 +765,12 @@ function renderPayroll() {
     `;
   }
   const empMap = getEmpMap();
+  const runStatus = mobj.status || 'draft';
+  const isLockedMonth = isMonthLocked(mobj);
+  const lockAttr = isLockedMonth ? 'disabled title="Month is locked — reopen via Payroll Wizard to edit"' : '';
 
-  const allRecords = mobj.records || [];
+  // In open/live payroll months, exclude employees marked as Left (locked historical months stay intact)
+  const allRecords = (mobj.records || []).filter((r) => isLockedMonth || String(empMap.get(r.employee_id)?.status || '').toLowerCase() !== 'left');
   const allCount = allRecords.length;
   const allPaidCount = allRecords.filter((r) => r.payment_status === 'paid').length;
   const allPendingCount = allRecords.filter((r) => r.payment_status === 'pending').length;
@@ -861,9 +865,7 @@ function renderPayroll() {
     state.payrollStatFilter !== 'ALL'
   ].filter(Boolean).length;
 
-  const runStatus = mobj.status || 'draft';
-  const isLockedMonth = isMonthLocked(mobj);
-  const lockAttr = isLockedMonth ? 'disabled title="Month is locked — reopen via Payroll Wizard to edit"' : '';
+  // runStatus, isLockedMonth, lockAttr computed above
   const stepStages = ['draft', 'reviewed', 'approved', 'locked', 'paid'];
   const stageLabels = {
     draft: 'Draft — Edit attendance, extras or advances below. Changes autosave.',
@@ -2860,8 +2862,11 @@ function renderAttendance() {
   const dutyCodes = state.store.policies.duty_codes || [];
   const p = state.store.policies;
   const compName = state.store.company?.name || state.store?.meta?.company_name || 'Active Company';
+  const isAttMonthLocked = isMonthLocked(mobj);
+  const attLockAttr = isAttMonthLocked ? 'disabled title="Month is locked — reopen via Payroll Wizard to edit"' : '';
 
-  const allSheetRows = mobj?.records || [];
+  // In open/live months, exclude employees marked as Left (locked historical months stay intact)
+  const allSheetRows = (mobj?.records || []).filter((r) => isAttMonthLocked || String(emap.get(r.employee_id)?.status || '').toLowerCase() !== 'left');
   const allSheetCount = allSheetRows.length;
   const extraCount = allSheetRows.filter((r) => Number(r.attendance_delta || 0) > 0).length;
   const lateStaffCount = allSheetRows.filter((r) => Number(r.late_deduction_days || 0) > 0 || Number(r.late_count || 0) > 0).length;
@@ -2978,8 +2983,7 @@ function renderAttendance() {
     return `<span class="lv-type-badge ${map[code] || 'lv-type-cl'}">${esc(code)}</span>`;
   };
 
-  const isAttMonthLocked = isMonthLocked(mobj);
-  const attLockAttr = isAttMonthLocked ? 'disabled title="Month is locked — reopen via Payroll Wizard to edit"' : '';
+  // isAttMonthLocked & attLockAttr computed above
 
   return `
     <div class="view att-hub">
@@ -4224,26 +4228,64 @@ function openEmployeeDrawer(empId = null) {
       esi_enabled: fd.get('esi_enabled') === 'on',
       ptax_enabled: fd.get('ptax_enabled') === 'on'
     };
+    const buildFreshPayrollRec = (empObj, mobj) => {
+      const calDays = Number(mobj.calendar_days || 30);
+      const targetDays = Number(mobj.target_days || (calDays - 4));
+      const rec = {
+        employee_id: empObj.id, branch: empObj.branch, department: empObj.department,
+        salary_mode: empObj.salary_mode || state.store.policies.default_salary_mode || 'gross',
+        present_from_system: targetDays, cl_used: 0, attendance_delta: 0,
+        late_deduction_days: 0, payable_days: calDays, base_gross: empObj.base_gross,
+        gross_on_attendance: empObj.base_gross, extra_days_count: 0, extra_day_pay: 0,
+        inc_25_26: empObj.inc_25_26 || 0, inc_26_27: empObj.inc_26_27 || 0,
+        extra_h: 0, extra_cl: 0, advance_deduction: 0,
+        pf_deduction: 0, esi_deduction: 0, ptax_deduction: 0,
+        net_pay: empObj.base_gross, in_hand_bank: empObj.base_gross, com_pf: 0, com_esi: 0,
+        total_company_cost: empObj.base_gross, payment_status: 'pending', notes: ''
+      };
+      return recalcRecord(rec, mobj, empObj, true);
+    };
+
     if (isNew) {
       state.store.employees.push(updated);
+      const mobj = state.store.payroll_months?.[state.selectedMonth];
+      if (updated.status === 'active' && mobj && !isMonthLocked(mobj) && !mobj.records.some((r) => r.employee_id === updated.id)) {
+        mobj.records.push(buildFreshPayrollRec(updated, mobj));
+      }
     } else {
       Object.assign(e, updated);
-      const mobj = state.store.payroll_months[state.selectedMonth];
-      if (mobj && !isMonthLocked(mobj)) {
-        const rec = mobj.records.find((r) => r.employee_id === e.id);
-        if (rec) {
-          rec.base_gross = updated.base_gross;
-          rec.salary_mode = updated.salary_mode;
-          rec.branch = updated.branch;
-          rec.department = updated.department;
-          recalcRecord(rec, mobj, updated, false);
+      if (String(updated.status || '').toLowerCase() === 'left') {
+        // Immediately remove Left employee from all open/live (non-locked) payroll months
+        for (const m of Object.values(state.store.payroll_months || {})) {
+          if (m && !isMonthLocked(m) && Array.isArray(m.records)) {
+            m.records = m.records.filter((r) => r.employee_id !== e.id);
+          }
+        }
+      } else {
+        const mobj = state.store.payroll_months?.[state.selectedMonth];
+        if (mobj && !isMonthLocked(mobj)) {
+          const rec = mobj.records.find((r) => r.employee_id === e.id);
+          if (rec) {
+            rec.base_gross = updated.base_gross;
+            rec.salary_mode = updated.salary_mode;
+            rec.branch = updated.branch;
+            rec.department = updated.department;
+            recalcRecord(rec, mobj, updated, false);
+          } else if (updated.status === 'active') {
+            mobj.records.push(buildFreshPayrollRec(updated, mobj));
+          }
         }
       }
     }
     closeDrawer();
     render();
     const selM = state.store.payroll_months?.[state.selectedMonth];
-    scheduleAutosave(isNew ? 'Employee added & saved' : (selM && isMonthLocked(selM) ? 'Employee updated (locked month preserved)' : 'Employee updated & payroll recalculated'));
+    const saveMsg = isNew
+      ? 'Employee added & saved'
+      : (String(updated.status || '').toLowerCase() === 'left'
+        ? 'Employee marked as Left & removed from open monthly payroll'
+        : (selM && isMonthLocked(selM) ? 'Employee updated (locked month preserved)' : 'Employee updated & payroll recalculated'));
+    scheduleAutosave(saveMsg);
   };
 }
 
