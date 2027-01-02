@@ -826,20 +826,67 @@ const server = http.createServer(async (req, res) => {
       if (String(emp.status || '').toLowerCase() !== 'left') {
         return sendJson(res, 400, { ok: false, error: 'Final Settlement & Gratuity can only be calculated for employees marked as Left.' });
       }
+      const workedDays = Number(body.worked_days || 0);
+      const calDays = Number(body.cal_days || 30);
+      const recoveries = Number(body.recoveries || 0);
+      const bonusPct = Number(body.bonus_pct || 8.33);
       const fnf = computeFnfSettlement({
         employee: emp,
         dol: body.dol || emp.dol,
-        workedDaysInExitMonth: Number(body.worked_days || 0),
-        calDaysInExitMonth: Number(body.cal_days || 30),
-        pendingRecoveries: Number(body.recoveries || 0),
-        bonusPct: Number(body.bonus_pct || 8.33)
+        workedDaysInExitMonth: workedDays,
+        calDaysInExitMonth: calDays,
+        pendingRecoveries: recoveries,
+        bonusPct
       });
+      const existingFnf = (store.fnf_settlements || []).find((f) => f.employee_id === emp.id);
+      const statusVal = body.status === 'paid' ? 'paid' : (body.status === 'approved' ? 'approved' : (existingFnf?.status || 'approved'));
+      const savedEntry = {
+        ...fnf,
+        worked_days: workedDays,
+        cal_days: calDays,
+        bonus_pct: bonusPct,
+        remarks: String(body.remarks ?? existingFnf?.remarks ?? '').trim(),
+        status: statusVal,
+        paid_date: statusVal === 'paid' ? (body.paid_date || existingFnf?.paid_date || new Date().toISOString().slice(0, 10)) : '',
+        updated_at: new Date().toISOString()
+      };
       if (body.save) {
         store.fnf_settlements = (store.fnf_settlements || []).filter((f) => f.employee_id !== emp.id);
-        store.fnf_settlements.push({ ...fnf, status: body.status || 'approved', updated_at: new Date().toISOString() });
-        saveStoreACID(store, sess.user.username, sess.user.role, { bypassLockCheck: true, auditAction: 'fnf_saved', auditReason: `FnF calculated for ${emp.code}` });
+        store.fnf_settlements.push(savedEntry);
+        saveStoreACID(store, sess.user.username, sess.user.role, { bypassLockCheck: true, auditAction: existingFnf ? 'fnf_updated' : 'fnf_saved', auditReason: `FnF ${existingFnf ? 'updated' : 'calculated'} for ${emp.code}` });
       }
-      return sendJson(res, 200, { ok: true, fnf });
+      return sendJson(res, 200, { ok: true, fnf: savedEntry, fnf_settlements: store.fnf_settlements || [] });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/fnf/status') {
+      const sess = requireAuth(req, res, 'manage_fnf', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = readRawStore();
+      const target = (store.fnf_settlements || []).find((f) => f.employee_id === body.employee_id);
+      if (!target) return sendJson(res, 404, { ok: false, error: 'Final settlement record not found' });
+      const nextStatus = body.status === 'paid' ? 'paid' : 'approved';
+      target.status = nextStatus;
+      target.paid_date = nextStatus === 'paid' ? (body.paid_date || new Date().toISOString().slice(0, 10)) : '';
+      if (body.remarks !== undefined) target.remarks = String(body.remarks || '').trim();
+      target.updated_at = new Date().toISOString();
+      saveStoreACID(store, sess.user.username, sess.user.role, { bypassLockCheck: true, auditAction: 'fnf_status_updated', auditReason: `FnF marked ${nextStatus} for ${target.employee_code || target.employee_id}` });
+      return sendJson(res, 200, { ok: true, fnf: target, fnf_settlements: store.fnf_settlements || [] });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/fnf/delete') {
+      const sess = requireAuth(req, res, 'manage_fnf', true);
+      if (!sess) return;
+      const body = await readBody(req);
+      const store = readRawStore();
+      const before = (store.fnf_settlements || []).length;
+      const removed = (store.fnf_settlements || []).find((f) => f.employee_id === body.employee_id);
+      store.fnf_settlements = (store.fnf_settlements || []).filter((f) => f.employee_id !== body.employee_id);
+      if (store.fnf_settlements.length === before) {
+        return sendJson(res, 404, { ok: false, error: 'Final settlement record not found' });
+      }
+      saveStoreACID(store, sess.user.username, sess.user.role, { bypassLockCheck: true, auditAction: 'fnf_deleted', auditReason: `FnF deleted for ${removed?.employee_code || body.employee_id}` });
+      return sendJson(res, 200, { ok: true, fnf_settlements: store.fnf_settlements });
     }
 
     if (req.method === 'GET' && pathname.startsWith('/api/fnf/pdf/')) {

@@ -48,6 +48,8 @@ window.HRMS_V2 = (() => {
     bulkModel: '',
     reconcilePreview: null,
     fnfPreview: null,
+    fnfEmpId: null,
+    fnfEditingId: null,
     tdsEmpId: null,
     tdsPreview: null,
     repCatalog: null,
@@ -1053,9 +1055,16 @@ window.HRMS_V2 = (() => {
     const emps = window.state.store.employees || [];
     const leftEmps = emps.filter((e) => String(e.status || '').toLowerCase() === 'left');
     const activeTdsId = v2State.tdsEmpId || emps[0]?.id || '';
-    const activeFnfEmp = leftEmps.find((e) => e.id === v2State.fnfEmpId) || leftEmps[0] || null;
+    const settledFnfList = (window.state.store.fnf_settlements || []).slice().sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+    const settledFnfMap = new Map(settledFnfList.map((f) => [f.employee_id, f]));
+    const pendingLeftEmps = leftEmps.filter((e) => !settledFnfMap.has(e.id));
+    const editingFnf = v2State.fnfEditingId ? settledFnfMap.get(v2State.fnfEditingId) || null : null;
+    const editingFnfEmp = editingFnf ? (emps.find((e) => e.id === editingFnf.employee_id) || null) : null;
+    const activeFnfEmp = pendingLeftEmps.find((e) => e.id === v2State.fnfEmpId) || pendingLeftEmps[0] || null;
     const activeFnfId = activeFnfEmp?.id || '';
-    const activeFnfPreview = v2State.fnfPreview && leftEmps.some((e) => e.id === v2State.fnfPreview.employee_id) ? v2State.fnfPreview : null;
+    const activeFnfPreview = v2State.fnfPreview && settledFnfMap.has(v2State.fnfPreview.employee_id) ? v2State.fnfPreview : null;
+    const fnfTotalNet = settledFnfList.reduce((acc, f) => acc + Number(f.net_payable || 0), 0);
+    const fnfPaidCount = settledFnfList.filter((f) => f.status === 'paid').length;
 
     const compCompanyName = window.state.store?.company?.name || window.state.store?.meta?.company_name || 'Active Company';
     return `
@@ -1205,41 +1214,157 @@ window.HRMS_V2 = (() => {
             ` : '<div style="color:var(--muted);font-size:13px">Select an employee and click <strong>Compute TDS</strong>.</div>'}
           </div>
         ` : v2State.compTab === 'fnf' ? `
-          <div class="card" style="margin-top:14px">
-            <h2>2-Working-Day Full &amp; Final (FnF) Settlement &amp; Gratuity Engine</h2>
-            <p class="sub">Code on Wages Sec 17(2) mandates unpaid wage settlement within 2 working days of Last Working Day. Gratuity uses <code>(15 × Last Wages × Years) / 26</code> (₹20L cap). Showing employees marked as <strong>Left</strong> only (${leftEmps.length}).</p>
-            ${leftEmps.length === 0 ? `
-              <div style="padding:16px;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:13px">
-                No employees are currently marked as <strong>Left</strong>. To calculate Final Settlement &amp; Gratuity, first mark the employee's status as <strong>Left</strong> in the <strong>Employees</strong> section.
+          <div class="card" style="margin-top:14px" id="fnf-mgmt-card">
+            <div class="toolbar" style="margin-bottom:10px">
+              <div>
+                <h2 style="margin:0">Final Settlement (FnF) &amp; Gratuity Management</h2>
+                <p class="sub" style="margin:3px 0 0">Code on Wages Sec 17(2): settle unpaid wages within 2 working days of Last Working Day. Gratuity: <code>(15 × Last Wages × Years) / 26</code> (₹20L cap).</p>
+              </div>
+            </div>
+
+            <div class="summary-strip" style="margin-bottom:16px">
+              <div><div class="summary-item-label">Pending Left Staff</div><div class="summary-item-val" style="color:${pendingLeftEmps.length > 0 ? 'var(--risk-ink)' : 'var(--pass-ink)'}">${pendingLeftEmps.length}</div></div>
+              <div><div class="summary-item-label">Completed Settlements</div><div class="summary-item-val">${settledFnfList.length}</div></div>
+              <div><div class="summary-item-label">Paid / Approved</div><div class="summary-item-val">${fnfPaidCount} Paid · ${settledFnfList.length - fnfPaidCount} Approved</div></div>
+              <div><div class="summary-item-label">Total Net FnF Payable</div><div class="summary-item-val accent">${fmtINR(fnfTotalNet)}</div></div>
+            </div>
+
+            ${editingFnf ? `
+              <div style="padding:14px;border:1px solid var(--accent);border-radius:10px;background:var(--surface-2);margin-bottom:16px">
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+                  <div>
+                    <span class="badge badge-warn" style="margin-right:6px">EDITING SETTLEMENT</span>
+                    <strong>${esc(editingFnf.employee_name || editingFnfEmp?.name || editingFnf.employee_id)}</strong>
+                    <span style="color:var(--muted);font-size:12.5px"> (${esc(editingFnf.employee_code || editingFnfEmp?.code || '')})</span>
+                  </div>
+                  <button type="button" class="btn btn-sm" id="btn-fnf-cancel-edit">Cancel Edit</button>
+                </div>
+                <input type="hidden" id="fnf-emp-sel" value="${esc(editingFnf.employee_id)}" />
+                <div class="form-grid" style="margin-bottom:12px">
+                  <div class="field"><label>Last Working Day (DOL)</label><input type="date" id="fnf-dol" value="${esc(editingFnf.last_working_day || editingFnfEmp?.dol || new Date().toISOString().slice(0, 10))}" /></div>
+                  <div class="field"><label>Worked Days in Exit Month</label><input type="number" id="fnf-worked" min="0" max="31" step="0.5" value="${Number(editingFnf.worked_days ?? 15)}" /></div>
+                  <div class="field"><label>Pending Advances / Recoveries (₹)</label><input type="number" id="fnf-rec" min="0" value="${Number(editingFnf.recoveries || 0)}" /></div>
+                  <div class="field">
+                    <label>Settlement Status</label>
+                    <select id="fnf-status">
+                      <option value="approved" ${editingFnf.status !== 'paid' ? 'selected' : ''}>Approved (Pending Payout)</option>
+                      <option value="paid" ${editingFnf.status === 'paid' ? 'selected' : ''}>Paid &amp; Closed</option>
+                    </select>
+                  </div>
+                  <div class="field" style="grid-column:1 / -1"><label>Remarks / Payment Reference</label><input type="text" id="fnf-remarks" value="${esc(editingFnf.remarks || '')}" placeholder="Optional UTR, cheque no., or exit note…" /></div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-calc-fnf">Update Final Settlement</button>
+                  <button type="button" class="btn btn-sm" id="btn-fnf-cancel-edit-2">Cancel</button>
+                </div>
+              </div>
+            ` : pendingLeftEmps.length === 0 ? `
+              <div style="padding:14px 16px;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:13px;margin-bottom:16px">
+                ${leftEmps.length === 0
+                  ? 'No employees are currently marked as <strong>Left</strong>. Mark an employee as <strong>Left</strong> in the <strong>Employees</strong> section to run Final Settlement &amp; Gratuity.'
+                  : `All <strong>${settledFnfList.length}</strong> Left employee(s) have completed Final Settlements. Use the <strong>Completed Final Settlements</strong> list below to edit, mark as paid, or download PDFs.`}
               </div>
             ` : `
-              <div class="form-grid" style="margin-bottom:14px">
-                <div class="field">
-                  <label>Exited Employee (Left Only)</label>
-                  <select id="fnf-emp-sel">
-                    ${leftEmps.map((e) => `<option value="${e.id}" ${e.id === activeFnfId ? 'selected' : ''}>${esc(e.name)} (${esc(e.code)} · Left · DOL: ${esc(e.dol || 'Not set')})</option>`).join('')}
-                  </select>
+              <div style="padding:14px;border:1px solid var(--line);border-radius:10px;margin-bottom:16px">
+                <div style="font-weight:600;font-size:13.5px;margin-bottom:10px">New Final Settlement — Pending Left Employees (${pendingLeftEmps.length})</div>
+                <div class="form-grid" style="margin-bottom:12px">
+                  <div class="field">
+                    <label>Pending Left Employee</label>
+                    <select id="fnf-emp-sel">
+                      ${pendingLeftEmps.map((e) => `<option value="${e.id}" ${e.id === activeFnfId ? 'selected' : ''}>${esc(e.name)} (${esc(e.code)} · DOL: ${esc(e.dol || 'Not set')})</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="field"><label>Last Working Day (DOL)</label><input type="date" id="fnf-dol" value="${esc(activeFnfEmp?.dol || new Date().toISOString().slice(0, 10))}" /></div>
+                  <div class="field"><label>Worked Days in Exit Month</label><input type="number" id="fnf-worked" min="0" max="31" step="0.5" value="15" /></div>
+                  <div class="field"><label>Pending Advances / Recoveries (₹)</label><input type="number" id="fnf-rec" min="0" value="0" /></div>
+                  <div class="field">
+                    <label>Initial Status</label>
+                    <select id="fnf-status">
+                      <option value="approved" selected>Approved (Pending Payout)</option>
+                      <option value="paid">Paid &amp; Closed</option>
+                    </select>
+                  </div>
+                  <div class="field"><label>Remarks / Reference</label><input type="text" id="fnf-remarks" value="" placeholder="Optional exit note or UTR…" /></div>
                 </div>
-                <div class="field"><label>Last Working Day (DOL)</label><input type="date" id="fnf-dol" value="${esc(activeFnfEmp?.dol || new Date().toISOString().slice(0, 10))}" /></div>
-                <div class="field"><label>Worked Days in Exit Month</label><input type="number" id="fnf-worked" value="15" /></div>
-                <div class="field"><label>Pending Advances / Recoveries (₹)</label><input type="number" id="fnf-rec" value="0" /></div>
+                <div style="display:flex;gap:8px">
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-calc-fnf">Calculate &amp; Complete FnF</button>
+                </div>
               </div>
-              <div style="display:flex;gap:8px;margin-bottom:14px">
-                <button type="button" class="btn btn-primary btn-sm" id="btn-calc-fnf">Calculate &amp; Save FnF</button>
-              </div>
-              ${activeFnfPreview ? `
+            `}
+
+            ${activeFnfPreview ? `
+              <div style="padding:12px 14px;border:1px solid var(--pass-ink);border-radius:10px;margin-bottom:16px">
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+                  <div style="font-weight:600;font-size:13px">Latest Saved Settlement — ${esc(activeFnfPreview.employee_name)} (${esc(activeFnfPreview.employee_code)})</div>
+                  <a class="btn btn-primary btn-sm" href="/api/fnf/pdf/${encodeURIComponent(activeFnfPreview.employee_id)}" download>Download FnF PDF</a>
+                </div>
                 <div class="summary-strip">
                   <div><div class="summary-item-label">2-Day Statutory Due By</div><div class="summary-item-val" style="color:var(--risk-ink)">${esc(activeFnfPreview.due_by_date)}</div></div>
-                  <div><div class="summary-item-label">Pro-Rata + Leave Encash</div><div class="summary-item-val">${fmtINR(activeFnfPreview.prorata_salary + activeFnfPreview.leave_encashment)}</div></div>
+                  <div><div class="summary-item-label">Pro-Rata + Leave Encash</div><div class="summary-item-val">${fmtINR(Number(activeFnfPreview.prorata_salary || 0) + Number(activeFnfPreview.leave_encashment || 0))}</div></div>
                   <div><div class="summary-item-label">Gratuity (${activeFnfPreview.gratuity_details?.rounded_years || 0}y)</div><div class="summary-item-val">${fmtINR(activeFnfPreview.gratuity_amount)}</div></div>
                   <div><div class="summary-item-label">Statutory Bonus</div><div class="summary-item-val">${fmtINR(activeFnfPreview.bonus_amount)}</div></div>
                   <div><div class="summary-item-label">Net FnF Payable</div><div class="summary-item-val accent">${fmtINR(activeFnfPreview.net_payable)}</div></div>
                 </div>
-                <div style="margin-top:10px">
-                  <a class="btn btn-primary btn-sm" href="/api/fnf/pdf/${encodeURIComponent(activeFnfPreview.employee_id)}" download>Download FnF Settlement Statement PDF</a>
+              </div>
+            ` : ''}
+
+            <div style="margin-top:6px">
+              <h3 style="margin:0 0 8px;font-size:15px">Completed Final Settlements (${settledFnfList.length})</h3>
+              ${settledFnfList.length === 0 ? `
+                <div style="color:var(--muted);font-size:13px;padding:10px 0">No completed Final Settlements recorded yet.</div>
+              ` : `
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Employee</th>
+                        <th>LWD / Due By</th>
+                        <th class="num">Pro-Rata + Leave</th>
+                        <th class="num">Gratuity</th>
+                        <th class="num">Bonus</th>
+                        <th class="num">Recoveries</th>
+                        <th class="num">Net Payable</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${settledFnfList.map((f) => {
+                        const isPaid = f.status === 'paid';
+                        const proPlusLeave = Number(f.prorata_salary || 0) + Number(f.leave_encashment || 0);
+                        return `
+                          <tr>
+                            <td>
+                              <div style="font-weight:600">${esc(f.employee_name || f.employee_id)}</div>
+                              <div style="font-size:11.5px;color:var(--muted)">${esc(f.employee_code || '')}${f.branch ? ' · ' + esc(f.branch) : ''}${f.remarks ? ' · ' + esc(f.remarks) : ''}</div>
+                            </td>
+                            <td style="white-space:nowrap">
+                              <div>${esc(f.last_working_day || '—')}</div>
+                              <div style="font-size:11.5px;color:var(--muted)">Due ${esc(f.due_by_date || '—')}</div>
+                            </td>
+                            <td class="num">${fmtINR(proPlusLeave)}</td>
+                            <td class="num">${fmtINR(f.gratuity_amount || 0)}</td>
+                            <td class="num">${fmtINR(f.bonus_amount || 0)}</td>
+                            <td class="num">${Number(f.recoveries || 0) > 0 ? '-' + fmtINR(f.recoveries) : '₹0'}</td>
+                            <td class="num" style="font-weight:700;color:var(--accent)">${fmtINR(f.net_payable || 0)}</td>
+                            <td>
+                              <span class="badge ${isPaid ? 'badge-pass' : 'badge-warn'}">${isPaid ? 'Paid' : 'Approved'}</span>
+                              ${isPaid && f.paid_date ? `<div style="font-size:11px;color:var(--muted);margin-top:2px">${esc(f.paid_date)}</div>` : ''}
+                            </td>
+                            <td style="white-space:nowrap">
+                              <button type="button" class="btn btn-sm" data-fnf-edit="${esc(f.employee_id)}">Edit</button>
+                              <button type="button" class="btn btn-sm" data-fnf-status="${esc(f.employee_id)}" data-next-status="${isPaid ? 'approved' : 'paid'}">${isPaid ? 'Unmark Paid' : 'Mark Paid'}</button>
+                              <a class="btn btn-primary btn-sm" href="/api/fnf/pdf/${encodeURIComponent(f.employee_id)}" download>PDF</a>
+                              <button type="button" class="btn btn-sm" data-fnf-del="${esc(f.employee_id)}" data-fnf-name="${esc(f.employee_name || f.employee_code || f.employee_id)}" title="Delete settlement and move back to Pending">Delete</button>
+                            </td>
+                          </tr>
+                        `;
+                      }).join('')}
+                    </tbody>
+                  </table>
                 </div>
-              ` : ''}
-            `}
+              `}
+            </div>
           </div>
         ` : `
           <div class="card" style="margin-top:14px">
@@ -1597,9 +1722,9 @@ window.HRMS_V2 = (() => {
       };
     }
 
-    // FnF employee selector (left-only) & compute
+    // FnF employee selector (pending left-only), create/edit, status toggle & delete
     const fnfSel = document.getElementById('fnf-emp-sel');
-    if (fnfSel) {
+    if (fnfSel && fnfSel.tagName === 'SELECT') {
       fnfSel.onchange = (ev) => {
         v2State.fnfEmpId = ev.target.value;
         const chosen = (window.state.store?.employees || []).find((e) => e.id === v2State.fnfEmpId);
@@ -1607,26 +1732,99 @@ window.HRMS_V2 = (() => {
         if (dolEl && chosen?.dol) dolEl.value = chosen.dol;
       };
     }
+    const cancelEditFn = () => {
+      v2State.fnfEditingId = null;
+      window.render();
+    };
+    const cancelBtn1 = document.getElementById('btn-fnf-cancel-edit');
+    const cancelBtn2 = document.getElementById('btn-fnf-cancel-edit-2');
+    if (cancelBtn1) cancelBtn1.onclick = cancelEditFn;
+    if (cancelBtn2) cancelBtn2.onclick = cancelEditFn;
+
     const fnfBtn = document.getElementById('btn-calc-fnf');
     if (fnfBtn) {
       fnfBtn.onclick = async () => {
         const empId = document.getElementById('fnf-emp-sel')?.value;
-        if (!empId) { showToast('Select an employee marked as Left first'); return; }
-        v2State.fnfEmpId = empId;
+        if (!empId) { showToast('Select a pending Left employee first'); return; }
+        const wasEditing = Boolean(v2State.fnfEditingId);
         const r = await apiFetch('/api/fnf/calculate', {
           method: 'POST',
           body: {
             employee_id: empId,
-            dol: document.getElementById('fnf-dol').value,
-            worked_days: Number(document.getElementById('fnf-worked').value || 0),
-            recoveries: Number(document.getElementById('fnf-rec').value || 0),
+            dol: document.getElementById('fnf-dol')?.value || '',
+            worked_days: Number(document.getElementById('fnf-worked')?.value || 0),
+            recoveries: Number(document.getElementById('fnf-rec')?.value || 0),
+            status: document.getElementById('fnf-status')?.value || 'approved',
+            remarks: document.getElementById('fnf-remarks')?.value || '',
             save: true
           }
         });
-        if (r.data.ok) { v2State.fnfPreview = r.data.fnf; showToast('FnF settlement calculated & saved'); window.render(); }
-        else showToast(r.data.error);
+        if (r.data.ok) {
+          if (Array.isArray(r.data.fnf_settlements)) {
+            window.state.store.fnf_settlements = r.data.fnf_settlements;
+          }
+          v2State.fnfPreview = r.data.fnf;
+          v2State.fnfEditingId = null;
+          v2State.fnfEmpId = null;
+          showToast(wasEditing ? 'Final settlement updated' : 'Final settlement completed & moved to register');
+          window.render();
+        } else {
+          showToast(r.data.error || 'Could not save Final Settlement');
+        }
       };
     }
+
+    document.querySelectorAll('[data-fnf-edit]').forEach((btn) => {
+      btn.onclick = () => {
+        v2State.fnfEditingId = btn.dataset.fnfEdit;
+        window.render();
+        document.getElementById('fnf-mgmt-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      };
+    });
+
+    document.querySelectorAll('[data-fnf-status]').forEach((btn) => {
+      btn.onclick = async () => {
+        const empId = btn.dataset.fnfStatus;
+        const nextStatus = btn.dataset.nextStatus || 'paid';
+        const r = await apiFetch('/api/fnf/status', {
+          method: 'POST',
+          body: { employee_id: empId, status: nextStatus }
+        });
+        if (r.data.ok) {
+          if (Array.isArray(r.data.fnf_settlements)) {
+            window.state.store.fnf_settlements = r.data.fnf_settlements;
+          }
+          if (v2State.fnfPreview?.employee_id === empId) v2State.fnfPreview = r.data.fnf;
+          showToast(nextStatus === 'paid' ? 'Final settlement marked as Paid' : 'Final settlement marked as Approved');
+          window.render();
+        } else {
+          showToast(r.data.error || 'Could not update status');
+        }
+      };
+    });
+
+    document.querySelectorAll('[data-fnf-del]').forEach((btn) => {
+      btn.onclick = async () => {
+        const empId = btn.dataset.fnfDel;
+        const empName = btn.dataset.fnfName || empId;
+        if (!(await window.uiConfirm(`Delete Final Settlement for ${empName}? They will move back to the Pending Left list.`, { title: 'Delete Final Settlement', confirmText: 'Delete', danger: true }))) return;
+        const r = await apiFetch('/api/fnf/delete', {
+          method: 'POST',
+          body: { employee_id: empId }
+        });
+        if (r.data.ok) {
+          if (Array.isArray(r.data.fnf_settlements)) {
+            window.state.store.fnf_settlements = r.data.fnf_settlements;
+          }
+          if (v2State.fnfEditingId === empId) v2State.fnfEditingId = null;
+          if (v2State.fnfPreview?.employee_id === empId) v2State.fnfPreview = null;
+          showToast('Final settlement deleted — employee returned to Pending list');
+          window.render();
+        } else {
+          showToast(r.data.error || 'Could not delete settlement');
+        }
+      };
+    });
 
     // Biometric Excel Auto-Arrange (file or raw text)
     const bioSample = document.getElementById('btn-bio-sample');
