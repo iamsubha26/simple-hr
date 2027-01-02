@@ -84,7 +84,10 @@ const state = {
     autoRenumberOnDrop: true,
     status: 'active',
     branch: 'ALL',
+    dept: 'ALL',
     search: '',
+    sortBy: 'manual',
+    sortDir: 'asc',
     draftOrder: null,
     draftEdits: {}
   },
@@ -1504,21 +1507,66 @@ function getEmpMasterOrderedAll() {
   return list;
 }
 
+function compareEmpMasterRows(rawA, rawB, col, dir) {
+  const eA = getEmpMasterEffective(rawA);
+  const eB = getEmpMasterEffective(rawB);
+  const strCmp = (a, b) => String(a || '').localeCompare(String(b || ''), 'en', { sensitivity: 'base', numeric: true });
+  let cmp = 0;
+  switch (col) {
+    case 'code': cmp = strCmp(eA.code, eB.code); break;
+    case 'name': cmp = strCmp(eA.name, eB.name); break;
+    case 'branch': cmp = strCmp(eA.branch, eB.branch) || strCmp(eA.department, eB.department) || strCmp(eA.name, eB.name); break;
+    case 'pf': cmp = (eA.pf_enabled ? 1 : 0) - (eB.pf_enabled ? 1 : 0); break;
+    case 'esi': cmp = (eA.esi_enabled ? 1 : 0) - (eB.esi_enabled ? 1 : 0); break;
+    case 'ptax': cmp = (eA.ptax_enabled ? 1 : 0) - (eB.ptax_enabled ? 1 : 0); break;
+    case 'base_gross': cmp = (Number(eA.base_gross) || 0) - (Number(eB.base_gross) || 0); break;
+    case 'net_pay': cmp = (getEmployeeComp(eA).net_pay || 0) - (getEmployeeComp(eB).net_pay || 0); break;
+    case 'ctc': cmp = (getEmployeeComp(eA).ctc || 0) - (getEmployeeComp(eB).ctc || 0); break;
+    default: cmp = 0;
+  }
+  if (cmp === 0) cmp = strCmp(eA.name, eB.name);
+  return cmp * (dir === 'desc' ? -1 : 1);
+}
+
+function applyEmpMasterSort(col) {
+  const ms = state.empMaster;
+  if (ms.sortBy === col) {
+    ms.sortDir = ms.sortDir === 'asc' ? 'desc' : 'asc';
+  } else {
+    ms.sortBy = col;
+    ms.sortDir = (col === 'base_gross' || col === 'net_pay' || col === 'ctc' || col === 'pf' || col === 'esi' || col === 'ptax') ? 'desc' : 'asc';
+  }
+  if (ms.enabled && col !== 'manual') {
+    // Reorder the visible employees inside draftOrder in-place while keeping non-visible employees anchored
+    const allOrdered = getEmpMasterOrderedAll();
+    const visible = getEmpMasterVisibleList();
+    const visIds = new Set(visible.map((e) => e.id));
+    const sortedVis = visible.slice().sort((a, b) => compareEmpMasterRows(a, b, ms.sortBy, ms.sortDir));
+    let vi = 0;
+    ms.draftOrder = allOrdered.map((e) => (visIds.has(e.id) ? sortedVis[vi++].id : e.id));
+  }
+}
+
 function getEmpMasterVisibleList() {
   const ms = state.empMaster;
   const tokens = String(ms.search || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return getEmpMasterOrderedAll().filter((raw) => {
+  const list = getEmpMasterOrderedAll().filter((raw) => {
     const e = getEmpMasterEffective(raw);
     if (ms.status === 'active' && e.status !== 'active') return false;
     if (ms.status === 'left' && e.status !== 'left') return false;
     if (ms.status === 'inactive' && e.status === 'active') return false;
     if (ms.branch !== 'ALL' && e.branch !== ms.branch) return false;
+    if (ms.dept !== 'ALL' && e.department !== ms.dept) return false;
     if (tokens.length > 0) {
       const hay = `${e.name || ''} ${e.code || ''} ${e.branch || ''} ${e.department || ''}`.toLowerCase();
       for (const t of tokens) { if (!hay.includes(t)) return false; }
     }
     return true;
   });
+  if (!ms.enabled && ms.sortBy && ms.sortBy !== 'manual') {
+    list.sort((a, b) => compareEmpMasterRows(a, b, ms.sortBy, ms.sortDir));
+  }
+  return list;
 }
 
 function setEmpMasterField(empId, field, value) {
@@ -1641,12 +1689,17 @@ function saveEmpMasterChanges() {
   scheduleAutosave(`Master edits saved (${changedEmpIds.size} staff updated${syncNote})`);
 }
 
-function renderEmployeesMasterTab(counts, branches) {
+function renderEmployeesMasterTab(counts, branches, depts) {
   const ms = state.empMaster;
   const enabled = Boolean(ms.enabled);
   const visible = getEmpMasterVisibleList();
   const { editedCount, orderChanged, totalChanges } = countEmpMasterChanges();
   const dis = enabled ? '' : 'disabled';
+  const mSortTh = (key, label, cls = '') => {
+    const isAct = ms.sortBy === key;
+    const arrow = isAct ? (ms.sortDir === 'asc' ? '▲' : '▼') : '⇅';
+    return `<th class="${cls} sort-th ${isAct ? 'sort-active' : ''}" data-master-sort="${key}" title="Sort by ${label}"><span>${label}</span><span class="sort-ind">${arrow}</span></th>`;
+  };
   return `
     <div class="emp-master-gate ${enabled ? 'enabled' : ''}">
       <div>
@@ -1694,6 +1747,13 @@ function renderEmployeesMasterTab(counts, branches) {
           <select id="master-branch-filter">
             <option value="ALL">All Branches</option>
             ${branches.map((b) => `<option value="${esc(b)}" ${ms.branch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="filter-item">
+          <label for="master-dept-filter">Department</label>
+          <select id="master-dept-filter">
+            <option value="ALL">All Departments</option>
+            ${(depts || []).map((d) => `<option value="${esc(d)}" ${ms.dept === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}
           </select>
         </div>
         <div class="filter-item">
@@ -1746,15 +1806,15 @@ function renderEmployeesMasterTab(counts, branches) {
           <thead>
             <tr>
               <th style="width:76px">Order</th>
-              <th>Emp Code</th>
-              <th>Employee</th>
-              <th>Branch / Dept</th>
-              <th style="text-align:center">PF</th>
-              <th style="text-align:center">ESI</th>
-              <th style="text-align:center">P.Tax</th>
-              <th class="num">Base / Fixed CTC (₹)</th>
-              <th class="num">Est. In-Hand</th>
-              <th class="num">Total CTC</th>
+              ${mSortTh('code', 'Emp Code')}
+              ${mSortTh('name', 'Employee')}
+              ${mSortTh('branch', 'Branch / Dept')}
+              ${mSortTh('pf', 'PF', 'num')}
+              ${mSortTh('esi', 'ESI', 'num')}
+              ${mSortTh('ptax', 'P.Tax', 'num')}
+              ${mSortTh('base_gross', 'Base / Fixed CTC (₹)', 'num')}
+              ${mSortTh('net_pay', 'Est. In-Hand', 'num')}
+              ${mSortTh('ctc', 'Total CTC', 'num')}
             </tr>
           </thead>
           <tbody>
@@ -1879,7 +1939,7 @@ function renderEmployees() {
             <button type="button" class="tab-btn ${state.empTab === 'master' ? 'active' : ''}" data-emp-tab="master">Master Editor (Auto-Serial · PF/ESI/P.Tax · CTC)${state.empMaster.enabled ? ' ●' : ''}</button>
           </div>
         </div>
-        ${state.empTab === 'master' ? renderEmployeesMasterTab(counts, branches) : `
+        ${state.empTab === 'master' ? renderEmployeesMasterTab(counts, branches, depts) : `
         <!-- Quick Status Pills + Add Employee -->
         <div class="toolbar" style="margin-bottom:10px">
           <div class="status-pills" role="group" aria-label="Filter by employee status">
@@ -5260,6 +5320,13 @@ function bindEvents() {
   });
   bind('master-status-filter', 'onchange', (e) => { state.empMaster.status = e.target.value; render(); });
   bind('master-branch-filter', 'onchange', (e) => { state.empMaster.branch = e.target.value; render(); });
+  bind('master-dept-filter', 'onchange', (e) => { state.empMaster.dept = e.target.value; render(); });
+  document.querySelectorAll('[data-master-sort]').forEach((th) => {
+    th.onclick = () => {
+      applyEmpMasterSort(th.dataset.masterSort);
+      render();
+    };
+  });
   bind('master-search', 'oninput', (e) => {
     const pos = e.target.selectionStart;
     state.empMaster.search = e.target.value;
@@ -5318,6 +5385,7 @@ function bindEvents() {
     const [moved] = order.splice(fromIdx, 1);
     order.splice(toIdx, 0, moved);
     state.empMaster.draftOrder = order;
+    state.empMaster.sortBy = 'manual';
     if (state.empMaster.autoRenumberOnDrop) runEmpMasterAutoSerial();
     render();
   };
