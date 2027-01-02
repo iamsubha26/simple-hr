@@ -62,7 +62,7 @@ const state = {
   search: '',
   selectedEmpIds: [],
   empFilter: {
-    status: 'ALL',
+    status: 'active',
     branch: 'ALL',
     dept: 'ALL',
     mode: 'ALL',
@@ -1453,7 +1453,7 @@ function renderEmployees() {
   const depts = getActiveDepartments();
 
   const activeFilterCount = [
-    f.status !== 'ALL',
+    f.status !== 'active',
     f.branch !== 'ALL',
     f.dept !== 'ALL',
     f.mode !== 'ALL',
@@ -4794,7 +4794,7 @@ function bindEvents() {
   // Employees Directory — Advanced Filters, Search & Sort Everything
   const resetEmpFilters = () => {
     state.empFilter = {
-      status: 'ALL', branch: 'ALL', dept: 'ALL', mode: 'ALL',
+      status: 'active', branch: 'ALL', dept: 'ALL', mode: 'ALL',
       statutory: 'ALL', bank: 'ALL', minSal: '', maxSal: '',
       search: '', sortBy: 'name', sortDir: 'asc'
     };
@@ -5355,7 +5355,7 @@ window.resetCompanyTransientState = () => {
   state.deptFilter = 'ALL';
   state.search = '';
   state.selectedEmpIds = [];
-  if (state.empFilter) { state.empFilter.branch = 'ALL'; state.empFilter.dept = 'ALL'; state.empFilter.search = ''; }
+  if (state.empFilter) { state.empFilter.status = 'active'; state.empFilter.branch = 'ALL'; state.empFilter.dept = 'ALL'; state.empFilter.search = ''; }
   if (state.incState) { state.incState.branch = 'ALL'; state.incState.dept = 'ALL'; state.incState.search = ''; }
   if (state.attState) { state.attState.branch = 'ALL'; state.attState.dept = 'ALL'; state.attState.search = ''; }
 };
