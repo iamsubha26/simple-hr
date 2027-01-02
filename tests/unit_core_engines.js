@@ -284,7 +284,7 @@ test('Company Department CRUD, rename cascade across employees, delete guards & 
 
 
 // 18. Frontend Boot Regression Check (prevents blank-page boot crashes)
-test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and expose core handlers', () => {
+test('Frontend Boot: all 6 scripts load without ReferenceError/TypeError and expose core handlers', () => {
   const vm = require('node:vm');
   const htmlSrc = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
   const idSet = new Set();
@@ -329,13 +329,14 @@ test('Frontend Boot: all 5 scripts load without ReferenceError/TypeError and exp
   };
   sandbox.window = sandbox; sandbox.self = sandbox;
   const ctx = vm.createContext(sandbox);
-  for (const rel of ['app/lib/payroll_math.js', 'app/public/modules_extra.js', 'app/public/ai_sentinel_ui.js', 'app/public/cloud_sync_ui.js', 'app/public/app.js']) {
+  for (const rel of ['app/lib/payroll_math.js', 'app/public/modules_extra.js', 'app/public/ai_sentinel_ui.js', 'app/public/cloud_sync_ui.js', 'app/public/local_share_ui.js', 'app/public/app.js']) {
     vm.runInContext(fs.readFileSync(path.join(PAYROLL_ROOT, rel), 'utf8'), ctx, { filename: rel });
   }
   assert.equal(typeof sandbox.openEmployeeDrawer, 'function', 'openEmployeeDrawer must be defined');
   assert.equal(typeof sandbox.openPayslip, 'function', 'openPayslip must be defined');
   assert.equal(typeof sandbox.downloadPayslipPDF, 'function', 'downloadPayslipPDF must be defined');
   assert.equal(typeof sandbox.render, 'function', 'render must be defined');
+  assert.equal(typeof sandbox.LOCAL_SHARE_UI?.renderView, 'function', 'LOCAL_SHARE_UI must be defined');
 });
 
 // 18b. Employee Bulk Export All 27 Columns & Existing Staff Bulk Update (Code Rename, Swap, Masked PII, Payroll Sync)
@@ -842,6 +843,24 @@ async function testEmployeeBulkEngine() {
 
     passed += 1;
     console.log('  [PASS] cloud_sync: beginner auto-scan credentials.json & smartSyncFolder roundtrip');
+
+    // 17. Local Share Engine: mDNS packet builder/parser, UA parser, classifier & CSV export
+    const lse = require(path.join(PAYROLL_ROOT, 'app', 'lib', 'local_share_engine'));
+    const mdnsPkt = lse.buildMdnsAResponse('hr.local', '192.168.1.50', 120);
+    assert.ok(Buffer.isBuffer(mdnsPkt) && mdnsPkt.length > 20, 'mDNS A response buffer must build');
+    assert.equal(mdnsPkt[mdnsPkt.length - 4], 192);
+    assert.equal(mdnsPkt[mdnsPkt.length - 1], 50);
+    assert.equal(lse.parseUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Safari/604.1'), 'iPhone · Safari');
+    assert.equal(lse.classifyRequest('POST', '/api/save', 200).category, 'write');
+    assert.equal(lse.classifyRequest('POST', '/api/auth/login', 401).category, 'auth');
+    const lsStatus = lse.getLocalShareStatus();
+    assert.equal(lsStatus.hostname, 'hr.local');
+    assert.equal(lsStatus.enabled, false);
+    const csvOut = lse.exportLocalShareLogsCsv();
+    assert.ok(csvOut.includes('Timestamp,IP Address,Device,User,Role,Category,Action'), 'CSV header must exist');
+
+    passed += 1;
+    console.log('  [PASS] local_share_engine: mDNS packet, UA/request classifier, status & CSV export');
 
     console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);
   } finally {

@@ -81,6 +81,15 @@ const {
   exportReportPdf,
   exportReportJson
 } = require('./lib/report_engine');
+const {
+  enableLocalShare,
+  disableLocalShare,
+  getLocalShareStatus,
+  getLocalShareLogs,
+  clearLocalShareLogs,
+  exportLocalShareLogsCsv,
+  shutdownLocalShare
+} = require('./lib/local_share_engine');
 
 const HOST = process.env.HRMS_HOST || '127.0.0.1';
 const PORT = Number(process.env.HRMS_PORT || 4321);
@@ -183,7 +192,7 @@ function requireAuth(req, res, perm = null, requireCsrfToken = false) {
   return sess;
 }
 
-const server = http.createServer(async (req, res) => {
+async function handleRequest(req, res) {
   const url = new URL(req.url, `http://${HOST}:${PORT}`);
   const pathname = url.pathname;
   const clientIp = req.socket.remoteAddress || '127.0.0.1';
@@ -1714,6 +1723,86 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, config });
     }
 
+    // 12c. Zero-Config One-Click Local Network Share (hr.local + Live Activity & Log History)
+    if (req.method === 'GET' && pathname === '/api/local-share/status') {
+      const sess = requireAuth(req, res, 'manage_backups');
+      if (!sess) return;
+      return sendJson(res, 200, { ok: true, status: getLocalShareStatus() });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/local-share/enable') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      const out = await enableLocalShare({
+        requestHandler: handleRequest,
+        primaryPort: PORT,
+        actor: sess.user.username,
+        role: sess.user.role,
+        getSessionUser: (r) => getSessionFromRequest(r)?.user || null
+      });
+      if (out.ok) {
+        appendAudit({
+          actor: sess.user.username,
+          role: sess.user.role,
+          action: 'local_share_enabled',
+          entity_type: 'local_share',
+          details: `Enabled Local Share on ${out.status?.primary_url || 'hr.local'}`
+        });
+      }
+      return sendJson(res, out.ok ? 200 : 400, out);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/local-share/disable') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      const out = await disableLocalShare({ actor: sess.user.username, role: sess.user.role });
+      appendAudit({
+        actor: sess.user.username,
+        role: sess.user.role,
+        action: 'local_share_disabled',
+        entity_type: 'local_share',
+        details: 'Disabled Local Share (network access closed)'
+      });
+      return sendJson(res, 200, out);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/local-share/logs') {
+      const sess = requireAuth(req, res, 'manage_backups');
+      if (!sess) return;
+      const search = url.searchParams.get('search') || '';
+      const category = url.searchParams.get('category') || 'ALL';
+      const limit = Number(url.searchParams.get('limit') || 250);
+      return sendJson(res, 200, getLocalShareLogs({ search, category, limit }));
+    }
+
+    if (req.method === 'POST' && pathname === '/api/local-share/logs/clear') {
+      const sess = requireAuth(req, res, 'manage_backups', true);
+      if (!sess) return;
+      const out = clearLocalShareLogs({ actor: sess.user.username, role: sess.user.role });
+      appendAudit({
+        actor: sess.user.username,
+        role: sess.user.role,
+        action: 'local_share_logs_cleared',
+        entity_type: 'local_share',
+        details: 'Cleared Local Share activity log history'
+      });
+      return sendJson(res, 200, out);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/local-share/logs/export') {
+      const sess = requireAuth(req, res, 'manage_backups');
+      if (!sess) return;
+      const csv = exportLocalShareLogsCsv();
+      const stamp = new Date().toISOString().slice(0, 10);
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="SimpleHR_LocalShare_Logs_${stamp}.csv"`,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff'
+      });
+      return res.end(csv);
+    }
+
     // 13. Guard against path traversal & unknown /api/* routes
     if (req.url.includes('..') || pathname.includes('..')) {
       return sendJson(res, 403, { ok: false, error: 'Forbidden path' });
@@ -1747,7 +1836,9 @@ const server = http.createServer(async (req, res) => {
     console.error(`[HRMS 500] ${errorId} ${req.method} ${pathname}:`, err && err.stack ? err.stack : err);
     return sendJson(res, 500, { ok: false, error: 'Internal server error', error_id: errorId });
   }
-});
+}
+
+const server = http.createServer(handleRequest);
 
 // Slowloris & Socket Exhaustion Timeouts
 server.headersTimeout = 15000;
@@ -1760,6 +1851,11 @@ function gracefulShutdown(signal, exitCode = 0) {
   if (_shuttingDown) return;
   _shuttingDown = true;
   console.log(`[HRMS] Graceful shutdown initiated (${signal})...`);
+  try {
+    shutdownLocalShare();
+  } catch (lsErr) {
+    console.warn('[HRMS] Local Share shutdown skipped:', lsErr.message);
+  }
   try {
     appendAudit({
       actor: 'system',

@@ -5026,6 +5026,7 @@ const VIEW_TITLES = {
   operations: 'Loans & Bank Matching',
   company: 'Company & Branches',
   settings: 'Payroll Rules',
+  local_share: 'Local Share',
   qa: 'Backups & Access'
 };
 const VALID_VIEWS = new Set(Object.keys(VIEW_TITLES));
@@ -5070,6 +5071,8 @@ async function navigateToView(view, { push = true, resetSearch = true } = {}) {
     if (resetSearch) state.search = '';
     if (target === 'ai' && window.AI_SENTINEL) {
       await window.AI_SENTINEL.loadHubData();
+    } else if (target === 'local_share' && window.LOCAL_SHARE_UI) {
+      await window.LOCAL_SHARE_UI.loadData();
     } else if (window.HRMS_V2 && (target === 'compliance' || target === 'qa' || target === 'operations' || target === 'reports')) {
       await window.HRMS_V2.loadViewData(target);
     }
@@ -5113,6 +5116,7 @@ function render() {
   else if (state.view === 'operations' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderOperationsView();
   else if (state.view === 'company' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderCompanyView();
   else if (state.view === 'settings') root.innerHTML = renderSettings();
+  else if (state.view === 'local_share' && window.LOCAL_SHARE_UI) root.innerHTML = window.LOCAL_SHARE_UI.renderView();
   else if (state.view === 'qa' && window.HRMS_V2) root.innerHTML = window.HRMS_V2.renderGovernanceView();
 
   if (!sameView) {
@@ -5125,7 +5129,9 @@ function render() {
   animateKPIs();
   bindEvents();
   if (state.view === 'ai' && window.AI_SENTINEL) window.AI_SENTINEL.wireHubView();
+  if (state.view === 'local_share' && window.LOCAL_SHARE_UI) window.LOCAL_SHARE_UI.bindEvents();
   window.AI_SENTINEL?.onViewChanged?.(state.view);
+  window.LOCAL_SHARE_UI?.onViewChanged?.(state.view);
   enhanceWideTables(root);
   if (sameView) {
     if (savedScrolls.length) {
