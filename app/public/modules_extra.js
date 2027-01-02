@@ -726,11 +726,15 @@ window.HRMS_V2 = (() => {
 
   function openEmployee360(empId) {
     clear360Timers();
-    const e = window.getEmpMap().get(empId);
+    const emap = window.getEmpMap();
+    const e = emap.get(empId)
+      || emap.get(String(empId))
+      || (window.state.store?.employees || []).find((x) => String(x.id) === String(empId));
     if (!e) {
       showToast('Employee record not found');
       return;
     }
+    empId = e.id;
     active360EmpId = empId;
 
     const statusStr = String(e.status || 'active').toLowerCase();

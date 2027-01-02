@@ -100,7 +100,7 @@ window.UI_LOADER = (() => {
       return `<div class="boot-loader-card" role="status" aria-live="polite" aria-busy="true">
         <div class="boot-loader-head">
           <div class="boot-brand-ring" aria-hidden="true">
-            <img src="/favicon.png?v=84" alt="" class="boot-brand-logo" />
+            <img src="/favicon.png?v=85" alt="" class="boot-brand-logo" />
           </div>
           <div class="boot-loader-copy">
             <div class="boot-loader-title">${safe(title)}</div>
@@ -6218,7 +6218,7 @@ function bindEvents() {
   // v2.0 Hooks: 4-Step Wizard, Employee 360°, Saved Views & Extra Modules
   bind('btn-open-wizard', 'onclick', () => window.HRMS_V2?.openPayrollWizard());
   document.querySelectorAll('[data-emp-360]').forEach((b) => {
-    b.onclick = () => window.HRMS_V2?.openEmployee360(b.dataset.emp360);
+    b.onclick = () => window.HRMS_V2?.openEmployee360(b.getAttribute('data-emp-360'));
   });
   document.querySelectorAll('[data-saved-view]').forEach((b) => {
     b.onclick = () => {
@@ -6246,7 +6246,7 @@ function bindEvents() {
   document.querySelectorAll('.emp-mcard[data-mcard-360]').forEach((card) => {
     card.addEventListener('click', (ev) => {
       if (ev.target.closest('button, input, label, a, select')) return;
-      const id = card.dataset.mcard360;
+      const id = card.getAttribute('data-mcard-360');
       if (id && window.HRMS_V2?.openEmployee360) window.HRMS_V2.openEmployee360(id);
     });
   });

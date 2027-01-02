@@ -326,17 +326,17 @@ function listJsFiles(dir, out = []) {
   // 4. QC TEAM LEADER (ZERO-DEFECT RELEASE GATE)
   // =========================================================================
   console.log(`\n[4/4] ${pillars.qc.name}`);
-  await check('qc', 'index.html cache-busting (?v=84), Desktop Colorful UI + Aurora Loader, Mobile Liquid Glass dock & zero biometric scripts', () => {
+  await check('qc', 'index.html cache-busting (?v=85), Desktop Colorful UI + Aurora Loader, Mobile Liquid Glass dock & zero biometric scripts', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
     const css = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'styles.css'), 'utf8');
     const appJs = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'app.js'), 'utf8');
-    assert.ok(html.includes('styles.css?v=84') && html.includes('payroll_math.js?v=84') && html.includes('modules_extra.js?v=84') && html.includes('ai_sentinel_ui.js?v=84') && html.includes('cloud_sync_ui.js?v=84') && html.includes('local_share_ui.js?v=84') && html.includes('app.js?v=84'));
+    assert.ok(html.includes('styles.css?v=85') && html.includes('payroll_math.js?v=85') && html.includes('modules_extra.js?v=85') && html.includes('ai_sentinel_ui.js?v=85') && html.includes('cloud_sync_ui.js?v=85') && html.includes('local_share_ui.js?v=85') && html.includes('app.js?v=85'));
     assert.ok(html.includes('viewport-fit=cover') && html.includes('id="mobile-bottom-dock"') && html.includes('boot-brand-ring'));
     assert.ok(css.includes('.dash-hero') && css.includes('.kpi-accent-emerald') && css.includes('.top-loader.finishing'));
     assert.ok(appJs.includes('withButton') && appJs.includes('dash-hero') && appJs.includes('dashTrendStroke'));
     assert.ok(html.includes('id="btn-nav-back"') && html.includes('id="breadcrumb-bar"') && html.includes('id="btn-mobile-menu"') && html.includes('id="rail-backdrop"'));
     assert.ok(!html.includes('biometric_hub_ui.js') && !html.includes('data-view="biometric"'));
-    return 'All assets aligned on ?v=84 + Desktop Colorful UI & Aurora Loader + Mobile Liquid Glass Dock wired';
+    return 'All assets aligned on ?v=85 + Desktop Colorful UI & Aurora Loader + Mobile Liquid Glass Dock wired';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
@@ -525,7 +525,7 @@ function listJsFiles(dir, out = []) {
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=84') && html.includes('icon-192.png?v=84') && html.includes('manifest.json?v=84') && html.includes('v3.7 Final Build'));
+    assert.ok(html.includes('favicon.png?v=85') && html.includes('icon-192.png?v=85') && html.includes('manifest.json?v=85') && html.includes('v3.7 Final Build'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');
