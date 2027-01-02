@@ -347,13 +347,13 @@
               </div>
               ${(st.all_urls && st.all_urls.length ? st.all_urls : (st.fallback_url ? [{ iface: st.lan_interface || 'LAN', ip: st.lan_ip, is_default: true, https_url: st.https_active ? `https://${st.lan_ip}:${st.https_port}` : '', http_url: `http://${st.lan_ip}:${st.lan_port}` }] : [])).map((u) => `
                 <div class="ls-url-box">
-                  <div class="ls-url-lbl">Direct LAN IP — ${esc(u.iface)}${u.is_default ? ' (Active Router)' : ''}</div>
+                  <div class="ls-url-lbl">${u.is_default ? `Direct LAN IP — ${esc(u.iface)} (Active Router · Recommended)` : `Secondary Network — ${esc(u.iface)} (Other Subnet)`}</div>
                   <div class="ls-url-row">
                     <a href="${esc(st.https_active ? u.https_url : u.http_url)}" target="_blank" rel="noopener noreferrer" class="ls-url-link mono">${esc(st.https_active ? u.https_url : u.http_url)}</a>
                     <button type="button" class="btn btn-sm" data-ls-copy="${esc(st.https_active ? u.https_url : u.http_url)}" data-ls-copy-label="LAN IP URL">Copy</button>
                   </div>
                   <div class="ls-url-meta">
-                    ${st.https_active ? `HTTP: <span class="mono">${esc(u.http_url)}</span> · ` : ''}Works on every Android/iPhone even if router blocks .local
+                    ${st.https_active ? `HTTP: <span class="mono">${esc(u.http_url)}</span> · ` : ''}${u.is_default ? 'Works on every phone/PC on your main Wi-Fi router' : 'Only for devices connected to this secondary subnet'}
                   </div>
                 </div>
               `).join('')}

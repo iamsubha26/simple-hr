@@ -444,7 +444,12 @@ function parseMdnsQuestions(msg) {
 function startPureNodeMdns(hostname, primaryIp, allIps = []) {
   return new Promise((resolve) => {
     try {
-      const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      let sock;
+      try {
+        sock = dgram.createSocket({ type: 'udp4', reuseAddr: true, reusePort: true });
+      } catch (rpErr) {
+        sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      }
       let settled = false;
       const finish = (ok, note) => {
         if (settled) return;
@@ -457,15 +462,20 @@ function startPureNodeMdns(hostname, primaryIp, allIps = []) {
           finish(false, err.code || err.message);
         }
       });
-      sock.on('message', (msg) => {
+      sock.on('message', (msg, rinfo) => {
         const questions = parseMdnsQuestions(msg);
         const target = hostname.toLowerCase();
         if (questions.includes(target)) {
           const pkt = buildMdnsAResponse(hostname, primaryIp, 120);
           if (pkt) {
             sock.send(pkt, 0, pkt.length, MDNS_PORT, MDNS_ADDR, (sendErr) => {
-              if (sendErr) console.warn('[LocalShare] mDNS reply error:', sendErr.message);
+              if (sendErr) console.warn('[LocalShare] mDNS multicast reply error:', sendErr.message);
             });
+            if (rinfo && rinfo.address && rinfo.port) {
+              sock.send(pkt, 0, pkt.length, rinfo.port, rinfo.address, (uErr) => {
+                if (uErr) console.warn('[LocalShare] mDNS unicast reply error:', uErr.message);
+              });
+            }
           }
         }
       });
@@ -527,20 +537,15 @@ function spawnMdnsHelper(cmd, args, label) {
   });
 }
 
-async function startNativeMdnsProcess(hostname, ipv4, httpPort, httpsPort, httpsActive, allIfaces = []) {
+async function startNativeMdnsProcess(hostname, ipv4, httpPort, httpsPort, httpsActive) {
   if (process.platform === 'darwin') {
-    const procs = [];
-    const targets = allIfaces.length ? allIfaces : [{ name: 'lan', address: ipv4 }];
-    for (const t of targets) {
-      const svcName = targets.length > 1 ? `Simple HR (${t.name})` : 'Simple HR';
-      const res = await spawnMdnsHelper(
-        '/usr/bin/dns-sd',
-        ['-P', svcName, httpsActive ? '_https._tcp' : '_http._tcp', 'local', String(httpsActive ? httpsPort : httpPort), hostname, t.address, 'path=/'],
-        'Apple Bonjour (dns-sd)'
-      );
-      if (res.ok && res.proc) procs.push(res.proc);
-    }
-    return { ok: procs.length > 0, procs, label: 'Apple Bonjour (dns-sd)' };
+    // Register ONLY the active default-route LAN IP so mDNSResponder has a single clean A record with zero name conflict
+    const res = await spawnMdnsHelper(
+      '/usr/bin/dns-sd',
+      ['-P', 'Simple HR', httpsActive ? '_https._tcp' : '_http._tcp', 'local', String(httpsActive ? httpsPort : httpPort), hostname, ipv4, 'path=/'],
+      'Apple Bonjour (dns-sd)'
+    );
+    return { ok: res.ok, procs: res.proc ? [res.proc] : [], label: 'Apple Bonjour (dns-sd)' };
   }
   if (process.platform === 'linux') {
     const av = await spawnMdnsHelper('avahi-publish', ['-a', '-R', hostname, ipv4], 'Avahi mDNS (avahi-publish)');
@@ -774,26 +779,27 @@ async function enableLocalShare({ requestHandler, primaryPort = 4321, actor = 'a
   runtime.port80Active = p80.ok;
   runtime.port80Server = p80.server;
 
-  // 4. Start zero-config mDNS advertisement for hr.local across all active LAN interfaces
-  const boundIfaces = ifaces.filter((i) => boundIps.includes(i.address));
-  const nativeMdns = await startNativeMdnsProcess(hostname, lanIp, boundHttpPort, boundHttpsPort, httpsActive, boundIfaces);
-  if (nativeMdns.ok) {
-    runtime.mdnsProcs = nativeMdns.procs;
+  // 4. Start zero-config mDNS advertisement for hr.local -> active default-route LAN IP (both native Bonjour + pure-Node UDP 5353 responder)
+  const nativeMdns = await startNativeMdnsProcess(hostname, lanIp, boundHttpPort, boundHttpsPort, httpsActive);
+  const pureMdns = await startPureNodeMdns(hostname, lanIp, [lanIp]);
+  if (nativeMdns.ok) runtime.mdnsProcs = nativeMdns.procs;
+  if (pureMdns.ok) runtime.mdnsSocket = pureMdns.socket;
+  if (nativeMdns.ok && pureMdns.ok) {
+    runtime.mdnsActive = true;
+    runtime.mdnsMethod = `${nativeMdns.label} + UDP 5353`;
+    runtime.mdnsNote = `Advertising ${hostname} → ${lanIp} (${chosen.name}) via Bonjour + built-in mDNS`;
+  } else if (nativeMdns.ok) {
     runtime.mdnsActive = true;
     runtime.mdnsMethod = nativeMdns.label;
-    runtime.mdnsNote = `Advertising ${hostname} → ${boundIps.join(' & ')} via ${nativeMdns.label}`;
+    runtime.mdnsNote = `Advertising ${hostname} → ${lanIp} (${chosen.name}) via ${nativeMdns.label}`;
+  } else if (pureMdns.ok) {
+    runtime.mdnsActive = true;
+    runtime.mdnsMethod = pureMdns.note;
+    runtime.mdnsNote = `Advertising ${hostname} → ${lanIp} (${chosen.name}) via ${pureMdns.note}`;
   } else {
-    const pureMdns = await startPureNodeMdns(hostname, lanIp, allIps);
-    if (pureMdns.ok) {
-      runtime.mdnsSocket = pureMdns.socket;
-      runtime.mdnsActive = true;
-      runtime.mdnsMethod = pureMdns.note;
-      runtime.mdnsNote = `Advertising ${hostname} → ${lanIp} (${chosen.name}) via ${pureMdns.note}`;
-    } else {
-      runtime.mdnsActive = false;
-      runtime.mdnsMethod = 'Direct IP';
-      runtime.mdnsNote = `mDNS unavailable (${pureMdns.note || 'OS restricted'}); use direct LAN URL`;
-    }
+    runtime.mdnsActive = false;
+    runtime.mdnsMethod = 'Direct IP';
+    runtime.mdnsNote = `mDNS unavailable (${pureMdns.note || 'OS restricted'}); use Direct LAN IP ${lanIp}`;
   }
 
   const sessionId = `ls_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
