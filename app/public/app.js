@@ -1,45 +1,114 @@
 'use strict';
 
-// v2.14 Global UI Loader (Slim Top Progress Bar + Reusable Skeleton Shimmer)
+// v3.8 Global UI Loader (Aurora Top Progress Bar + Branded Contextual Skeletons + Button Busy Guard)
 window.UI_LOADER = (() => {
   let activeCount = 0;
+  let delayTimer = null;
+  let finishTimer = null;
   let safetyTimer = null;
   const getBar = () => document.getElementById('global-top-loader');
+  const showBar = () => {
+    const bar = getBar();
+    if (!bar) return;
+    clearTimeout(finishTimer);
+    bar.classList.remove('finishing');
+    bar.classList.add('active');
+    bar.setAttribute('aria-hidden', 'false');
+  };
+  const finishBar = () => {
+    const bar = getBar();
+    if (!bar) return;
+    if (!bar.classList.contains('active')) return;
+    bar.classList.add('finishing');
+    clearTimeout(finishTimer);
+    finishTimer = setTimeout(() => {
+      if (activeCount === 0) {
+        bar.classList.remove('active', 'finishing');
+        bar.setAttribute('aria-hidden', 'true');
+      }
+    }, 260);
+  };
   return {
-    start() {
+    start(immediate = false) {
       activeCount += 1;
-      const bar = getBar();
-      if (bar) bar.classList.add('active');
+      clearTimeout(finishTimer);
+      if (immediate) {
+        clearTimeout(delayTimer);
+        showBar();
+      } else if (activeCount === 1) {
+        clearTimeout(delayTimer);
+        delayTimer = setTimeout(() => {
+          if (activeCount > 0) showBar();
+        }, 110);
+      }
       clearTimeout(safetyTimer);
       safetyTimer = setTimeout(() => {
         activeCount = 0;
-        const b = getBar();
-        if (b) b.classList.remove('active');
-      }, 10000);
+        clearTimeout(delayTimer);
+        finishBar();
+      }, 12000);
     },
     done() {
       activeCount = Math.max(0, activeCount - 1);
       if (activeCount === 0) {
+        clearTimeout(delayTimer);
         clearTimeout(safetyTimer);
-        const bar = getBar();
-        if (bar) setTimeout(() => { if (activeCount === 0) bar.classList.remove('active'); }, 140);
+        finishBar();
       }
     },
-    renderSkeleton(title = 'Loading workspace…', subtitle = 'Fetching live records from local storage.') {
+    async withButton(btn, asyncFn) {
+      if (!btn || typeof asyncFn !== 'function') return typeof asyncFn === 'function' ? asyncFn() : undefined;
+      if (btn.getAttribute('aria-busy') === 'true') return undefined;
+      const prevDisabled = btn.disabled;
+      btn.setAttribute('aria-busy', 'true');
+      btn.disabled = true;
+      this.start();
+      try {
+        return await asyncFn();
+      } finally {
+        btn.removeAttribute('aria-busy');
+        btn.disabled = prevDisabled;
+        this.done();
+      }
+    },
+    renderSkeleton(title = 'Loading workspace…', subtitle = 'Fetching live records from local storage.', variant = 'dashboard') {
       const safe = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      return `<div class="boot-loader-card">
+      let bodyHtml = '';
+      if (variant === 'table') {
+        bodyHtml = `<div class="skel-table">
+          <div class="skel-table-head"><div class="skel-line w-30"></div><div class="skel-line w-20"></div></div>
+          ${[1, 2, 3, 4, 5].map(() => `<div class="skel-table-row"><div class="skel-line w-30"></div><div class="skel-line w-20"></div><div class="skel-line w-20"></div><div class="skel-line w-15"></div></div>`).join('')}
+        </div>`;
+      } else if (variant === 'cards') {
+        bodyHtml = `<div class="skel-grid">
+          <div class="skel-card skel-accent-emerald"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
+          <div class="skel-card skel-accent-indigo"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
+          <div class="skel-card skel-accent-violet"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
+        </div>`;
+      } else {
+        bodyHtml = `<div class="skel-grid skel-grid-4">
+          <div class="skel-card skel-accent-emerald"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
+          <div class="skel-card skel-accent-indigo"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
+          <div class="skel-card skel-accent-violet"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
+          <div class="skel-card skel-accent-amber"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
+        </div>
+        <div class="skel-split">
+          <div class="skel-panel"><div class="skel-line w-40"></div><div class="skel-chart-block"></div></div>
+          <div class="skel-panel"><div class="skel-line w-40"></div><div class="skel-line w-75"></div><div class="skel-line w-60"></div><div class="skel-line w-75"></div></div>
+        </div>`;
+      }
+      return `<div class="boot-loader-card" role="status" aria-live="polite" aria-busy="true">
         <div class="boot-loader-head">
-          <div class="ui-spinner" aria-hidden="true"></div>
-          <div>
+          <div class="boot-brand-ring" aria-hidden="true">
+            <img src="/favicon.png?v=84" alt="" class="boot-brand-logo" />
+          </div>
+          <div class="boot-loader-copy">
             <div class="boot-loader-title">${safe(title)}</div>
             <div class="boot-loader-sub">${safe(subtitle)}</div>
           </div>
+          <span class="boot-status-pill"><span class="boot-status-dot" aria-hidden="true"></span>Loading</span>
         </div>
-        <div class="skel-grid">
-          <div class="skel-card"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
-          <div class="skel-card"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
-          <div class="skel-card"><div class="skel-line w-40"></div><div class="skel-line w-75 lg"></div><div class="skel-line w-60"></div></div>
-        </div>
+        ${bodyHtml}
       </div>`;
     }
   };
@@ -681,6 +750,9 @@ function renderDashboard() {
   const prevBank = prevYm ? state.store.payroll_months[prevYm].records.reduce((s, r) => s + Number(r.in_hand_bank || 0), 0) : null;
   const momDelta = prevBank !== null ? totalBank - prevBank : null;
 
+  const compTitle = state.store?.company?.name || state.store?.meta?.company_name || 'Simple HR Workspace';
+  const paidCount = recs.filter((r) => r.payment_status === 'paid').length;
+  const activeBranches = getActiveBranches();
   return `
     <div class="view">
       ${alerts.length > 0 ? `
@@ -693,70 +765,117 @@ function renderDashboard() {
           `).join('')}
         </div>
       ` : ''}
-      <div class="toolbar" style="margin-bottom:14px">
-        <div class="toolbar-group">
-          <label for="dash-month" style="font-size:12.5px;font-weight:600;color:var(--muted)">Viewing Month</label>
-          <select id="dash-month">
-            ${months.map((m) => `<option value="${m}" ${m === latestYm ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}
-          </select>
-          ${momDelta !== null ? `<span class="badge ${momDelta >= 0 ? 'badge-info' : 'badge-pass'}">MoM Variance vs ${monthLabel(prevYm)}: ${momDelta >= 0 ? '+' : ''}${fmtINR(momDelta)}</span>` : ''}
+
+      <section class="dash-hero">
+        <div class="dash-hero-top">
+          <div class="dash-hero-copy">
+            <span class="dash-hero-eyebrow">Payroll Command Center &middot; ${esc(activeBranches.length)} Branch${activeBranches.length === 1 ? '' : 'es'}</span>
+            <h2 class="dash-hero-title">${esc(compTitle)}</h2>
+            <div class="dash-hero-meta">
+              <label for="dash-month" class="dash-month-lbl">Viewing Month</label>
+              <select id="dash-month" class="dash-month-select">
+                ${months.map((m) => `<option value="${m}" ${m === latestYm ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}
+              </select>
+              ${momDelta !== null ? `<span class="dash-mom-pill ${momDelta >= 0 ? 'mom-up' : 'mom-down'}">MoM vs ${monthLabel(prevYm)}: ${momDelta >= 0 ? '+' : ''}${fmtINR(momDelta)}</span>` : ''}
+              <span class="dash-ready-pill">${paidCount}/${recs.length} Paid</span>
+            </div>
+          </div>
+          <div class="dash-hero-actions">
+            <button type="button" class="btn dash-hero-btn" id="btn-open-wizard">4-Step Payroll Wizard</button>
+            <button type="button" class="btn dash-hero-btn" id="btn-go-payroll">Open Monthly Calculator</button>
+            <button type="button" class="btn btn-primary dash-hero-cta" id="btn-new-month">+ Start New Month</button>
+          </div>
         </div>
-        <div class="toolbar-group">
-          <button type="button" class="btn" id="btn-open-wizard">4-Step Payroll Wizard</button>
-          <button type="button" class="btn" id="btn-go-payroll">Open Monthly Calculator</button>
-          <button type="button" class="btn btn-primary" id="btn-new-month">+ Start New Month</button>
-        </div>
-      </div>
+      </section>
 
       <section class="kpi-row">
-        <div class="card kpi-card">
-          <div class="kpi-label">Employees Paid (${monthLabel(latestYm)})</div>
+        <div class="card kpi-card kpi-accent-emerald">
+          <div class="kpi-head-row">
+            <div class="kpi-label">Employees Paid (${monthLabel(latestYm)})</div>
+            <span class="kpi-icon-badge kpi-ic-emerald" aria-hidden="true">&#9787;</span>
+          </div>
           <div class="kpi-value" data-count="${recs.length}">0</div>
-          <div class="kpi-note">${holds} on hold · ${missingBank} missing bank/IFSC</div>
+          <div class="kpi-note">${holds} on hold &middot; ${missingBank} missing bank/IFSC</div>
         </div>
-        <div class="card kpi-card">
-          <div class="kpi-label">Total In-Hand Bank Pay</div>
+        <div class="card kpi-card kpi-accent-indigo">
+          <div class="kpi-head-row">
+            <div class="kpi-label">Total In-Hand Bank Pay</div>
+            <span class="kpi-icon-badge kpi-ic-indigo" aria-hidden="true">&#8377;</span>
+          </div>
           <div class="kpi-value" data-count="${totalBank}" data-money="1">₹0</div>
           <div class="kpi-note">Exact net payout after advances &amp; increments</div>
         </div>
-        <div class="card kpi-card">
-          <div class="kpi-label">Total Company Cost</div>
+        <div class="card kpi-card kpi-accent-violet">
+          <div class="kpi-head-row">
+            <div class="kpi-label">Total Company Cost</div>
+            <span class="kpi-icon-badge kpi-ic-violet" aria-hidden="true">&#9670;</span>
+          </div>
           <div class="kpi-value" data-count="${totalComp}" data-money="1">₹0</div>
           <div class="kpi-note">Includes Employer PF + ESI contributions</div>
         </div>
-        <div class="card kpi-card">
-          <div class="kpi-label">History Loaded</div>
+        <div class="card kpi-card kpi-accent-amber">
+          <div class="kpi-head-row">
+            <div class="kpi-label">History Loaded</div>
+            <span class="kpi-icon-badge kpi-ic-amber" aria-hidden="true">&#9733;</span>
+          </div>
           <div class="kpi-value" data-count="${months.length}">0</div>
           <div class="kpi-note">Payroll months in this workspace</div>
         </div>
       </section>
 
       <section class="grid-2" style="margin-top:16px">
-        <div class="card">
-          <h2>Monthly Bank Payout Trend</h2>
-          <p class="sub">Hover any point to inspect that month's total net payout.</p>
-          <svg viewBox="0 0 ${w} ${h}" class="chart-box" role="img" aria-label="11-Month Payroll Payout Trend">
-            <path d="${areaPath}" fill="rgba(15, 81, 50, 0.10)"></path>
-            <path d="${linePath}" fill="none" stroke="#0F5132" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"></path>
+        <div class="card dash-chart-card">
+          <div class="card-head-accent">
+            <div>
+              <h2>Monthly Bank Payout Trend</h2>
+              <p class="sub">Hover any point to inspect that month's total net payout.</p>
+            </div>
+            <span class="badge badge-info">${months.length} Mo</span>
+          </div>
+          <svg viewBox="0 0 ${w} ${h}" class="chart-box" role="img" aria-label="Monthly Payroll Payout Trend">
+            <defs>
+              <linearGradient id="dashTrendStroke" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#059669"></stop>
+                <stop offset="52%" stop-color="#0891B2"></stop>
+                <stop offset="100%" stop-color="#4F46E5"></stop>
+              </linearGradient>
+              <linearGradient id="dashTrendArea" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#10B981" stop-opacity="0.24"></stop>
+                <stop offset="65%" stop-color="#06B6D4" stop-opacity="0.08"></stop>
+                <stop offset="100%" stop-color="#4F46E5" stop-opacity="0.01"></stop>
+              </linearGradient>
+            </defs>
+            <line x1="${pad}" y1="${pad}" x2="${w - pad}" y2="${pad}" stroke="currentColor" stroke-opacity="0.08" stroke-dasharray="3 4"></line>
+            <line x1="${pad}" y1="${(h / 2).toFixed(1)}" x2="${w - pad}" y2="${(h / 2).toFixed(1)}" stroke="currentColor" stroke-opacity="0.08" stroke-dasharray="3 4"></line>
+            <line x1="${pad}" y1="${h - pad}" x2="${w - pad}" y2="${h - pad}" stroke="currentColor" stroke-opacity="0.12"></line>
+            <path d="${areaPath}" fill="url(#dashTrendArea)"></path>
+            <path d="${linePath}" fill="none" stroke="url(#dashTrendStroke)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"></path>
             ${pts.map((p) => `
-              <circle cx="${p.x}" cy="${p.y}" r="${p.ym === latestYm ? 5.5 : 3.5}" fill="${p.ym === latestYm ? '#0F5132' : '#fff'}" stroke="#0F5132" stroke-width="2">
+              ${p.ym === latestYm ? `<circle cx="${p.x}" cy="${p.y}" r="10" fill="rgba(16, 185, 129, 0.20)"></circle>` : ''}
+              <circle cx="${p.x}" cy="${p.y}" r="${p.ym === latestYm ? 5.5 : 3.8}" fill="${p.ym === latestYm ? '#059669' : '#fff'}" stroke="${p.ym === latestYm ? '#047857' : '#0891B2'}" stroke-width="2.2">
                 <title>${monthLabel(p.ym)}: ${fmtINR(p.total)}</title>
               </circle>
-              <text x="${p.x}" y="${h - 8}" text-anchor="middle" font-size="11" fill="#6B7280">${p.label}</text>
+              <text x="${p.x}" y="${h - 8}" text-anchor="middle" font-size="11" fill="currentColor" fill-opacity="0.65">${p.label}</text>
             `).join('')}
           </svg>
         </div>
 
-        <div class="card">
-          <h2>Branch Payout Breakdown (${monthLabel(latestYm)})</h2>
-          <p class="sub">Real-time split across your operating branches.</p>
-          ${getActiveBranches().map((b) => {
+        <div class="card dash-branch-card">
+          <div class="card-head-accent">
+            <div>
+              <h2>Branch Payout Breakdown (${monthLabel(latestYm)})</h2>
+              <p class="sub">Real-time split across your operating branches.</p>
+            </div>
+            <span class="badge badge-pass">${activeBranches.length} Active</span>
+          </div>
+          ${activeBranches.map((b, idx) => {
             const pct = Math.round((branchTotals[b] / maxBranch) * 100);
+            const sharePct = totalBank > 0 ? Math.round((branchTotals[b] / totalBank) * 100) : 0;
             const cnt = recs.filter((r) => r.branch === b).length;
             return `
               <div class="bar-row">
-                <div class="bar-head"><span><strong>${b}</strong> (${cnt} staff)</span><span class="num">${fmtINR(branchTotals[b])}</span></div>
-                <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+                <div class="bar-head"><span><span class="branch-dot branch-dot-${idx % 5}" aria-hidden="true"></span><strong>${esc(b)}</strong> <span class="bar-staff-meta">(${cnt} staff &middot; ${sharePct}%)</span></span><span class="num">${fmtINR(branchTotals[b])}</span></div>
+                <div class="bar-track"><div class="bar-fill bar-fill-${idx % 5}" style="width:${pct}%"></div></div>
               </div>
             `;
           }).join('')}
