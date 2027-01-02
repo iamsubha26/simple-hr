@@ -326,12 +326,13 @@ function listJsFiles(dir, out = []) {
   // 4. QC TEAM LEADER (ZERO-DEFECT RELEASE GATE)
   // =========================================================================
   console.log(`\n[4/4] ${pillars.qc.name}`);
-  await check('qc', 'index.html cache-busting (?v=82), Material 3 navigation chrome & zero biometric scripts', () => {
+  await check('qc', 'index.html cache-busting (?v=83), Mobile Liquid Glass dock, Material 3 chrome & zero biometric scripts', () => {
     const html = fs.readFileSync(path.join(PAYROLL_ROOT, 'app', 'public', 'index.html'), 'utf8');
-    assert.ok(html.includes('styles.css?v=82') && html.includes('payroll_math.js?v=82') && html.includes('modules_extra.js?v=82') && html.includes('ai_sentinel_ui.js?v=82') && html.includes('cloud_sync_ui.js?v=82') && html.includes('local_share_ui.js?v=82') && html.includes('app.js?v=82'));
+    assert.ok(html.includes('styles.css?v=83') && html.includes('payroll_math.js?v=83') && html.includes('modules_extra.js?v=83') && html.includes('ai_sentinel_ui.js?v=83') && html.includes('cloud_sync_ui.js?v=83') && html.includes('local_share_ui.js?v=83') && html.includes('app.js?v=83'));
+    assert.ok(html.includes('viewport-fit=cover') && html.includes('id="mobile-bottom-dock"'));
     assert.ok(html.includes('id="btn-nav-back"') && html.includes('id="breadcrumb-bar"') && html.includes('id="btn-mobile-menu"') && html.includes('id="rail-backdrop"'));
     assert.ok(!html.includes('biometric_hub_ui.js') && !html.includes('data-view="biometric"'));
-    return 'All assets aligned on ?v=82 + Back/Breadcrumb/Mobile Drawer + Local Share wired + zero biometric scripts';
+    return 'All assets aligned on ?v=83 + Mobile Liquid Glass Dock + Back/Breadcrumb/Drawer + Local Share wired';
   });
 
   await check('qc', 'Unified Full Data Export/Import bundle round-trip, SHA-256 tamper guard & cross-device restore verified', () => {
@@ -520,7 +521,7 @@ function listJsFiles(dir, out = []) {
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'app', 'public', 'manifest.json')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'docs', 'assets', 'simple-hr-icon.png')));
     assert.ok(fs.existsSync(path.join(PAYROLL_ROOT, 'CHANGELOG.md')));
-    assert.ok(html.includes('favicon.png?v=82') && html.includes('icon-192.png?v=82') && html.includes('manifest.json?v=82') && html.includes('v3.7 Final Build'));
+    assert.ok(html.includes('favicon.png?v=83') && html.includes('icon-192.png?v=83') && html.includes('manifest.json?v=83') && html.includes('v3.7 Final Build'));
     const lic = fs.readFileSync(path.join(PAYROLL_ROOT, 'LICENSE'), 'utf8');
     const gi = fs.readFileSync(path.join(PAYROLL_ROOT, '.gitignore'), 'utf8');
     const rd = fs.readFileSync(path.join(PAYROLL_ROOT, 'README.md'), 'utf8');

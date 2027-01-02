@@ -2106,8 +2106,70 @@ function renderEmployees() {
         </div>
       </div>
 
+      <!-- Compact 3-Layer Mobile Employee Cards (visible on phones <= 768px) -->
+      <div class="emp-mobile-cards" aria-label="Employees mobile list">
+        ${filtered.length === 0 ? `
+          <div class="emp-mcard emp-mcard-empty">
+            <div>No employees match your current filters.</div>
+            <button type="button" class="btn btn-sm" id="btn-emp-reset-empty-mob">Reset All Filters</button>
+          </div>
+        ` : filtered.map(({ e, comp }, idx) => {
+          const isCtc = comp.mode === 'ctc_reverse';
+          const parts = String(e.name || 'S').trim().split(/\s+/).filter(Boolean);
+          const initials = (parts.length >= 2 ? (parts[0][0] + parts[parts.length - 1][0]) : String(e.name || 'S').slice(0, 2)).toUpperCase();
+          const toneIdx = idx % 5;
+          const stCls = e.status === 'active' ? 'badge-pass' : e.status === 'hold' ? 'badge-warn' : 'badge-risk';
+          const ringCls = e.status === 'active' ? 'ring-active' : e.status === 'hold' ? 'ring-hold' : 'ring-left';
+          const statChips = [
+            e.pf_enabled ? 'PF' : '',
+            e.esi_enabled ? 'ESI' : '',
+            e.ptax_enabled ? 'PT' : ''
+          ].filter(Boolean);
+          return `
+            <article class="emp-mcard" data-mcard-360="${esc(e.id)}" style="--mcard-i:${Math.min(idx, 8)}">
+              <div class="emp-mcard-top">
+                <label class="emp-mcard-chk-wrap" aria-label="Select ${esc(e.name)}">
+                  <input type="checkbox" data-emp-chk="${esc(e.id)}" ${(state.selectedEmpIds || []).includes(e.id) ? 'checked' : ''} />
+                </label>
+                <div class="emp-mcard-avatar tone-${toneIdx} ${ringCls}" aria-hidden="true">${esc(initials)}</div>
+                <div class="emp-mcard-id">
+                  <div class="emp-mcard-name">${esc(e.name)}</div>
+                  <div class="emp-mcard-sub"><span class="mono">${esc(e.code)}</span> &middot; ${esc(e.branch)} &middot; ${esc(e.department)}</div>
+                </div>
+                <span class="badge ${stCls} emp-mcard-status">${esc(e.status)}</span>
+              </div>
+              <div class="emp-mcard-kpis">
+                <div class="emp-mkpi">
+                  <span class="emp-mkpi-lbl">Monthly CTC</span>
+                  <span class="emp-mkpi-val accent">${fmtINR(comp.ctc)}</span>
+                </div>
+                <div class="emp-mkpi">
+                  <span class="emp-mkpi-lbl">In-Hand</span>
+                  <span class="emp-mkpi-val">${fmtINR(comp.net_pay)}</span>
+                </div>
+                <div class="emp-mkpi">
+                  <span class="emp-mkpi-lbl">Bank</span>
+                  <span class="emp-mkpi-bank ${comp.bankOk ? 'ok' : 'miss'}"><i aria-hidden="true"></i>${comp.bankOk ? 'Ready' : 'Missing'}</span>
+                </div>
+              </div>
+              <div class="emp-mcard-foot">
+                <div class="emp-mcard-tags">
+                  <span class="emp-mtag ${isCtc ? 'mtag-ctc' : 'mtag-gross'}">${isCtc ? 'Reverse CTC' : 'Gross'}</span>
+                  ${statChips.length ? statChips.map((c) => `<span class="emp-mtag">${c}</span>`).join('') : '<span class="emp-mtag mtag-muted">No Stat</span>'}
+                  <span class="emp-mtag mtag-muted">CL ${e.balance_cl ?? 12}</span>
+                </div>
+                <div class="emp-mcard-actions">
+                  <button type="button" class="btn btn-sm emp-mbtn" data-emp-360="${esc(e.id)}">360&deg;</button>
+                  <button type="button" class="btn btn-sm btn-primary emp-mbtn" data-edit-emp="${esc(e.id)}">Edit</button>
+                </div>
+              </div>
+            </article>
+          `;
+        }).join('')}
+      </div>
+
       <!-- Sortable Employees Table with Gross & Monthly CTC Side by Side -->
-      <div class="table-wrap" style="margin-top:14px">
+      <div class="table-wrap emp-table-wrap" style="margin-top:14px">
         <table class="responsive-table emp-table">
           <thead>
             <tr>
@@ -5053,6 +5115,17 @@ function updateNavChrome() {
     backBtn.title = prev ? `Back to ${VIEW_TITLES[prev] || prev}` : 'No previous page';
   }
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === state.view));
+  const dockPrimaryViews = new Set(['dashboard', 'payroll', 'employees', 'attendance']);
+  document.querySelectorAll('#mobile-bottom-dock [data-dock-view]').forEach((b) => {
+    const isActive = b.dataset.dockView === state.view;
+    b.classList.toggle('active', isActive);
+    b.setAttribute('aria-current', isActive ? 'page' : 'false');
+  });
+  const moreDockBtn = document.getElementById('btn-dock-more');
+  if (moreDockBtn) {
+    const isMoreActive = !dockPrimaryViews.has(state.view);
+    moreDockBtn.classList.toggle('active', isMoreActive);
+  }
 }
 
 async function navigateToView(view, { push = true, resetSearch = true } = {}) {
@@ -6044,6 +6117,20 @@ function bindEvents() {
       render();
     };
   });
+  const mobResetEmpty = document.getElementById('btn-emp-reset-empty-mob');
+  if (mobResetEmpty) {
+    mobResetEmpty.onclick = () => {
+      state.empFilter = { status: 'active', branch: 'ALL', dept: 'ALL', mode: 'ALL', statutory: 'ALL', bank: 'ALL', minSal: '', maxSal: '', search: '', sortBy: 'name', sortDir: 'asc' };
+      render();
+    };
+  }
+  document.querySelectorAll('.emp-mcard[data-mcard-360]').forEach((card) => {
+    card.addEventListener('click', (ev) => {
+      if (ev.target.closest('button, input, label, a, select')) return;
+      const id = card.dataset.mcard360;
+      if (id && window.HRMS_V2?.openEmployee360) window.HRMS_V2.openEmployee360(id);
+    });
+  });
   window.HRMS_V2?.bindExtraEvents();
 }
 
@@ -6077,6 +6164,19 @@ window.resetCompanyTransientState = () => {
 
 document.querySelectorAll('.nav-btn').forEach((b) => {
   b.addEventListener('click', () => navigateToView(b.dataset.view));
+});
+document.querySelectorAll('#mobile-bottom-dock [data-dock-view]').forEach((b) => {
+  b.addEventListener('click', () => navigateToView(b.dataset.dockView));
+});
+document.getElementById('btn-dock-more')?.addEventListener('click', () => {
+  const rail = document.getElementById('app-rail');
+  const bd = document.getElementById('rail-backdrop');
+  if (rail?.classList.contains('open')) {
+    closeMobileRail();
+  } else {
+    rail?.classList.add('open');
+    bd?.classList.add('open');
+  }
 });
 document.getElementById('btn-nav-back')?.addEventListener('click', () => goBackView());
 document.getElementById('crumb-home')?.addEventListener('click', () => navigateToView('dashboard'));
