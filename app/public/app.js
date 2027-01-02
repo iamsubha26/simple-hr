@@ -150,27 +150,77 @@ function setAutosavePill(mode, text) {
   }
 }
 
+function isMonthLocked(mobj) {
+  return Boolean(mobj && (mobj.status === 'locked' || mobj.status === 'paid'));
+}
+
+function captureLockedMonthSnapshots(store) {
+  const snaps = {};
+  for (const [ym, mobj] of Object.entries(store?.payroll_months || {})) {
+    if (isMonthLocked(mobj)) {
+      snaps[ym] = JSON.parse(JSON.stringify(mobj));
+    }
+  }
+  state.lockedMonthSnapshots = snaps;
+}
+
+function restoreLockedMonthsFromSnapshots(store, snapshots) {
+  if (!store || !store.payroll_months || !snapshots) return false;
+  let restored = false;
+  for (const [ym, snap] of Object.entries(snapshots)) {
+    const cur = store.payroll_months[ym];
+    if (!cur || isMonthLocked(cur)) {
+      const curJson = cur ? JSON.stringify(cur.records || []) : '';
+      const snapJson = JSON.stringify(snap.records || []);
+      if (!cur || curJson !== snapJson) {
+        store.payroll_months[ym] = JSON.parse(JSON.stringify(snap));
+        restored = true;
+      }
+    }
+  }
+  return restored;
+}
+
 function scheduleAutosave(reason) {
   setAutosavePill('saving', 'Saving changes…');
   clearTimeout(state.saveTimer);
   state.saveTimer = setTimeout(async () => {
     try {
       state.saving = true;
+      // Protect locked/paid months from accidental in-memory drift before saving
+      restoreLockedMonthsFromSnapshots(state.store, state.lockedMonthSnapshots);
       const headers = { 'Content-Type': 'application/json' };
       const csrf = window.HRMS_V2?.state?.csrfToken;
       if (csrf) headers['X-CSRF-Token'] = csrf;
-      const res = await fetch('/api/save', {
+      const postSave = () => fetch('/api/save', {
         method: 'POST',
         headers,
         body: JSON.stringify({ store: state.store })
       });
+      let res = await postSave();
       if (res.status === 401) {
         window.HRMS_V2?.showAuthGate();
         throw new Error('Session expired — please sign in again');
       }
-      const data = await res.json();
+      let data = await res.json();
+      // Self-heal if a locked/paid month became stale (e.g. locked in another tab or pre-existing dirty memory)
+      if (!data.ok && res.status === 409 && /LOCKED|PAID/i.test(String(data.error || ''))) {
+        const syncRes = await fetch('/api/store');
+        if (syncRes.ok) {
+          const syncJson = await syncRes.json();
+          if (syncJson?.ok && syncJson.store) {
+            captureLockedMonthSnapshots(syncJson.store);
+            const fixed = restoreLockedMonthsFromSnapshots(state.store, state.lockedMonthSnapshots);
+            if (fixed) {
+              res = await postSave();
+              data = await res.json();
+            }
+          }
+        }
+      }
       if (!data.ok) throw new Error(data.error || 'Save failed');
       state.store.meta.last_saved_at = data.last_saved_at;
+      captureLockedMonthSnapshots(state.store);
       const t = new Date(data.last_saved_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       setAutosavePill('saved', `Saved ${t}`);
       if (reason) showToast(reason);
@@ -812,7 +862,8 @@ function renderPayroll() {
   ].filter(Boolean).length;
 
   const runStatus = mobj.status || 'draft';
-  const isLockedMonth = runStatus === 'locked' || runStatus === 'paid';
+  const isLockedMonth = isMonthLocked(mobj);
+  const lockAttr = isLockedMonth ? 'disabled title="Month is locked — reopen via Payroll Wizard to edit"' : '';
   const stepStages = ['draft', 'reviewed', 'approved', 'locked', 'paid'];
   const stageLabels = {
     draft: 'Draft — Edit attendance, extras or advances below. Changes autosave.',
@@ -1049,13 +1100,13 @@ function renderPayroll() {
                         <div class="dept-main">${esc(r.branch)}</div>
                         <div class="dept-sub">${esc(r.department)}</div>
                       </td>
-                      <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="present_from_system" value="${r.present_from_system}" aria-label="Present days for ${esc(e.name)}" /></td>
+                      <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="present_from_system" value="${r.present_from_system}" aria-label="Present days for ${esc(e.name)}" ${lockAttr} /></td>
                       <td class="num pay-days-val">${r.payable_days}</td>
                       <td class="num">
                         <div><strong>${fmtINR(r.gross_on_attendance)}</strong></div>
                         ${extraDayPay > 0 ? `<div class="extra-day-note">+${fmtINR(extraDayPay)} (${r.extra_days_count}d extra)</div>` : `<div class="dept-sub">Base ${fmtINR(r.base_gross)}</div>`}
                       </td>
-                      <td class="num"><input class="cell-input input-money" type="number" step="100" data-field="extra_h" value="${extras}" title="Incentives &amp; Extra Pay" aria-label="Increments and extra pay for ${esc(e.name)}" /></td>
+                      <td class="num"><input class="cell-input input-money" type="number" step="100" data-field="extra_h" value="${extras}" title="${isLockedMonth ? 'Month is locked — reopen via Payroll Wizard to edit' : 'Incentives &amp; Extra Pay'}" aria-label="Increments and extra pay for ${esc(e.name)}" ${isLockedMonth ? 'disabled' : ''} /></td>
                       <td class="num">
                         <div class="${rowDed > 0 ? 'col-ded' : 'money-muted'}">${rowDed > 0 ? '-' + fmtINR(rowDed) : '₹0'}</div>
                         <div class="dept-sub">${dedParts.length ? dedParts.slice(0, 2).join(' · ') + (dedParts.length > 2 ? ' +' + (dedParts.length - 2) : '') : 'No deductions'}</div>
@@ -1065,7 +1116,7 @@ function renderPayroll() {
                         <div class="dept-sub" style="font-weight:500">CTC ${fmtINR(r.total_company_cost)}</div>
                       </td>
                       <td>
-                        <select class="status-select ${statusClass(r.payment_status)}" data-field="payment_status" aria-label="Payment status for ${esc(e.name)}">
+                        <select class="status-select ${statusClass(r.payment_status)}" data-field="payment_status" aria-label="Payment status for ${esc(e.name)}" ${lockAttr}>
                           <option value="paid" ${r.payment_status === 'paid' ? 'selected' : ''}>Paid</option>
                           <option value="pending" ${r.payment_status === 'pending' ? 'selected' : ''}>Pending</option>
                           <option value="hold" ${r.payment_status === 'hold' ? 'selected' : ''}>Hold</option>
@@ -1147,10 +1198,10 @@ function renderPayroll() {
                         <div class="dept-main">${esc(r.branch)}</div>
                         <div class="dept-sub">${esc(r.department)}</div>
                       </td>
-                      <td class="num col-sep"><input class="cell-input input-days" type="number" step="0.5" data-field="present_from_system" value="${r.present_from_system}" aria-label="Present days for ${esc(e.name)}" /></td>
-                      <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="cl_used" value="${r.cl_used}" aria-label="CL used for ${esc(e.name)}" /></td>
-                      <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="attendance_delta" value="${r.attendance_delta}" aria-label="Attendance delta for ${esc(e.name)}" /></td>
-                      <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="late_deduction_days" value="${r.late_deduction_days}" aria-label="Late deduction days for ${esc(e.name)}" /></td>
+                      <td class="num col-sep"><input class="cell-input input-days" type="number" step="0.5" data-field="present_from_system" value="${r.present_from_system}" aria-label="Present days for ${esc(e.name)}" ${lockAttr} /></td>
+                      <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="cl_used" value="${r.cl_used}" aria-label="CL used for ${esc(e.name)}" ${lockAttr} /></td>
+                      <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="attendance_delta" value="${r.attendance_delta}" aria-label="Attendance delta for ${esc(e.name)}" ${lockAttr} /></td>
+                      <td class="num"><input class="cell-input input-days" type="number" step="0.5" data-field="late_deduction_days" value="${r.late_deduction_days}" aria-label="Late deduction days for ${esc(e.name)}" ${lockAttr} /></td>
                       <td class="num pay-days-val">${r.payable_days}</td>
                       <td class="num col-sep">
                         <div>${fmtINR(r.base_gross)}</div>
@@ -1160,17 +1211,17 @@ function renderPayroll() {
                         <div>${fmtINR(r.gross_on_attendance)}</div>
                         ${extraDayPay > 0 ? `<div class="extra-day-note">+${fmtINR(extraDayPay)} (${r.extra_days_count}d extra)</div>` : ''}
                       </td>
-                      <td class="num"><input class="cell-input input-money" type="number" step="100" data-field="extra_h" value="${extras}" title="Extra/H + Increments" aria-label="Increments and extra pay for ${esc(e.name)}" /></td>
+                      <td class="num"><input class="cell-input input-money" type="number" step="100" data-field="extra_h" value="${extras}" title="${isLockedMonth ? 'Month is locked — reopen via Payroll Wizard to edit' : 'Extra/H + Increments'}" aria-label="Increments and extra pay for ${esc(e.name)}" ${isLockedMonth ? 'disabled' : ''} /></td>
                       <td class="num col-ded col-sep">${pfEmp > 0 ? '-' + fmtINR(pfEmp) : '<span class="money-muted">₹0</span>'}</td>
                       <td class="num col-ded">${esiEmp > 0 ? '-' + fmtINR(esiEmp) : '<span class="money-muted">₹0</span>'}</td>
                       <td class="num col-ded">${ptax > 0 ? '-' + fmtINR(ptax) : '<span class="money-muted">₹0</span>'}</td>
-                      <td class="num"><input class="cell-input input-money" type="number" step="100" data-field="advance_deduction" value="${r.advance_deduction}" aria-label="Advance deduction for ${esc(e.name)}" /></td>
+                      <td class="num"><input class="cell-input input-money" type="number" step="100" data-field="advance_deduction" value="${r.advance_deduction}" aria-label="Advance deduction for ${esc(e.name)}" ${lockAttr} /></td>
                       <td class="num col-org col-sep">${pfOrg > 0 ? fmtINR(pfOrg) : '<span class="money-muted">₹0</span>'}</td>
                       <td class="num col-org">${esiOrg > 0 ? fmtINR(esiOrg) : '<span class="money-muted">₹0</span>'}</td>
                       <td class="num col-bank col-sep">${fmtINR(r.in_hand_bank)}</td>
                       <td class="num col-ctc-pay">${fmtINR(r.total_company_cost)}</td>
                       <td>
-                        <select class="status-select ${statusClass(r.payment_status)}" data-field="payment_status" aria-label="Payment status for ${esc(e.name)}">
+                        <select class="status-select ${statusClass(r.payment_status)}" data-field="payment_status" aria-label="Payment status for ${esc(e.name)}" ${lockAttr}>
                           <option value="paid" ${r.payment_status === 'paid' ? 'selected' : ''}>Paid</option>
                           <option value="pending" ${r.payment_status === 'pending' ? 'selected' : ''}>Pending</option>
                           <option value="hold" ${r.payment_status === 'hold' ? 'selected' : ''}>Hold</option>
@@ -1236,27 +1287,27 @@ function renderPayroll() {
 
                     <div class="p-field">
                       <label>Present Days</label>
-                      <input class="cell-input" type="number" step="0.5" data-field="present_from_system" value="${r.present_from_system}" />
+                      <input class="cell-input" type="number" step="0.5" data-field="present_from_system" value="${r.present_from_system}" ${lockAttr} />
                     </div>
                     <div class="p-field">
                       <label>CL Used</label>
-                      <input class="cell-input" type="number" step="0.5" data-field="cl_used" value="${r.cl_used}" />
+                      <input class="cell-input" type="number" step="0.5" data-field="cl_used" value="${r.cl_used}" ${lockAttr} />
                     </div>
                     <div class="p-field">
                       <label>Attendance Delta</label>
-                      <input class="cell-input" type="number" step="0.5" data-field="attendance_delta" value="${r.attendance_delta}" />
+                      <input class="cell-input" type="number" step="0.5" data-field="attendance_delta" value="${r.attendance_delta}" ${lockAttr} />
                     </div>
                     <div class="p-field">
                       <label>Late Deduction (Days)</label>
-                      <input class="cell-input" type="number" step="0.5" data-field="late_deduction_days" value="${r.late_deduction_days}" />
+                      <input class="cell-input" type="number" step="0.5" data-field="late_deduction_days" value="${r.late_deduction_days}" ${lockAttr} />
                     </div>
                     <div class="p-field">
                       <label>Inc / Extra (₹)</label>
-                      <input class="cell-input" type="number" step="100" data-field="extra_h" value="${extras}" />
+                      <input class="cell-input" type="number" step="100" data-field="extra_h" value="${extras}" ${lockAttr} />
                     </div>
                     <div class="p-field">
                       <label>Advance Ded. (₹)</label>
-                      <input class="cell-input" type="number" step="100" data-field="advance_deduction" value="${r.advance_deduction}" />
+                      <input class="cell-input" type="number" step="100" data-field="advance_deduction" value="${r.advance_deduction}" ${lockAttr} />
                     </div>
                   </div>
 
@@ -1270,7 +1321,7 @@ function renderPayroll() {
 
                   <div class="p-card-foot">
                     <div style="display:flex;align-items:center;gap:8px">
-                      <select class="status-select ${statusClass(r.payment_status)}" data-field="payment_status">
+                      <select class="status-select ${statusClass(r.payment_status)}" data-field="payment_status" ${lockAttr}>
                         <option value="paid" ${r.payment_status === 'paid' ? 'selected' : ''}>Paid</option>
                         <option value="pending" ${r.payment_status === 'pending' ? 'selected' : ''}>Pending</option>
                         <option value="hold" ${r.payment_status === 'hold' ? 'selected' : ''}>Hold</option>
@@ -1813,11 +1864,16 @@ function applyIncrementRecord({ empId, fy, effectiveMonth, amount, autoAdjustCtc
   }
 
   let syncedMonths = 0;
+  let skippedLocked = 0;
   if (syncPayroll && autoAdjustCtc) {
     const eff = record.effective_month;
     for (const ym of Object.keys(state.store.payroll_months || {}).sort()) {
       if (ym >= eff) {
         const mobj = state.store.payroll_months[ym];
+        if (isMonthLocked(mobj)) {
+          skippedLocked += 1;
+          continue;
+        }
         const pr = mobj.records.find((r) => r.employee_id === empId);
         if (pr) {
           pr.base_gross = e.base_gross;
@@ -1831,7 +1887,7 @@ function applyIncrementRecord({ empId, fy, effectiveMonth, amount, autoAdjustCtc
     }
   }
 
-  return { record, syncedMonths };
+  return { record, syncedMonths, skippedLocked };
 }
 
 function deleteIncrementRecord(incId) {
@@ -1845,6 +1901,7 @@ function deleteIncrementRecord(incId) {
     for (const ym of Object.keys(state.store.payroll_months || {}).sort()) {
       if (ym >= (rec.effective_month || '')) {
         const mobj = state.store.payroll_months[ym];
+        if (isMonthLocked(mobj)) continue;
         const pr = mobj.records.find((r) => r.employee_id === e.id);
         if (pr) {
           pr.base_gross = e.base_gross;
@@ -2507,7 +2564,8 @@ function openIncrementDrawer(empId = null, fy = null) {
     state.incState.fy = String(fd.get('fy'));
     closeDrawer();
     render();
-    scheduleAutosave(`Increment saved & Reverse CTC adjusted (${res?.syncedMonths || 0} payroll months synced)`);
+    const lockNote = res?.skippedLocked ? `, ${res.skippedLocked} locked month(s) preserved` : '';
+    scheduleAutosave(`Increment saved & Reverse CTC adjusted (${res?.syncedMonths || 0} open month(s) synced${lockNote})`);
   };
 }
 
@@ -2633,14 +2691,16 @@ function syncLeaveEffect(lv, direction) {
   }
   const ym = String(lv.from_date || '').slice(0, 7);
   const mobj = state.store.payroll_months?.[ym];
-  const rec = mobj?.records?.find((r) => r.employee_id === lv.employee_id);
-  if (rec) {
-    if (lv.type === 'CL') {
-      rec.cl_used = Math.max(0, Math.round(((Number(rec.cl_used || 0) + days) * 100)) / 100);
-      recalcRecord(rec, mobj, emp, true);
-    } else if (lv.type === 'LOP') {
-      rec.present_from_system = Math.max(0, Math.round(((Number(rec.present_from_system || 0) - days) * 100)) / 100);
-      recalcRecord(rec, mobj, emp, true);
+  if (mobj && !isMonthLocked(mobj)) {
+    const rec = mobj.records?.find((r) => r.employee_id === lv.employee_id);
+    if (rec) {
+      if (lv.type === 'CL') {
+        rec.cl_used = Math.max(0, Math.round(((Number(rec.cl_used || 0) + days) * 100)) / 100);
+        recalcRecord(rec, mobj, emp, true);
+      } else if (lv.type === 'LOP') {
+        rec.present_from_system = Math.max(0, Math.round(((Number(rec.present_from_system || 0) - days) * 100)) / 100);
+        recalcRecord(rec, mobj, emp, true);
+      }
     }
   }
 }
@@ -2918,6 +2978,9 @@ function renderAttendance() {
     return `<span class="lv-type-badge ${map[code] || 'lv-type-cl'}">${esc(code)}</span>`;
   };
 
+  const isAttMonthLocked = isMonthLocked(mobj);
+  const attLockAttr = isAttMonthLocked ? 'disabled title="Month is locked — reopen via Payroll Wizard to edit"' : '';
+
   return `
     <div class="view att-hub">
       <!-- TOP COLORFUL ATTENDANCE & LEAVE COMMAND HERO -->
@@ -2926,7 +2989,7 @@ function renderAttendance() {
           <div>
             <div class="rules-eyebrow">
               <span class="rules-company-pill">${esc(compName)}</span>
-              <span class="rules-autosave-pill"><span class="rules-dot"></span>Auto-Syncs to Payroll</span>
+              <span class="rules-autosave-pill"><span class="rules-dot"></span>${isAttMonthLocked ? 'Locked Month (Read-Only)' : 'Auto-Syncs to Payroll'}</span>
               <span class="att-rule-pill">${p.grace_minutes || 10}m Grace · ${p.lates_per_half_day || 3} Lates = ½ Day</span>
             </div>
             <div class="pay-month-heading">
@@ -2944,8 +3007,8 @@ function renderAttendance() {
             <button type="button" class="btn btn-primary" id="btn-new-leave">+ Apply / Record Leave</button>
             ${s.tab === 'sheet' && mobj ? `
               <div class="pay-hero-subactions">
-                <button type="button" class="btn btn-sm" id="btn-att-mark-all" title="Set Present = Target Working Days for filtered staff">Mark All Full (${mobj.target_days}d)</button>
-                <button type="button" class="btn btn-sm" id="btn-att-sync-payroll">Sync to Payroll</button>
+                <button type="button" class="btn btn-sm" id="btn-att-mark-all" ${isAttMonthLocked ? 'disabled title="Reopen locked month via Payroll Wizard first"' : 'title="Set Present = Target Working Days for filtered staff"'}>Mark All Full (${mobj.target_days}d)</button>
+                <button type="button" class="btn btn-sm" id="btn-att-sync-payroll" ${attLockAttr}>Sync to Payroll</button>
                 <button type="button" class="btn btn-sm" id="btn-att-export">Export CSV</button>
               </div>
             ` : ''}
@@ -3133,16 +3196,16 @@ function renderAttendance() {
                         <div class="dept-main">${esc(r.branch)}</div>
                         <div class="dept-sub">${esc(r.department)}</div>
                       </td>
-                      <td data-label="Present" class="num"><input class="cell-input input-days" type="number" step="0.5" data-att-field="present_from_system" value="${r.present_from_system}" /></td>
-                      <td data-label="CL Used" class="num"><input class="cell-input input-days" type="number" step="0.5" data-att-field="cl_used" value="${r.cl_used}" /></td>
-                      <td data-label="Lates" class="num"><input class="cell-input input-days" type="number" step="1" min="0" data-att-field="late_count" value="${r.late_count || 0}" title="Auto-calculates Late Ded using ${p.lates_per_half_day || 3} lates = 0.5d" /></td>
-                      <td data-label="Late Ded (d)" class="num"><input class="cell-input input-days" type="number" step="0.5" min="0" data-att-field="late_deduction_days" value="${r.late_deduction_days}" /></td>
+                      <td data-label="Present" class="num"><input class="cell-input input-days" type="number" step="0.5" data-att-field="present_from_system" value="${r.present_from_system}" ${attLockAttr} /></td>
+                      <td data-label="CL Used" class="num"><input class="cell-input input-days" type="number" step="0.5" data-att-field="cl_used" value="${r.cl_used}" ${attLockAttr} /></td>
+                      <td data-label="Lates" class="num"><input class="cell-input input-days" type="number" step="1" min="0" data-att-field="late_count" value="${r.late_count || 0}" title="${isAttMonthLocked ? 'Month is locked — reopen via Payroll Wizard to edit' : `Auto-calculates Late Ded using ${p.lates_per_half_day || 3} lates = 0.5d`}" ${isAttMonthLocked ? 'disabled' : ''} /></td>
+                      <td data-label="Late Ded (d)" class="num"><input class="cell-input input-days" type="number" step="0.5" min="0" data-att-field="late_deduction_days" value="${r.late_deduction_days}" ${attLockAttr} /></td>
                       <td data-label="Delta" class="num">
                         <span class="att-delta-badge ${delta > 0 ? 'delta-pos' : delta < 0 ? 'delta-neg' : 'delta-zero'}">${delta > 0 ? '+' : ''}${delta}d</span>
                       </td>
                       <td data-label="Pay Days" class="num pay-days-val">${r.payable_days}</td>
                       <td data-label="CL Bal" class="num"><span class="badge ${clBal <= 2 ? 'badge-warn' : 'badge-pass'}">${clBal}d</span></td>
-                      <td data-label="Remarks"><input type="text" data-att-field="notes" value="${esc(r.notes || '')}" placeholder="Note…" style="width:140px;padding:4px 7px;font-size:12px" /></td>
+                      <td data-label="Remarks"><input type="text" data-att-field="notes" value="${esc(r.notes || '')}" placeholder="Note…" style="width:140px;padding:4px 7px;font-size:12px" ${attLockAttr} /></td>
                     </tr>
                   `;
                 }).join('')}
@@ -4166,18 +4229,21 @@ function openEmployeeDrawer(empId = null) {
     } else {
       Object.assign(e, updated);
       const mobj = state.store.payroll_months[state.selectedMonth];
-      const rec = mobj?.records.find((r) => r.employee_id === e.id);
-      if (rec) {
-        rec.base_gross = updated.base_gross;
-        rec.salary_mode = updated.salary_mode;
-        rec.branch = updated.branch;
-        rec.department = updated.department;
-        recalcRecord(rec, mobj, updated, false);
+      if (mobj && !isMonthLocked(mobj)) {
+        const rec = mobj.records.find((r) => r.employee_id === e.id);
+        if (rec) {
+          rec.base_gross = updated.base_gross;
+          rec.salary_mode = updated.salary_mode;
+          rec.branch = updated.branch;
+          rec.department = updated.department;
+          recalcRecord(rec, mobj, updated, false);
+        }
       }
     }
     closeDrawer();
     render();
-    scheduleAutosave(isNew ? 'Employee added & saved' : 'Employee updated & payroll recalculated');
+    const selM = state.store.payroll_months?.[state.selectedMonth];
+    scheduleAutosave(isNew ? 'Employee added & saved' : (selM && isMonthLocked(selM) ? 'Employee updated (locked month preserved)' : 'Employee updated & payroll recalculated'));
   };
 }
 
@@ -4633,6 +4699,10 @@ function bindEvents() {
   });
   bind('btn-recalc-all', 'onclick', () => {
     const mobj = state.store.payroll_months[state.selectedMonth];
+    if (!mobj || isMonthLocked(mobj)) {
+      showToast('This payroll month is locked. Reopen it via the Payroll Wizard to recalculate.');
+      return;
+    }
     const emap = getEmpMap();
     mobj.records.forEach((r) => recalcRecord(r, mobj, emap.get(r.employee_id), true));
     render();
@@ -4654,6 +4724,11 @@ function bindEvents() {
       const empId = container.dataset.empId;
       const field = ev.target.dataset.field;
       const mobj = state.store.payroll_months[state.selectedMonth];
+      if (!mobj || isMonthLocked(mobj)) {
+        showToast('This payroll month is locked. Reopen it via the Payroll Wizard to edit.');
+        render();
+        return;
+      }
       const rec = mobj.records.find((r) => r.employee_id === empId);
       if (!rec) return;
       if (field === 'payment_status') {
@@ -4892,6 +4967,10 @@ function bindEvents() {
     const ym = state.selectedMonth;
     const mobj = state.store.payroll_months[ym];
     if (!mobj) return;
+    if (isMonthLocked(mobj)) {
+      showToast('This month is locked. Reopen it via the Payroll Wizard to edit attendance.');
+      return;
+    }
     const emap = getEmpMap();
     const br = state.attState.branch;
     const dp = state.attState.dept;
@@ -4913,6 +4992,10 @@ function bindEvents() {
     const ym = state.selectedMonth;
     const mobj = state.store.payroll_months[ym];
     if (!mobj) return;
+    if (isMonthLocked(mobj)) {
+      showToast('This month is locked. Reopen it via the Payroll Wizard to sync attendance.');
+      return;
+    }
     const emap = getEmpMap();
     mobj.records.forEach((r) => recalcRecord(r, mobj, emap.get(r.employee_id), true));
     render();
@@ -4923,7 +5006,12 @@ function bindEvents() {
       const empId = ev.target.closest('[data-att-row]').dataset.attRow;
       const field = ev.target.dataset.attField;
       const mobj = state.store.payroll_months[state.selectedMonth];
-      const rec = mobj?.records.find((r) => r.employee_id === empId);
+      if (!mobj || isMonthLocked(mobj)) {
+        showToast('This month is locked. Reopen it via the Payroll Wizard to edit attendance.');
+        render();
+        return;
+      }
+      const rec = mobj.records.find((r) => r.employee_id === empId);
       const emp = getEmpMap().get(empId);
       if (!rec) return;
       if (field === 'notes') {
@@ -5020,7 +5108,7 @@ function bindEvents() {
     state.store.employees.forEach((e) => { if (e.status === 'active') e.salary_mode = 'ctc_reverse'; });
     const mobj = state.store.payroll_months[state.selectedMonth];
     const emap = getEmpMap();
-    if (mobj) {
+    if (mobj && !isMonthLocked(mobj)) {
       mobj.records.forEach((r) => {
         const e = emap.get(r.employee_id);
         if (e?.status === 'active') {
@@ -5038,7 +5126,7 @@ function bindEvents() {
     state.store.employees.forEach((e) => { e.salary_mode = 'gross'; });
     const mobj = state.store.payroll_months[state.selectedMonth];
     const emap = getEmpMap();
-    if (mobj) {
+    if (mobj && !isMonthLocked(mobj)) {
       mobj.records.forEach((r) => {
         r.salary_mode = 'gross';
         recalcRecord(r, mobj, emap.get(r.employee_id), false);
@@ -5217,6 +5305,8 @@ window.openEmployeeDrawer = openEmployeeDrawer;
 window.openPayslip = openPayslip;
 window.downloadPayslipPDF = downloadPayslipPDF;
 window.scheduleAutosave = scheduleAutosave;
+window.isMonthLocked = isMonthLocked;
+window.captureLockedMonthSnapshots = captureLockedMonthSnapshots;
 window.resetCompanyTransientState = () => {
   state.selectedMonth = '';
   state.branchFilter = 'ALL';
@@ -5274,6 +5364,7 @@ async function loadAuthenticatedStore() {
   const sJson = await sRes.json();
   state.store = sJson.store;
   ensureIncrementsStore();
+  captureLockedMonthSnapshots(state.store);
   const aJson = await aRes.json().catch(() => ({ ok: false, alerts: [] }));
   if (window.HRMS_V2 && aJson.ok) window.HRMS_V2.state.alerts = aJson.alerts || [];
 

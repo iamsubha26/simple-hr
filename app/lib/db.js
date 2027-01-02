@@ -414,6 +414,13 @@ function getStoreForClient(session, { unmaskPii = false } = {}) {
   return clone;
 }
 
+function canonicalJson(val) {
+  if (val === null || typeof val !== 'object') return JSON.stringify(val);
+  if (Array.isArray(val)) return '[' + val.map((item) => canonicalJson(item)).join(',') + ']';
+  const keys = Object.keys(val).filter((k) => val[k] !== undefined).sort();
+  return '{' + keys.map((k) => JSON.stringify(k) + ':' + canonicalJson(val[k])).join(',') + '}';
+}
+
 function validateLockedMonthsNotMutated(existingStore, incomingStore) {
   const existingMonths = existingStore.payroll_months || {};
   const incomingMonths = incomingStore.payroll_months || {};
@@ -423,8 +430,8 @@ function validateLockedMonthsNotMutated(existingStore, incomingStore) {
       if (!newM) {
         return { ok: false, error: `Cannot delete ${oldM.status.toUpperCase()} payroll month ${ym}.` };
       }
-      const oldJson = JSON.stringify(oldM.records || []);
-      const newJson = JSON.stringify(newM.records || []);
+      const oldJson = canonicalJson(oldM.records || []);
+      const newJson = canonicalJson(newM.records || []);
       if (oldJson !== newJson) {
         return { ok: false, error: `Payroll month ${ym} is ${oldM.status.toUpperCase()} and cannot be modified. Super Admin must explicitly reopen it with an audit reason.` };
       }
@@ -763,6 +770,7 @@ module.exports = {
   invalidateStoreCache,
   ensureStoreDefaults,
   getStoreForClient,
+  validateLockedMonthsNotMutated,
   saveStoreACID,
   transitionPayrollMonth,
   appendAudit,

@@ -769,6 +769,33 @@ async function testEmployeeBulkEngine() {
 
     passed += 1;
     console.log('  [PASS] gemini_assistant_engine: multi-key vault, 429 failover, API logs, chat history, constant branch rules, zero-PII & full-ERP applier');
+
+    // Regression: Locked-month immutability check (rejects real mutation, ignores key order, allows draft edits)
+    const baseExisting = {
+      payroll_months: {
+        '2026-04': { status: 'locked', records: [{ employee_id: 'E1', base_gross: 15000, in_hand_bank: 13500 }] },
+        '2026-12': { status: 'draft', records: [{ employee_id: 'E1', base_gross: 15000, in_hand_bank: 13500 }] }
+      }
+    };
+    const reorderedAndDraftEdited = {
+      payroll_months: {
+        '2026-04': { status: 'locked', records: [{ in_hand_bank: 13500, base_gross: 15000, employee_id: 'E1' }] },
+        '2026-12': { status: 'draft', records: [{ employee_id: 'E1', base_gross: 18000, in_hand_bank: 16200 }] }
+      }
+    };
+    assert.equal(db.validateLockedMonthsNotMutated(baseExisting, reorderedAndDraftEdited).ok, true);
+    const mutatedLocked = {
+      payroll_months: {
+        '2026-04': { status: 'locked', records: [{ employee_id: 'E1', base_gross: 16000, in_hand_bank: 14500 }] },
+        '2026-12': { status: 'draft', records: [{ employee_id: 'E1', base_gross: 15000, in_hand_bank: 13500 }] }
+      }
+    };
+    const mutRes = db.validateLockedMonthsNotMutated(baseExisting, mutatedLocked);
+    assert.equal(mutRes.ok, false);
+    assert.match(mutRes.error, /2026-04 is LOCKED/);
+    passed += 1;
+    console.log('  [PASS] db.validateLockedMonthsNotMutated: strict lock guard, key-order safe, draft edits allowed');
+
     console.log(`=== ALL ${passed} CORE ENGINE UNIT TESTS PASSED ===`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
